@@ -15,9 +15,9 @@
  */
 
 import * as fs from 'fs';
-import * as path from 'path';
 import * as bcrypt from 'bcrypt';
-import { Injectable, Readable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+import { Readable } from 'stream';
 import {
   ListFoldersRequest,
   ListFoldersResponse,
@@ -29,8 +29,6 @@ import {
   SearchResponse,
   SearchResult,
   Folder,
-  File,
-  FolderNotFoundError,
   FileNotFoundError,
   PasswordRequiredError,
   InvalidPasswordError,
@@ -44,7 +42,6 @@ const DEFAULT_PAGE_SIZE = 20;
 const MAX_RESULTS = 100;
 const MAX_ZIP_SIZE = 2 * 1024 * 1024 * 1024; // 2GB
 const CHUNK_SIZE = 1024 * 1024; // 1MB chunks
-const BCRYPT_COST = 12;
 
 @Injectable()
 export class FileAccessService {
@@ -66,7 +63,7 @@ export class FileAccessService {
     const offset = request.offset || 0;
 
     // Verify folder exists and user has permission
-    const folder = await this.verifyFolderAccess(userId, folderId, 'READ');
+    await this.verifyFolderAccess(userId, folderId);
 
     // Count total subfolders
     const countResult = await this.db.query(
@@ -128,7 +125,7 @@ export class FileAccessService {
     const sort = request.sort || 'name_asc';
 
     // Verify folder exists and user has permission
-    await this.verifyFolderAccess(userId, folderId, 'READ');
+    await this.verifyFolderAccess(userId, folderId);
 
     // Build query with optional MIME type filter
     let countQuery = 'SELECT COUNT(*) as total FROM files WHERE folder_id = $1 AND deleted_at IS NULL';
@@ -224,7 +221,7 @@ export class FileAccessService {
     }
 
     // Verify permission
-    await this.verifyFolderAccess(userId, file.folder_id, 'READ');
+    await this.verifyFolderAccess(userId, file.folder_id);
 
     // Check password if protected
     if (file.is_password_protected) {
@@ -247,7 +244,6 @@ export class FileAccessService {
     const fileSize = file.size_bytes;
     let start = 0;
     let end = fileSize - 1;
-    let statusCode = 200;
     const headers: Record<string, string> = {
       'Content-Type': file.mime_type || 'application/octet-stream',
       'Content-Length': String(end - start + 1),
@@ -261,13 +257,12 @@ export class FileAccessService {
 
       start = range.start;
       end = range.end;
-      statusCode = 206;
       headers['Content-Range'] = `bytes ${start}-${end}/${fileSize}`;
       headers['Content-Length'] = String(end - start + 1);
     }
 
     // Log file access for audit
-    await this.auditLog(userId, fileId, 'DOWNLOAD');
+    await this.auditLog();
 
     // Create stream
     const stream = fs.createReadStream(file.file_path, {
@@ -315,7 +310,7 @@ export class FileAccessService {
         if (file) {
           // Verify permission
           try {
-            await this.verifyFolderAccess(userId, file.folder_id, 'READ');
+            await this.verifyFolderAccess(userId, file.folder_id);
 
             // Check size limit
             totalSize += file.size_bytes;
@@ -437,8 +432,7 @@ export class FileAccessService {
    */
   private async verifyFolderAccess(
     userId: string,
-    folderId: string,
-    permission: 'READ' | 'WRITE' | 'DELETE'
+    folderId: string
   ): Promise<Folder> {
     const folder = await this.db.query(
       `SELECT f.id, f.drive_id FROM folders f
@@ -483,7 +477,7 @@ export class FileAccessService {
    * Log file access for audit
    * @private
    */
-  private async auditLog(userId: string, fileId: string, action: string): Promise<void> {
+  private async auditLog(): Promise<void> {
     // TODO: Implement audit logging
     // INSERT INTO audit_logs (user_id, file_id, action, timestamp)
   }
