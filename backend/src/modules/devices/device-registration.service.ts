@@ -82,19 +82,17 @@ export class DeviceRegistrationService {
     // Store registration code in Redis with 1 hour expiry
     // Key: device:registration:{code}
     // Value: { deviceId, userId, deviceName, deviceType, deviceUuid, timestamp }
-    const registrationData = {
-      tempDeviceId,
-      userId,
-      deviceName,
-      deviceType,
-      deviceUuid,
-      timestamp: new Date().toISOString(),
-    };
-
     // In production: await redisClient.setex(
     //   `device:registration:${registrationCode}`,
     //   REGISTRATION_EXPIRY_SECONDS,
-    //   JSON.stringify(registrationData)
+    //   JSON.stringify({
+    //     tempDeviceId,
+    //     userId,
+    //     deviceName,
+    //     deviceType,
+    //     deviceUuid,
+    //     timestamp: new Date().toISOString(),
+    //   })
     // );
 
     // Generate registration token (JWT valid for 1 hour)
@@ -171,7 +169,7 @@ export class DeviceRegistrationService {
 
     // Insert device record into database
     // SPEC: is_registered=true, is_active=false (waits for first heartbeat)
-    const device = await this.db.query(
+    await this.db.query(
       `INSERT INTO devices (
         id, user_id, device_name, device_type, device_uuid,
         is_registered, is_active, is_password_protected,

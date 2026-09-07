@@ -25,7 +25,6 @@ import {
   UseGuards,
   Request,
   BadRequestException,
-  UnauthorizedException,
   ForbiddenException,
   NotFoundException,
   ConflictException,

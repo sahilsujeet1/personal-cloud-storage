@@ -46,7 +46,11 @@ describe('AuthService', () => {
 
       mockDb.query.mockResolvedValueOnce(null); // No duplicate email
       mockDb.query.mockResolvedValueOnce(null); // No duplicate username
-      mockDb.query.mockResolvedValueOnce({ id: expect.any(String) }); // User created
+      mockDb.query.mockResolvedValueOnce({
+        id: expect.any(String),
+        email: 'user@example.com',
+        username: 'john_doe',
+      }); // User created
 
       // WHEN
       const result = await authService.register(registerData);
@@ -56,7 +60,7 @@ describe('AuthService', () => {
       expect(result.userId).toBeDefined();
       expect(result.email).toBe('user@example.com');
       expect(result.username).toBe('john_doe');
-      expect(result.password).toBeUndefined(); // NO plaintext password
+      expect(result).not.toHaveProperty('password'); // NO plaintext password
 
       // Verify password was hashed in DB call
       const insertCall = mockDb.query.mock.calls[2];
