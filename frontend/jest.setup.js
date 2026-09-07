@@ -1,4 +1,4 @@
-import '@testing-library/jest-native/extend-expect';
+// require('@testing-library/jest-native/extend-expect');
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: jest.fn(() => ({
@@ -11,7 +11,7 @@ jest.mock('@react-navigation/native', () => ({
   })),
 }));
 
-jest.mock('react-native-async-storage/async-storage', () => ({
+jest.mock('@react-native-async-storage/async-storage', () => ({
   setItem: jest.fn(),
   getItem: jest.fn(),
   removeItem: jest.fn(),

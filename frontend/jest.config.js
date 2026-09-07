@@ -1,11 +1,10 @@
 module.exports = {
-  preset: 'react-native',
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   testEnvironment: 'node',
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
   testPathIgnorePatterns: ['/node_modules/', '/build/'],
   transformIgnorePatterns: [
-    'node_modules/(?!(react-native|react-navigation|react-native-gesture-handler|react-native-reanimated|react-native-screens)/)',
+    'node_modules/(?!(react-native|react-navigation|react-native-gesture-handler|react-native-reanimated|react-native-screens|@react-native|@react-navigation)/)',
   ],
   transform: {
     '^.+\\.(ts|tsx)$': ['ts-jest', {
@@ -13,6 +12,7 @@ module.exports = {
         jsx: 'react',
         esModuleInterop: true,
         allowSyntheticDefaultImports: true,
+        skipLibCheck: true,
       },
     }],
   },
