@@ -6,13 +6,14 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from './modules/auth/auth.module';
 import { DeviceModule } from './modules/devices/device.module';
+import { StorageModule } from './modules/storage/storage.module';
 
 @Module({
   imports: [
     // Feature modules
     AuthModule,
     DeviceModule,
-    // TODO: StorageModule
+    StorageModule,
     // TODO: TunnelingModule
     // TODO: SyncModule
   ],
