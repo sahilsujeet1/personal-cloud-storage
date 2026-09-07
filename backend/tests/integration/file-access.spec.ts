@@ -350,12 +350,578 @@ describe('FileAccessService (Integration Tests)', () => {
   // ================================================================================
 
   describe('FileAccessService.listFiles() - Spec 6.2', () => {
-    it('should list files with pagination', async () => {
-      // TDD: Write test before implementation
-      // GIVEN: folder with 30 files
-      // WHEN: listFiles(folderId, limit=20)
-      // THEN: return 20 files with pagination metadata
-      expect(true).toBe(true); // Placeholder for TDD
+    it('should return file metadata (name, size, type)', async () => {
+      // GIVEN: folder with files
+      // Mock order: 1) verifyFolderAccess, 2) Count files, 3) List files
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '3' });
+      mockDb.query.mockResolvedValueOnce([
+        {
+          id: 'file-1',
+          name: 'document.pdf',
+          size_bytes: 1024000,
+          mime_type: 'application/pdf',
+          last_modified_at: new Date('2026-09-07'),
+          is_password_protected: false,
+        },
+        {
+          id: 'file-2',
+          name: 'image.jpg',
+          size_bytes: 2048000,
+          mime_type: 'image/jpeg',
+          last_modified_at: new Date('2026-09-06'),
+          is_password_protected: false,
+        },
+        {
+          id: 'file-3',
+          name: 'video.mp4',
+          size_bytes: 104857600,
+          mime_type: 'video/mp4',
+          last_modified_at: new Date('2026-09-05'),
+          is_password_protected: true,
+        },
+      ]);
+
+      // WHEN: listFiles called
+      const response = await service.listFiles(testUserId, testFolderId);
+
+      // THEN: return file metadata
+      expect(response.files).toHaveLength(3);
+      expect(response.files[0]).toEqual({
+        id: 'file-1',
+        name: 'document.pdf',
+        sizeBytes: 1024000,
+        mimeType: 'application/pdf',
+        lastModified: new Date('2026-09-07'),
+        isPasswordProtected: false,
+        requiresPassword: false,
+      });
+      expect(response.total).toBe(3);
+      expect(response.hasMore).toBe(false);
+    });
+
+    it('should support pagination with default limit of 20', async () => {
+      // GIVEN: folder with 50 files
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '50' });
+      mockDb.query.mockResolvedValueOnce(Array(20).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: listFiles called without limit (should use default 20)
+      const response = await service.listFiles(testUserId, testFolderId);
+
+      // THEN: should return 20 files with hasMore=true
+      expect(response.files).toHaveLength(20);
+      expect(response.total).toBe(50);
+      expect(response.hasMore).toBe(true);
+      // Verify LIMIT clause is in the query
+      const listCall = mockDb.query.mock.calls.find(call =>
+        call[0].includes('LIMIT') && call[0].includes('files')
+      );
+      expect(listCall).toBeDefined();
+      expect(listCall[0]).toContain('LIMIT 20');
+    });
+
+    it('should cap max limit to 100 results', async () => {
+      // GIVEN: request with limit > 100
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '200' });
+      mockDb.query.mockResolvedValueOnce(Array(100).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: listFiles called with limit 200
+      await service.listFiles(testUserId, testFolderId, { limit: 200 });
+
+      // THEN: should cap to MAX_RESULTS (100)
+      const listCall = mockDb.query.mock.calls.find(call =>
+        call[0].includes('LIMIT') && call[0].includes('files')
+      );
+      expect(listCall).toBeDefined();
+      expect(listCall[0]).toContain('LIMIT 100');
+    });
+
+    it('should support offset for pagination', async () => {
+      // GIVEN: 100 total files, requesting from offset 40
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '100' });
+      mockDb.query.mockResolvedValueOnce(Array(20).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: listFiles called with offset 40
+      const response = await service.listFiles(testUserId, testFolderId, { limit: 20, offset: 40 });
+
+      // THEN: should pass offset to query
+      const listCall = mockDb.query.mock.calls.find(call =>
+        call[0].includes('OFFSET') && call[0].includes('files')
+      );
+      expect(listCall).toBeDefined();
+      expect(listCall[0]).toContain('OFFSET 40');
+      expect(response.hasMore).toBe(true); // 40 + 20 < 100
+    });
+
+    it('should sort files by name ascending (default)', async () => {
+      // GIVEN: files to list
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '2' });
+      mockDb.query.mockResolvedValueOnce([
+        {
+          id: 'file-1',
+          name: 'aaa.txt',
+          size_bytes: 100,
+          mime_type: 'text/plain',
+          last_modified_at: new Date(),
+          is_password_protected: false,
+        },
+        {
+          id: 'file-2',
+          name: 'zzz.txt',
+          size_bytes: 200,
+          mime_type: 'text/plain',
+          last_modified_at: new Date(),
+          is_password_protected: false,
+        },
+      ]);
+
+      // WHEN: listFiles called without sort (should default to name_asc)
+      await service.listFiles(testUserId, testFolderId);
+
+      // THEN: should use name_asc ordering
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('ORDER BY file_name ASC'),
+        expect.anything()
+      );
+    });
+
+    it('should support sorting by name descending', async () => {
+      // GIVEN: files to list with sort parameter
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '2' });
+      mockDb.query.mockResolvedValueOnce(Array(2).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: listFiles called with sort name_desc
+      await service.listFiles(testUserId, testFolderId, { sort: 'name_desc' });
+
+      // THEN: should use name_desc ordering
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('ORDER BY file_name DESC'),
+        expect.anything()
+      );
+    });
+
+    it('should support sorting by size ascending', async () => {
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '1' });
+      mockDb.query.mockResolvedValueOnce(Array(1).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: sort by size_asc
+      await service.listFiles(testUserId, testFolderId, { sort: 'size_asc' });
+
+      // THEN: should use size ordering
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('ORDER BY size_bytes ASC'),
+        expect.anything()
+      );
+    });
+
+    it('should support sorting by size descending', async () => {
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '1' });
+      mockDb.query.mockResolvedValueOnce(Array(1).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: sort by size_desc
+      await service.listFiles(testUserId, testFolderId, { sort: 'size_desc' });
+
+      // THEN: should use size descending
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('ORDER BY size_bytes DESC'),
+        expect.anything()
+      );
+    });
+
+    it('should support sorting by modified time ascending', async () => {
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '1' });
+      mockDb.query.mockResolvedValueOnce(Array(1).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: sort by modified_asc
+      await service.listFiles(testUserId, testFolderId, { sort: 'modified_asc' });
+
+      // THEN: should use last_modified_at ascending
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('ORDER BY last_modified_at ASC'),
+        expect.anything()
+      );
+    });
+
+    it('should support sorting by modified time descending', async () => {
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '1' });
+      mockDb.query.mockResolvedValueOnce(Array(1).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: sort by modified_desc
+      await service.listFiles(testUserId, testFolderId, { sort: 'modified_desc' });
+
+      // THEN: should use last_modified_at descending
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('ORDER BY last_modified_at DESC'),
+        expect.anything()
+      );
+    });
+
+    it('should filter by MIME type', async () => {
+      // GIVEN: request with mimeType filter
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '2' });
+      mockDb.query.mockResolvedValueOnce(Array(2).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'image/jpeg',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: listFiles called with mimeType filter
+      const response = await service.listFiles(testUserId, testFolderId, { mimeType: 'image/*' });
+
+      // THEN: should filter by MIME type
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('mime_type LIKE'),
+        expect.arrayContaining(['image/*'])
+      );
+      expect(response.files).toHaveLength(2);
+    });
+
+    it('should support wildcard MIME type filters', async () => {
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '3' });
+      mockDb.query.mockResolvedValueOnce(Array(3).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'video/mp4',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: filter by video/*
+      await service.listFiles(testUserId, testFolderId, { mimeType: 'video/*' });
+
+      // THEN: should pass wildcard filter
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('mime_type LIKE'),
+        expect.arrayContaining(['video/*'])
+      );
+    });
+
+    it('should filter by specific MIME type', async () => {
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '1' });
+      mockDb.query.mockResolvedValueOnce(Array(1).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'application/pdf',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: filter by specific MIME type
+      await service.listFiles(testUserId, testFolderId, { mimeType: 'application/pdf' });
+
+      // THEN: should pass exact MIME type
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('mime_type LIKE'),
+        expect.arrayContaining(['application/pdf'])
+      );
+    });
+
+    it('should return empty list when MIME filter matches no files', async () => {
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '0' });
+      mockDb.query.mockResolvedValueOnce([]);
+
+      // WHEN: filter returns no results
+      const response = await service.listFiles(testUserId, testFolderId, { mimeType: 'audio/*' });
+
+      // THEN: return empty files with total=0
+      expect(response.files).toHaveLength(0);
+      expect(response.total).toBe(0);
+      expect(response.hasMore).toBe(false);
+    });
+
+    it('should check READ permission before listing files', async () => {
+      // GIVEN: user without READ permission
+      mockDb.query.mockResolvedValueOnce(null); // verifyFolderAccess returns null
+
+      // WHEN: listFiles called
+      // THEN: throw PermissionDeniedError
+      await expect(service.listFiles(testUserId, testFolderId)).rejects.toThrow(
+        PermissionDeniedError
+      );
+    });
+
+    it('should handle empty folder (0 files)', async () => {
+      // GIVEN: folder with no files
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '0' });
+      mockDb.query.mockResolvedValueOnce([]);
+
+      // WHEN: listFiles called on empty folder
+      const response = await service.listFiles(testUserId, testFolderId);
+
+      // THEN: return empty response
+      expect(response.files).toHaveLength(0);
+      expect(response.total).toBe(0);
+      expect(response.hasMore).toBe(false);
+    });
+
+    it('should exclude soft-deleted files', async () => {
+      // GIVEN: folder with deleted and active files
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '2' });
+      mockDb.query.mockResolvedValueOnce(Array(2).fill({
+        id: 'file-id',
+        name: 'Active File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: listFiles called
+      await service.listFiles(testUserId, testFolderId);
+
+      // THEN: query should filter deleted_at IS NULL
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('deleted_at IS NULL'),
+        expect.anything()
+      );
+    });
+
+    it('should show password-protected status for each file', async () => {
+      // GIVEN: mixed password-protected and unprotected files
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '2' });
+      mockDb.query.mockResolvedValueOnce([
+        {
+          id: 'file-1',
+          name: 'public.txt',
+          size_bytes: 100,
+          mime_type: 'text/plain',
+          last_modified_at: new Date(),
+          is_password_protected: false,
+        },
+        {
+          id: 'file-2',
+          name: 'protected.zip',
+          size_bytes: 1000,
+          mime_type: 'application/zip',
+          last_modified_at: new Date(),
+          is_password_protected: true,
+        },
+      ]);
+
+      // WHEN: listFiles called
+      const response = await service.listFiles(testUserId, testFolderId);
+
+      // THEN: return password status for each file
+      expect(response.files[0].isPasswordProtected).toBe(false);
+      expect(response.files[0].requiresPassword).toBe(false);
+      expect(response.files[1].isPasswordProtected).toBe(true);
+      expect(response.files[1].requiresPassword).toBe(true);
+    });
+
+    it('should calculate hasMore correctly with offset', async () => {
+      // GIVEN: 50 total files, requesting first 20
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '50' });
+      mockDb.query.mockResolvedValueOnce(Array(20).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: listFiles with offset 0, limit 20
+      const response1 = await service.listFiles(testUserId, testFolderId, { limit: 20, offset: 0 });
+
+      // THEN: hasMore should be true (20 < 50)
+      expect(response1.hasMore).toBe(true);
+
+      // WHEN: listFiles with offset 40, limit 20
+      jest.clearAllMocks();
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '50' });
+      mockDb.query.mockResolvedValueOnce(Array(10).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      const response2 = await service.listFiles(testUserId, testFolderId, { limit: 20, offset: 40 });
+
+      // THEN: hasMore should be false (40 + 10 >= 50)
+      expect(response2.hasMore).toBe(false);
+    });
+
+    it('should handle pagination boundaries correctly', async () => {
+      // GIVEN: exactly 100 files, requesting last page (limit 20, offset 80)
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '100' });
+      mockDb.query.mockResolvedValueOnce(Array(20).fill({
+        id: 'file-id',
+        name: 'File',
+        size_bytes: 1000,
+        mime_type: 'text/plain',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: listFiles at boundary
+      const response = await service.listFiles(testUserId, testFolderId, { limit: 20, offset: 80 });
+
+      // THEN: should handle correctly
+      expect(response.files).toHaveLength(20);
+      expect(response.total).toBe(100);
+      expect(response.hasMore).toBe(false); // 80 + 20 >= 100
+    });
+
+    it('should combine pagination, sorting, and filtering', async () => {
+      // GIVEN: complex query with all parameters
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({ total: '10' });
+      mockDb.query.mockResolvedValueOnce(Array(5).fill({
+        id: 'file-id',
+        name: 'Image',
+        size_bytes: 2048000,
+        mime_type: 'image/jpeg',
+        last_modified_at: new Date(),
+        is_password_protected: false,
+      }));
+
+      // WHEN: listFiles with all parameters
+      const response = await service.listFiles(testUserId, testFolderId, {
+        limit: 10,
+        offset: 0,
+        mimeType: 'image/*',
+        sort: 'size_desc',
+      });
+
+      // THEN: all parameters should be applied
+      expect(response.files).toHaveLength(5);
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('mime_type LIKE'),
+        expect.anything()
+      );
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('ORDER BY size_bytes DESC'),
+        expect.anything()
+      );
     });
   });
 
