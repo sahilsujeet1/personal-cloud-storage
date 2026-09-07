@@ -6,3 +6,4 @@
 export * from './file-system-monitor';
 export * from './event-transmission';
 export * from './event-queue';
+export * from './sync.service';
