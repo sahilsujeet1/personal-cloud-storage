@@ -4,7 +4,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ActivityIndicator, View } from 'react-native';
 import LoginScreen from './screens/LoginScreen';
 import DeviceListScreen from './screens/DeviceListScreen';
-// import FileBrowserScreen from './screens/FileBrowserScreen';
+import FileBrowserScreen from './screens/FileBrowserScreen';
 import { authService } from './services/auth.service';
 
 const Stack = createNativeStackNavigator();
@@ -47,8 +47,7 @@ const App: React.FC = () => {
         {isSignedIn ? (
           <>
             <Stack.Screen name="DeviceList" component={DeviceListScreen} />
-            {/* <Stack.Screen name="FileBrowser" component={FileBrowserScreen} />
-            <Stack.Screen name="DeviceRegistration" component={DeviceRegistrationScreen} /> */}
+            <Stack.Screen name="FileBrowser" component={FileBrowserScreen} />
           </>
         ) : (
           <Stack.Screen name="Login" component={LoginScreen} />
