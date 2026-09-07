@@ -56,7 +56,7 @@ export class DeviceRegistrationService {
     userId: string,
     request: InitializeRegistrationRequest
   ): Promise<InitializeRegistrationResponse> {
-    const { deviceName, deviceType, deviceUuid } = request;
+    const { deviceType, deviceUuid } = request;
 
     // Validate device type
     if (!VALID_DEVICE_TYPES.includes(deviceType)) {

@@ -356,6 +356,77 @@ describe('StorageController (Integration Tests)', () => {
       // THEN: service still called
       expect(mockFileAccessService.downloadZip).toHaveBeenCalledWith('user-123-uuid', []);
     });
+
+    it('should set Content-Disposition header for ZIP download', async () => {
+      // GIVEN: ZIP download request
+      const fileIds = ['file-1', 'file-2'];
+      const body = { fileIds };
+
+      const mockStream = {
+        pipe: jest.fn(),
+      };
+
+      mockFileAccessService.downloadZip.mockResolvedValue({
+        stream: mockStream,
+        headers: {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': 'attachment; filename="archive.zip"',
+        },
+      });
+
+      const mockRes = {
+        setHeader: jest.fn(),
+      } as any;
+
+      // WHEN: downloadZip called
+      await controller.downloadZip(mockRequest, mockRes, body);
+
+      // THEN: Content-Disposition header set
+      expect(mockRes.setHeader).toHaveBeenCalledWith(
+        'Content-Disposition',
+        'attachment; filename="archive.zip"'
+      );
+    });
+
+    it('should pass fileIds array to service', async () => {
+      // GIVEN: ZIP request with multiple files
+      const fileIds = ['file-a', 'file-b', 'file-c'];
+      const body = { fileIds };
+
+      const mockStream = { pipe: jest.fn() };
+      mockFileAccessService.downloadZip.mockResolvedValue({
+        stream: mockStream,
+        headers: { 'Content-Type': 'application/zip' },
+      });
+
+      const mockRes = { setHeader: jest.fn() } as any;
+
+      // WHEN: downloadZip called
+      await controller.downloadZip(mockRequest, mockRes, body);
+
+      // THEN: exact fileIds array passed
+      expect(mockFileAccessService.downloadZip).toHaveBeenCalledWith(
+        'user-123-uuid',
+        ['file-a', 'file-b', 'file-c']
+      );
+    });
+
+    it('should handle FileSizeLimitError from service', async () => {
+      // GIVEN: files exceeding 2GB limit
+      const body = { fileIds: ['huge-1', 'huge-2'] };
+
+      mockFileAccessService.downloadZip.mockRejectedValue(
+        new Error('FileSizeLimitError')
+      );
+
+      const mockRes = { setHeader: jest.fn() } as any;
+
+      // WHEN: downloadZip called with oversized files
+      // THEN: error propagates to controller
+      await expect(
+        controller.downloadZip(mockRequest, mockRes, body)
+      ).rejects.toThrow();
+    });
   });
 
   // ================================================================================
