@@ -43,23 +43,23 @@ describe('FileAccessService (Integration Tests)', () => {
   describe('FileAccessService.listFolders() - Spec 6.1', () => {
     it('should list subfolders with pagination (20 per page)', async () => {
       // GIVEN: folder with 50 subfolders
-      mockDb.query.mockResolvedValueOnce({ total: '50' }); // Count query
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List, 4) Breadcrumbs (x20)
       mockDb.query.mockResolvedValueOnce([
-        // Folder access verification
+        // 1) Folder access verification
         { id: testFolderId, drive_id: testDriveId }
       ]);
-      mockDb.query.mockResolvedValueOnce({ total: '50' }); // Count subfolders
+      mockDb.query.mockResolvedValueOnce({ total: '50' }); // 2) Count subfolders
 
       const subfolders = Array.from({ length: 20 }, (_, i) => ({
         id: `subfolder-${i}`,
-        folder_name: `Folder ${i}`,
-        folder_path: `/parent/folder-${i}`,
+        name: `Folder ${i}`,  // SQL alias: folder_name as name
+        path: `/parent/folder-${i}`,  // SQL alias: folder_path as path
         is_password_protected: false,
         parent_folder_id: testFolderId,
       }));
-      mockDb.query.mockResolvedValueOnce(subfolders); // List subfolders
+      mockDb.query.mockResolvedValueOnce(subfolders); // 3) List subfolders
 
-      // For breadcrumbs
+      // 4) For breadcrumbs (one call per folder)
       mockDb.query.mockResolvedValue({ id: testFolderId, folder_name: 'Root', parent_folder_id: null });
 
       // WHEN: listFolders called with pagination
@@ -136,8 +136,8 @@ describe('FileAccessService (Integration Tests)', () => {
       mockDb.query.mockResolvedValueOnce([
         {
           id: 'deep-subfolder',
-          folder_name: 'Deep Folder',
-          folder_path: '/root/parent/deep',
+          name: 'Deep Folder',  // SQL alias
+          path: '/root/parent/deep',  // SQL alias
           is_password_protected: false,
           parent_folder_id: testFolderId,
         },
@@ -167,7 +167,7 @@ describe('FileAccessService (Integration Tests)', () => {
 
     it('should show password-protected folder status', async () => {
       // GIVEN: password-protected folder exists
-      mockDb.query.mockResolvedValueOnce({ total: '1' });
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List, 4) Breadcrumbs
       mockDb.query.mockResolvedValueOnce([
         { id: testFolderId, drive_id: testDriveId }
       ]);
@@ -175,8 +175,8 @@ describe('FileAccessService (Integration Tests)', () => {
       mockDb.query.mockResolvedValueOnce([
         {
           id: 'protected-folder',
-          folder_name: 'Secure Folder',
-          folder_path: '/root/secure',
+          name: 'Secure Folder',  // SQL alias
+          path: '/root/secure',  // SQL alias
           is_password_protected: true,
           parent_folder_id: testFolderId,
         },
@@ -193,16 +193,16 @@ describe('FileAccessService (Integration Tests)', () => {
 
     it('should exclude soft-deleted folders', async () => {
       // GIVEN: folders include deleted ones
-      mockDb.query.mockResolvedValueOnce({ total: '5' });
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List, 4) Breadcrumbs (x3)
       mockDb.query.mockResolvedValueOnce([
         { id: testFolderId, drive_id: testDriveId }
       ]);
       mockDb.query.mockResolvedValueOnce({ total: '5' });
       // Only 3 active (non-deleted) folders returned
       mockDb.query.mockResolvedValueOnce([
-        { id: 'folder-1', folder_name: 'Active 1', folder_path: '/path/1', is_password_protected: false, parent_folder_id: testFolderId },
-        { id: 'folder-2', folder_name: 'Active 2', folder_path: '/path/2', is_password_protected: false, parent_folder_id: testFolderId },
-        { id: 'folder-3', folder_name: 'Active 3', folder_path: '/path/3', is_password_protected: false, parent_folder_id: testFolderId },
+        { id: 'folder-1', name: 'Active 1', path: '/path/1', is_password_protected: false, parent_folder_id: testFolderId },
+        { id: 'folder-2', name: 'Active 2', path: '/path/2', is_password_protected: false, parent_folder_id: testFolderId },
+        { id: 'folder-3', name: 'Active 3', path: '/path/3', is_password_protected: false, parent_folder_id: testFolderId },
       ]);
       mockDb.query.mockResolvedValue(null);
 
@@ -220,7 +220,7 @@ describe('FileAccessService (Integration Tests)', () => {
 
     it('should handle empty folder (no subfolders)', async () => {
       // GIVEN: folder with no subfolders
-      mockDb.query.mockResolvedValueOnce({ total: '0' });
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List
       mockDb.query.mockResolvedValueOnce([
         { id: testFolderId, drive_id: testDriveId }
       ]);
@@ -238,15 +238,15 @@ describe('FileAccessService (Integration Tests)', () => {
 
     it('should calculate hasMore correctly', async () => {
       // GIVEN: 50 total folders, requesting first 20
-      mockDb.query.mockResolvedValueOnce({ total: '50' });
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List, 4) Breadcrumbs (x20)
       mockDb.query.mockResolvedValueOnce([
         { id: testFolderId, drive_id: testDriveId }
       ]);
       mockDb.query.mockResolvedValueOnce({ total: '50' });
       mockDb.query.mockResolvedValueOnce(Array(20).fill({
         id: 'folder-id',
-        folder_name: 'Folder',
-        folder_path: '/path',
+        name: 'Folder',  // SQL alias
+        path: '/path',  // SQL alias
         is_password_protected: false,
         parent_folder_id: testFolderId,
       }));
@@ -270,8 +270,8 @@ describe('FileAccessService (Integration Tests)', () => {
       mockDb.query.mockResolvedValueOnce({ total: '50' });
       mockDb.query.mockResolvedValueOnce(Array(10).fill({
         id: 'folder-id',
-        folder_name: 'Folder',
-        folder_path: '/path',
+        name: 'Folder',  // SQL alias
+        path: '/path',  // SQL alias
         is_password_protected: false,
         parent_folder_id: testFolderId,
       }));
@@ -288,15 +288,15 @@ describe('FileAccessService (Integration Tests)', () => {
 
     it('should handle pagination boundaries correctly', async () => {
       // GIVEN: 100 total folders
-      mockDb.query.mockResolvedValueOnce({ total: '100' });
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List, 4) Breadcrumbs (x20)
       mockDb.query.mockResolvedValueOnce([
         { id: testFolderId, drive_id: testDriveId }
       ]);
       mockDb.query.mockResolvedValueOnce({ total: '100' });
       mockDb.query.mockResolvedValueOnce(Array(20).fill({
         id: 'folder-id',
-        folder_name: 'Folder',
-        folder_path: '/path',
+        name: 'Folder',  // SQL alias
+        path: '/path',  // SQL alias
         is_password_protected: false,
         parent_folder_id: testFolderId,
       }));
