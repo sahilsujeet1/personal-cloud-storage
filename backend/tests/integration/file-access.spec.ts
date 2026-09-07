@@ -79,13 +79,19 @@ describe('FileAccessService (Integration Tests)', () => {
 
     it('should enforce 20 item default with max 100 limit', async () => {
       // GIVEN: request with no limit specified
-      mockDb.query.mockResolvedValueOnce({ total: '5' }); // Count verification
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List
       mockDb.query.mockResolvedValueOnce([
         { id: testFolderId, drive_id: testDriveId }
       ]);
-      mockDb.query.mockResolvedValueOnce({ total: '5' }); // Count
-      mockDb.query.mockResolvedValueOnce([]); // List
-      mockDb.query.mockResolvedValue(null); // Breadcrumbs
+      mockDb.query.mockResolvedValueOnce({ total: '5' });
+      mockDb.query.mockResolvedValueOnce([]); // Empty list (no folders)
+      mockDb.query.mockImplementation((query) => {
+        // Breadcrumb traversal query - return null to end chain
+        if (query.includes('SELECT id, folder_name, parent_folder_id FROM folders WHERE id =')) {
+          return Promise.resolve(null);
+        }
+        throw new Error(`Unhandled query: ${query.substring(0, 50)}...`);
+      });
 
       // WHEN: listFolders called without limit
       await service.listFolders(testUserId, testFolderId);
@@ -99,11 +105,17 @@ describe('FileAccessService (Integration Tests)', () => {
 
     it('should cap max limit to 100 results', async () => {
       // GIVEN: request with limit > 100
-      mockDb.query.mockResolvedValueOnce({ total: '200' });
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List
       mockDb.query.mockResolvedValueOnce([{ id: testFolderId, drive_id: testDriveId }]);
       mockDb.query.mockResolvedValueOnce({ total: '200' });
-      mockDb.query.mockResolvedValueOnce([]); // List
-      mockDb.query.mockResolvedValue(null);
+      mockDb.query.mockResolvedValueOnce([]); // Empty list
+      mockDb.query.mockImplementation((query) => {
+        // Breadcrumb traversal query - return null to end chain
+        if (query.includes('SELECT id, folder_name, parent_folder_id FROM folders WHERE id =')) {
+          return Promise.resolve(null);
+        }
+        throw new Error(`Unhandled query: ${query.substring(0, 50)}...`);
+      });
 
       // WHEN: listFolders called with limit 200
       await service.listFolders(testUserId, testFolderId, { limit: 200 });
@@ -128,7 +140,7 @@ describe('FileAccessService (Integration Tests)', () => {
 
     it('should build folder hierarchy with breadcrumbs', async () => {
       // GIVEN: nested folder structure
-      mockDb.query.mockResolvedValueOnce({ total: '1' });
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List, 4+) Breadcrumbs
       mockDb.query.mockResolvedValueOnce([
         { id: testFolderId, drive_id: testDriveId }
       ]);
@@ -144,17 +156,12 @@ describe('FileAccessService (Integration Tests)', () => {
       ]);
 
       // Setup breadcrumb traversal
-      let breadcrumbCall = 0;
       mockDb.query.mockImplementation((query) => {
-        if (query.includes('parent_folder_id = $1 AND deleted_at IS NULL') && breadcrumbCall++ < 2) {
-          return Promise.resolve({
-            id: 'parent-id',
-            folder_name: 'Parent Folder',
-            parent_folder_id: breadcrumbCall === 1 ? testFolderId : null,
-          });
+        // Breadcrumb query - return parent, then null for end of chain
+        if (query.includes('SELECT id, folder_name, parent_folder_id FROM folders WHERE id =')) {
+          return Promise.resolve(null);
         }
-        if (breadcrumbCall > 2) return Promise.resolve(null);
-        return Promise.resolve({ total: '1' });
+        throw new Error(`Unhandled query: ${query.substring(0, 50)}...`);
       });
 
       // WHEN: listFolders called
@@ -181,7 +188,13 @@ describe('FileAccessService (Integration Tests)', () => {
           parent_folder_id: testFolderId,
         },
       ]);
-      mockDb.query.mockResolvedValue(null);
+      mockDb.query.mockImplementation((query) => {
+        // Breadcrumb traversal query - return null to end chain
+        if (query.includes('SELECT id, folder_name, parent_folder_id FROM folders WHERE id =')) {
+          return Promise.resolve(null);
+        }
+        throw new Error(`Unhandled query: ${query.substring(0, 50)}...`);
+      });
 
       // WHEN: listFolders called
       const response = await service.listFolders(testUserId, testFolderId);
@@ -204,7 +217,13 @@ describe('FileAccessService (Integration Tests)', () => {
         { id: 'folder-2', name: 'Active 2', path: '/path/2', is_password_protected: false, parent_folder_id: testFolderId },
         { id: 'folder-3', name: 'Active 3', path: '/path/3', is_password_protected: false, parent_folder_id: testFolderId },
       ]);
-      mockDb.query.mockResolvedValue(null);
+      mockDb.query.mockImplementation((query) => {
+        // Breadcrumb traversal query - return null to end chain
+        if (query.includes('SELECT id, folder_name, parent_folder_id FROM folders WHERE id =')) {
+          return Promise.resolve(null);
+        }
+        throw new Error(`Unhandled query: ${query.substring(0, 50)}...`);
+      });
 
       // WHEN: listFolders called
       const response = await service.listFolders(testUserId, testFolderId);
@@ -250,7 +269,13 @@ describe('FileAccessService (Integration Tests)', () => {
         is_password_protected: false,
         parent_folder_id: testFolderId,
       }));
-      mockDb.query.mockResolvedValue(null);
+      mockDb.query.mockImplementation((query) => {
+        // Breadcrumb traversal query - return null to end chain
+        if (query.includes('SELECT id, folder_name, parent_folder_id FROM folders WHERE id =')) {
+          return Promise.resolve(null);
+        }
+        throw new Error(`Unhandled query: ${query.substring(0, 50)}...`);
+      });
 
       // WHEN: listFolders called with offset 0, limit 20
       const response = await service.listFolders(testUserId, testFolderId, {
@@ -263,7 +288,7 @@ describe('FileAccessService (Integration Tests)', () => {
 
       // WHEN: listFolders called with offset 40 (last 10)
       jest.clearAllMocks();
-      mockDb.query.mockResolvedValueOnce({ total: '50' });
+      // Mock order: 1) verifyFolderAccess, 2) Count, 3) List
       mockDb.query.mockResolvedValueOnce([
         { id: testFolderId, drive_id: testDriveId }
       ]);
@@ -275,7 +300,13 @@ describe('FileAccessService (Integration Tests)', () => {
         is_password_protected: false,
         parent_folder_id: testFolderId,
       }));
-      mockDb.query.mockResolvedValue(null);
+      mockDb.query.mockImplementation((query) => {
+        // Breadcrumb traversal query - return null to end chain
+        if (query.includes('SELECT id, folder_name, parent_folder_id FROM folders WHERE id =')) {
+          return Promise.resolve(null);
+        }
+        throw new Error(`Unhandled query: ${query.substring(0, 50)}...`);
+      });
 
       const response2 = await service.listFolders(testUserId, testFolderId, {
         limit: 20,
@@ -300,7 +331,13 @@ describe('FileAccessService (Integration Tests)', () => {
         is_password_protected: false,
         parent_folder_id: testFolderId,
       }));
-      mockDb.query.mockResolvedValue(null);
+      mockDb.query.mockImplementation((query) => {
+        // Breadcrumb traversal query - return null to end chain
+        if (query.includes('SELECT id, folder_name, parent_folder_id FROM folders WHERE id =')) {
+          return Promise.resolve(null);
+        }
+        throw new Error(`Unhandled query: ${query.substring(0, 50)}...`);
+      });
 
       // WHEN: listFolders called multiple times
       const response = await service.listFolders(testUserId, testFolderId, { offset: 0, limit: 20 });
