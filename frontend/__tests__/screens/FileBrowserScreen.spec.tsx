@@ -1,15 +1,12 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react-native';
-import { NavigationContainer } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import FileBrowserScreen from '../../src/screens/FileBrowserScreen';
 import { fileService } from '../../src/services/file.service';
 import { websocketService } from '../../src/services/websocket.service';
 
 jest.mock('../../src/services/file.service');
 jest.mock('../../src/services/websocket.service');
-
-const Stack = createNativeStackNavigator();
+jest.mock('@react-navigation/native');
 
 const mockNavigation = {
   navigate: jest.fn(),
@@ -78,9 +75,7 @@ describe('FileBrowserScreen', () => {
 
   it('should load drives on mount', async () => {
     render(
-      <NavigationContainer>
-        <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
     );
 
     await waitFor(() => {
@@ -98,10 +93,10 @@ describe('FileBrowserScreen', () => {
       files: [mockFile],
     });
 
-    const { rerender } = render(
-      <NavigationContainer>
+    render(
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     await waitFor(() => {
@@ -125,9 +120,9 @@ describe('FileBrowserScreen', () => {
 
   it('should show breadcrumb navigation', async () => {
     render(
-      <NavigationContainer>
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     await waitFor(() => {
@@ -154,9 +149,9 @@ describe('FileBrowserScreen', () => {
 
   it('should allow navigating back via breadcrumb', async () => {
     render(
-      <NavigationContainer>
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     await waitFor(() => {
@@ -185,7 +180,7 @@ describe('FileBrowserScreen', () => {
   });
 
   it('should stream file download with progress', async () => {
-    (fileService.downloadFile as jest.Mock).mockImplementation((fileId, onProgress) => {
+    (fileService.downloadFile as jest.Mock).mockImplementation((_fileId, _token, onProgress) => {
       // Simulate progress updates
       onProgress({ percent: 25, bytesDownloaded: 625000, totalBytes: 2500000 });
       onProgress({ percent: 50, bytesDownloaded: 1250000, totalBytes: 2500000 });
@@ -194,9 +189,9 @@ describe('FileBrowserScreen', () => {
     });
 
     render(
-      <NavigationContainer>
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     await waitFor(() => {
@@ -237,9 +232,9 @@ describe('FileBrowserScreen', () => {
     });
 
     render(
-      <NavigationContainer>
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     await waitFor(() => {
@@ -298,9 +293,9 @@ describe('FileBrowserScreen', () => {
     );
 
     render(
-      <NavigationContainer>
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     await waitFor(() => {
@@ -337,15 +332,14 @@ describe('FileBrowserScreen', () => {
   });
 
   it('should show device offline status', async () => {
-    let statusCallback = jest.fn();
     (websocketService.subscribeToDeviceStatus as jest.Mock).mockReturnValue(
       jest.fn()
     );
 
     render(
-      <NavigationContainer>
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     await waitFor(() => {
@@ -384,9 +378,9 @@ describe('FileBrowserScreen', () => {
     );
 
     render(
-      <NavigationContainer>
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     // Should show loading indicator initially
@@ -406,9 +400,9 @@ describe('FileBrowserScreen', () => {
     );
 
     render(
-      <NavigationContainer>
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     await waitFor(() => {
@@ -425,9 +419,9 @@ describe('FileBrowserScreen', () => {
       .mockResolvedValueOnce([mockDrive]);
 
     render(
-      <NavigationContainer>
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     await waitFor(() => {
@@ -456,9 +450,9 @@ describe('FileBrowserScreen', () => {
     });
 
     render(
-      <NavigationContainer>
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     await waitFor(() => {
@@ -488,9 +482,9 @@ describe('FileBrowserScreen', () => {
     );
 
     const { unmount } = render(
-      <NavigationContainer>
+      
         <FileBrowserScreen navigation={mockNavigation} route={mockRoute} />
-      </NavigationContainer>
+      
     );
 
     await waitFor(() => {
