@@ -99,7 +99,7 @@ describe('StorageController (Integration Tests)', () => {
 
   describe('StorageController.listFiles() - Spec 6.2', () => {
     it('should call service.listFiles with correct parameters', async () => {
-      // GIVEN: file listing request
+      // GIVEN: file listing request with all parameters
       const folderId = 'folder-123';
       const limit = 20;
       const offset = 0;
@@ -107,12 +107,22 @@ describe('StorageController (Integration Tests)', () => {
       const sort = 'name_asc';
 
       mockFileAccessService.listFiles.mockResolvedValue({
-        files: [],
+        files: [
+          {
+            id: 'file-1',
+            name: 'document.pdf',
+            sizeBytes: 1024000,
+            mimeType: 'application/pdf',
+            lastModified: new Date(),
+            isPasswordProtected: false,
+            requiresPassword: false,
+          },
+        ],
         total: 30,
         hasMore: true,
       });
 
-      // WHEN: listFiles called
+      // WHEN: listFiles called with all parameters
       const result = await controller.listFiles(
         mockRequest,
         folderId,
@@ -134,27 +144,83 @@ describe('StorageController (Integration Tests)', () => {
         }
       );
       expect(result.total).toBe(30);
+      expect(result.files).toHaveLength(1);
     });
 
-    it('should support optional filters', async () => {
-      // GIVEN: request with only required params
+    it('should support optional filters and sorting', async () => {
+      // GIVEN: request with minimal params
       const folderId = 'folder-123';
 
       mockFileAccessService.listFiles.mockResolvedValue({
         files: [],
-        total: 30,
+        total: 0,
         hasMore: false,
       });
 
       // WHEN: listFiles called without optional params
-      await controller.listFiles(mockRequest, folderId, undefined, undefined, undefined, undefined);
+      const result = await controller.listFiles(
+        mockRequest,
+        folderId,
+        undefined,
+        undefined,
+        undefined,
+        undefined
+      );
 
       // THEN: service called with undefined for optional params
       expect(mockFileAccessService.listFiles).toHaveBeenCalledWith(
         'user-123-uuid',
         folderId,
-        { limit: undefined, offset: undefined, mimeType: undefined, sort: undefined }
+        {
+          limit: undefined,
+          offset: undefined,
+          mimeType: undefined,
+          sort: undefined,
+        }
       );
+      expect(result.files).toHaveLength(0);
+    });
+
+    it('should support MIME type filtering', async () => {
+      // GIVEN: request with mimeType filter only
+      const folderId = 'folder-123';
+      const mimeType = 'video/*';
+
+      mockFileAccessService.listFiles.mockResolvedValue({
+        files: [
+          {
+            id: 'video-1',
+            name: 'movie.mp4',
+            sizeBytes: 104857600,
+            mimeType: 'video/mp4',
+            lastModified: new Date(),
+            isPasswordProtected: false,
+            requiresPassword: false,
+          },
+        ],
+        total: 5,
+        hasMore: true,
+      });
+
+      // WHEN: listFiles called with mimeType
+      const result = await controller.listFiles(
+        mockRequest,
+        folderId,
+        undefined,
+        undefined,
+        mimeType,
+        undefined
+      );
+
+      // THEN: service called with mimeType filter
+      expect(mockFileAccessService.listFiles).toHaveBeenCalledWith(
+        'user-123-uuid',
+        folderId,
+        expect.objectContaining({
+          mimeType,
+        })
+      );
+      expect(result.files[0].mimeType).toBe('video/mp4');
     });
   });
 
