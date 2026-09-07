@@ -21,6 +21,10 @@ This file serves as an index of persistent memory files for future Claude sessio
 - [tdd-enforcement-strategy.md](../memory/tdd-enforcement-strategy.md) — How TDD is enforced in this project
 - [phase-1-implementation-plan.md](../memory/phase-1-implementation-plan.md) — Week-by-week Phase 1 breakdown
 
+#### Session 2: Phase 1 Week 1 Implementation (2026-09-07)
+- [session-2-week-1-complete.md](../memory/session-2-week-1-complete.md) — Authentication service implemented (10/10 tests passing)
+- [current-project-state.md](../memory/current-project-state.md) — What's done, what's next, ready for Week 2
+
 ---
 
 ## How to Update Memory
@@ -96,7 +100,10 @@ Before ending a session, save learnings:
 
 ---
 
-**Last Updated**: 2026-09-07 (Session 1: Project Initialization Complete)  
-**Session 1 Completed**: All documentation, specs, architecture created  
-**Next Update**: After implementing Phase 1 modules (auth, device registration)
+**Last Updated**: 2026-09-07 (Session 2: Week 1 Auth Service Complete)  
+**Sessions Completed**: 
+- Session 1: Project initialization + documentation (6,400+ lines)
+- Session 2: Week 1 implementation (auth service, 10/10 tests passing)
+**Phase 1 Progress**: 30% Complete (Week 1 of 3)
+**Next Session**: Week 2 - Device Registration & Management (Task 1.6, 2.1, 2.2)
 
