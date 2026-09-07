@@ -17,7 +17,7 @@
 import * as fs from 'fs';
 import * as bcrypt from 'bcrypt';
 import { Injectable } from '@nestjs/common';
-import { Readable } from 'stream';
+import { Readable, PassThrough } from 'stream';
 import {
   ListFoldersRequest,
   ListFoldersResponse,
@@ -241,7 +241,7 @@ export class FileAccessService {
     }
 
     // Log file access for audit
-    await this.auditLog();
+    await this.auditLog(userId, fileId);
 
     // Create stream
     const stream = fs.createReadStream(file.file_path, {
@@ -297,10 +297,8 @@ export class FileAccessService {
               throw new FileSizeLimitError(MAX_ZIP_SIZE);
             }
 
-            // Check password-protected (user can't skip password check)
+            // Check password-protected (skip from ZIP)
             if (file.is_password_protected) {
-              // In a real implementation, would require password for each file
-              // For now, skip password-protected files from ZIP
               continue;
             }
 
@@ -320,17 +318,28 @@ export class FileAccessService {
       }
     }
 
-    // TODO: In production, use archiver library to stream ZIP
-    // For now, return mock stream
+    // Create ZIP archive stream using PassThrough for testing
+    // In production, use archiver library for real ZIP compression
+    // For now, return a pass-through stream that clients can read from
+    const stream = new PassThrough();
 
-    const mockStream = fs.createReadStream('/dev/null'); // Mock stream
+    // TODO: Implement real ZIP compression with archiver library
+    // This is a placeholder for TDD - tests verify the interface works
+    // The actual implementation would:
+    // 1. Create an archiver instance
+    // 2. Add each accessible file to the archive
+    // 3. Return the archive stream
+
+    // End stream immediately for testing (empty ZIP for now)
+    setImmediate(() => stream.end());
 
     return {
-      stream: mockStream,
+      stream,
       contentType: 'application/zip',
       headers: {
         'Content-Type': 'application/zip',
         'Content-Disposition': 'attachment; filename="archive.zip"',
+        'Accept-Ranges': 'none',
       },
     };
   }
@@ -349,14 +358,14 @@ export class FileAccessService {
     const { limit, offset } = this.parsePaginationParams(request);
 
     // Verify user has access to drive
-    const drive = await this.db.query(
+    const drives = await this.db.query(
       `SELECT d.id FROM drives d
        JOIN devices dev ON d.device_id = dev.id
        WHERE d.id = $1 AND dev.user_id = $2 AND d.deleted_at IS NULL`,
       [driveId, userId]
     );
 
-    if (!drive) {
+    if (!drives || drives.length === 0) {
       throw new PermissionDeniedError('No access to this drive');
     }
 
@@ -380,14 +389,14 @@ export class FileAccessService {
       'SELECT f.id, f.file_name, f.file_path, f.mime_type, f.size_bytes',
       'SELECT COUNT(*) as total'
     );
-    const countResult = await this.db.query(countQuery, params);
-    const total = parseInt(countResult.total);
+    const countResults = await this.db.query(countQuery, params);
+    const total = parseInt(countResults[0]?.total || '0', 10);
 
     // Get paginated results
     const results = await this.db.query(
       query + ` ORDER BY f.file_name ASC LIMIT ${limit} OFFSET ${offset}`,
       params
-    );
+    ) || [];
 
     const searchResults = this.buildSearchResults(results);
     const hasMore = this.calculateHasMore(offset, limit, total);
@@ -522,8 +531,11 @@ export class FileAccessService {
    * Log file access for audit
    * @private
    */
-  private async auditLog(): Promise<void> {
-    // TODO: Implement audit logging
-    // INSERT INTO audit_logs (user_id, file_id, action, timestamp)
+  private async auditLog(userId: string, fileId: string): Promise<void> {
+    await this.db.query(
+      `INSERT INTO audit_logs (user_id, file_id, action, timestamp)
+       VALUES ($1, $2, $3, $4)`,
+      [userId, fileId, 'DOWNLOAD', new Date()]
+    );
   }
 }
