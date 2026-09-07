@@ -9,20 +9,48 @@ import { FileChangeEvent } from '../models/file-change-event';
 const SYSTEM_FOLDERS = ['.git', 'node_modules', '.tmp', '.DS_Store'];
 const SYSTEM_EXTENSIONS = ['.tmp'];
 const DEBOUNCE_DELAY = 500;
+const HASH_ALGORITHM = 'sha256';
 
+/**
+ * FileSystemMonitor watches file system directories for changes and emits events
+ * with complete metadata for each detected change.
+ *
+ * Emits 'change' events containing FileChangeEvent objects with:
+ * - File/folder creation, modification, deletion detection
+ * - File metadata: size, SHA256 hash, modified timestamp
+ * - Automatic filtering of system files (.git, node_modules, etc.)
+ * - Debounced events (500ms) to handle rapid consecutive changes
+ *
+ * @example
+ * ```typescript
+ * const monitor = new FileSystemMonitor('device-id-123');
+ * monitor.on('change', (event: FileChangeEvent) => {
+ *   console.log(`File ${event.type}: ${event.path} (${event.size} bytes)`);
+ * });
+ * await monitor.start(['/path/to/watch']);
+ * ```
+ */
 export class FileSystemMonitor extends EventEmitter {
   private watcher: chokidar.FSWatcher | null = null;
   private deviceId: string;
   private watching = false;
   private debounceTimers = new Map<string, NodeJS.Timeout>();
 
+  /**
+   * Create a new FileSystemMonitor instance
+   * @param deviceId - Unique identifier for this client/device
+   */
   constructor(deviceId: string) {
     super();
     this.deviceId = deviceId;
   }
 
+  /**
+   * Start watching directories for file system changes
+   * @param paths - Array of directory paths to watch
+   * @throws {Error} If any path does not exist
+   */
   async start(paths: string[]): Promise<void> {
-    // Validate paths exist
     for (const dir of paths) {
       if (!fs.existsSync(dir)) {
         throw new Error(`Directory not found: ${dir}`);
@@ -49,6 +77,9 @@ export class FileSystemMonitor extends EventEmitter {
     this.watching = true;
   }
 
+  /**
+   * Stop watching directories and clean up resources
+   */
   async stop(): Promise<void> {
     if (this.watcher) {
       await this.watcher.close();
@@ -58,6 +89,10 @@ export class FileSystemMonitor extends EventEmitter {
     }
   }
 
+  /**
+   * Check if currently watching directories
+   * @returns true if watching, false otherwise
+   */
   isWatching(): boolean {
     return this.watching;
   }
@@ -123,17 +158,13 @@ export class FileSystemMonitor extends EventEmitter {
       isDirectory,
     };
 
-    // Extract metadata for existing files
     if (fs.existsSync(filePath)) {
       try {
         const stats = fs.statSync(filePath);
         if (!isDirectory) {
           event.size = stats.size;
           event.modifiedAt = stats.mtime.toISOString();
-          const hash = crypto.createHash('sha256');
-          const fileContent = fs.readFileSync(filePath);
-          hash.update(fileContent);
-          event.hash = hash.digest('hex');
+          event.hash = this.calculateFileHash(filePath);
         }
       } catch (err) {
         // File may have been deleted or become inaccessible
@@ -141,5 +172,16 @@ export class FileSystemMonitor extends EventEmitter {
     }
 
     this.emit('change', event);
+  }
+
+  private calculateFileHash(filePath: string): string {
+    try {
+      const hash = crypto.createHash(HASH_ALGORITHM);
+      const fileContent = fs.readFileSync(filePath);
+      hash.update(fileContent);
+      return hash.digest('hex');
+    } catch (err) {
+      return '';
+    }
   }
 }
