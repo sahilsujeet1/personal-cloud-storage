@@ -14,17 +14,13 @@
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import * as request from 'supertest';
+import request from 'supertest';
 import { DeviceController } from '../../src/modules/devices/device.controller';
-import {
-  DeviceRegistrationService,
-  DeviceService,
-} from '../../src/modules/devices/device-registration.service';
+import { DeviceRegistrationService } from '../../src/modules/devices/device-registration.service';
+import { DeviceService } from '../../src/modules/devices/device.service';
 
 describe('DeviceController (Integration Tests)', () => {
   let app: INestApplication;
-  let deviceRegistrationService: DeviceRegistrationService;
-  let deviceService: DeviceService;
 
   // Mock database
   const mockDb = {
@@ -63,11 +59,6 @@ describe('DeviceController (Integration Tests)', () => {
     app = module.createNestApplication();
     app.useGlobalPipes(new ValidationPipe());
     await app.init();
-
-    deviceRegistrationService = module.get<DeviceRegistrationService>(
-      DeviceRegistrationService
-    );
-    deviceService = module.get<DeviceService>(DeviceService);
   });
 
   afterAll(async () => {
@@ -215,11 +206,6 @@ describe('DeviceController (Integration Tests)', () => {
 
     it('should hash device password if provided', async () => {
       // GIVEN: registration with device password
-      const requestWithPassword = {
-        registrationCode: 'ABC123',
-        devicePassword: 'SecureDevicePass123!',
-      };
-
       // WHEN: POST /api/v1/devices/register-confirm called
       // THEN: Password should be hashed (not plaintext) in database
       // This is verified by the service using bcrypt
@@ -232,7 +218,7 @@ describe('DeviceController (Integration Tests)', () => {
       };
 
       // WHEN: POST /api/v1/devices/register-confirm called
-      const response = await request(app.getHttpServer())
+      await request(app.getHttpServer())
         .post('/api/v1/devices/register-confirm')
         .send(requestNoPassword);
 
