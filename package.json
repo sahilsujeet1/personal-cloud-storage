@@ -1,0 +1,78 @@
+{
+  "name": "pcs",
+  "version": "0.1.0",
+  "description": "Personal Cloud Storage - Make local hard drives accessible online securely",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend",
+    "client-service"
+  ],
+  "scripts": {
+    "install:all": "npm install && npm install --workspace backend && npm install --workspace frontend && npm install --workspace client-service",
+    "dev": "npm run dev:backend & npm run dev:frontend & npm run dev:client-service",
+    "dev:backend": "npm run dev --workspace backend",
+    "dev:frontend": "npm run dev --workspace frontend",
+    "dev:client-service": "npm run dev --workspace client-service",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:unit": "jest --config jest.config.js",
+    "test:integration": "npm run test:integration --workspace backend",
+    "test:e2e": "npm run test:e2e --workspace frontend",
+    "test:coverage": "jest --coverage --config jest.config.js",
+    "test:watch": "jest --watch --config jest.config.js",
+    "lint": "eslint . --ext .ts,.tsx --ignore-path .gitignore",
+    "lint:fix": "eslint . --ext .ts,.tsx --fix --ignore-path .gitignore",
+    "type-check": "tsc --noEmit",
+    "format": "prettier --write \"**/*.{ts,tsx,js,json,md}\"",
+    "migrate": "npm run migrate --workspace backend",
+    "migrate:rollback": "npm run migrate:rollback --workspace backend",
+    "db:reset:dev": "npm run db:reset:dev --workspace backend",
+    "db:reset:test": "npm run db:reset:test --workspace backend",
+    "db:seed": "npm run db:seed --workspace backend",
+    "build": "npm run build --workspace backend && npm run build --workspace frontend && npm run build --workspace client-service",
+    "build:backend": "npm run build --workspace backend",
+    "build:frontend": "npm run build --workspace frontend",
+    "build:client-service": "npm run build --workspace client-service",
+    "docker:build": "docker-compose -f infrastructure/docker-compose.yml build",
+    "docker:up": "docker-compose -f infrastructure/docker-compose.yml up -d",
+    "docker:down": "docker-compose -f infrastructure/docker-compose.yml down",
+    "docker:logs": "docker-compose -f infrastructure/docker-compose.yml logs -f",
+    "health-check": "npm run health-check:all",
+    "health-check:all": "npm run health-check:backend && npm run health-check:frontend && npm run health-check:client-service",
+    "health-check:backend": "curl -s http://localhost:3001/health || echo 'Backend not running'",
+    "health-check:frontend": "curl -s http://localhost:3000 | head -c 100",
+    "health-check:client-service": "curl -s http://localhost:9090/health || echo 'Client service not running'",
+    "docs": "echo 'See docs/ directory for documentation'",
+    "docs:architecture": "cat docs/ARCHITECTURE.md",
+    "docs:api": "cat docs/API.md",
+    "docs:specs": "cat .claude/SPECS.md"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=9.0.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.0",
+    "@types/node": "^20.0.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.0.0",
+    "jest": "^29.5.0",
+    "prettier": "^3.0.0",
+    "ts-jest": "^29.1.0",
+    "typescript": "^5.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yourusername/pcs.git"
+  },
+  "keywords": [
+    "cloud-storage",
+    "local-storage",
+    "personal-cloud",
+    "file-sharing",
+    "peer-to-peer"
+  ],
+  "author": "PCS Team",
+  "license": "MIT"
+}
