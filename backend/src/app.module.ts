@@ -5,12 +5,13 @@
 
 import { Module } from '@nestjs/common';
 import { AuthModule } from './modules/auth/auth.module';
+import { DeviceModule } from './modules/devices/device.module';
 
 @Module({
   imports: [
     // Feature modules
     AuthModule,
-    // TODO: DeviceModule
+    DeviceModule,
     // TODO: StorageModule
     // TODO: TunnelingModule
     // TODO: SyncModule
