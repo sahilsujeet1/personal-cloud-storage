@@ -59,8 +59,7 @@ export class FileAccessService {
     folderId: string,
     request: ListFoldersRequest = {}
   ): Promise<ListFoldersResponse> {
-    const limit = Math.min(request.limit || DEFAULT_PAGE_SIZE, MAX_RESULTS);
-    const offset = request.offset || 0;
+    const { limit, offset } = this.parsePaginationParams(request);
 
     // Verify folder exists and user has permission
     await this.verifyFolderAccess(userId, folderId);
@@ -83,26 +82,14 @@ export class FileAccessService {
       [folderId, limit, offset]
     );
 
-    // Build breadcrumbs for each folder
-    const folderResponses: FolderResponse[] = [];
-    for (const folder of folders) {
-      const breadcrumbs = await this.getBreadcrumbs(folder.id);
-
-      folderResponses.push({
-        id: folder.id,
-        name: folder.name,
-        path: folder.path,
-        isPasswordProtected: folder.is_password_protected,
-        requiresPassword: folder.is_password_protected,
-        parentFolderId: folder.parent_folder_id,
-        breadcrumbs,
-      });
-    }
+    // Build folder responses with breadcrumbs
+    const folderResponses = await this.buildFolderResponses(folders);
+    const hasMore = this.calculateHasMore(offset, limit, total);
 
     return {
       folders: folderResponses,
       total,
-      hasMore: offset + limit < total,
+      hasMore,
     };
   }
 
@@ -120,8 +107,7 @@ export class FileAccessService {
     folderId: string,
     request: ListFilesRequest = {}
   ): Promise<ListFilesResponse> {
-    const limit = Math.min(request.limit || DEFAULT_PAGE_SIZE, MAX_RESULTS);
-    const offset = request.offset || 0;
+    const { limit, offset } = this.parsePaginationParams(request);
     const sort = request.sort || 'name_asc';
 
     // Verify folder exists and user has permission
@@ -162,20 +148,13 @@ export class FileAccessService {
     // Get files
     const files = await this.db.query(fileQuery, fileParams);
 
-    const fileResponses: FileResponse[] = files.map((file: any) => ({
-      id: file.id,
-      name: file.name,
-      sizeBytes: file.size_bytes,
-      mimeType: file.mime_type,
-      lastModified: file.last_modified_at,
-      isPasswordProtected: file.is_password_protected,
-      requiresPassword: file.is_password_protected,
-    }));
+    const fileResponses = this.buildFileResponses(files);
+    const hasMore = this.calculateHasMore(offset, limit, total);
 
     return {
       files: fileResponses,
       total,
-      hasMore: offset + limit < total,
+      hasMore,
     };
   }
 
@@ -367,8 +346,7 @@ export class FileAccessService {
     driveId: string,
     request: SearchRequest
   ): Promise<SearchResponse> {
-    const limit = Math.min(request.limit || MAX_RESULTS, MAX_RESULTS);
-    const offset = request.offset || 0;
+    const { limit, offset } = this.parsePaginationParams(request);
 
     // Verify user has access to drive
     const drive = await this.db.query(
@@ -411,19 +389,86 @@ export class FileAccessService {
       params
     );
 
-    const searchResults: SearchResult[] = results.map((file: any) => ({
+    const searchResults = this.buildSearchResults(results);
+    const hasMore = this.calculateHasMore(offset, limit, total);
+
+    return {
+      results: searchResults,
+      total,
+      hasMore,
+    };
+  }
+
+  /**
+   * Parse and validate pagination parameters
+   * @private
+   */
+  private parsePaginationParams(request: ListFoldersRequest): { limit: number; offset: number } {
+    const limit = Math.min(request.limit || DEFAULT_PAGE_SIZE, MAX_RESULTS);
+    const offset = request.offset || 0;
+    return { limit, offset };
+  }
+
+  /**
+   * Build folder response objects with breadcrumbs
+   * @private
+   */
+  private async buildFolderResponses(folders: any[]): Promise<FolderResponse[]> {
+    const folderResponses: FolderResponse[] = [];
+
+    for (const folder of folders) {
+      const breadcrumbs = await this.getBreadcrumbs(folder.id);
+
+      folderResponses.push({
+        id: folder.id,
+        name: folder.name,
+        path: folder.path,
+        isPasswordProtected: folder.is_password_protected,
+        requiresPassword: folder.is_password_protected,
+        parentFolderId: folder.parent_folder_id,
+        breadcrumbs,
+      });
+    }
+
+    return folderResponses;
+  }
+
+  /**
+   * Calculate pagination hasMore flag
+   * @private
+   */
+  private calculateHasMore(offset: number, limit: number, total: number): boolean {
+    return offset + limit < total;
+  }
+
+  /**
+   * Build file response objects from database rows
+   * @private
+   */
+  private buildFileResponses(files: any[]): FileResponse[] {
+    return files.map((file: any) => ({
+      id: file.id,
+      name: file.name,
+      sizeBytes: file.size_bytes,
+      mimeType: file.mime_type,
+      lastModified: file.last_modified_at,
+      isPasswordProtected: file.is_password_protected,
+      requiresPassword: file.is_password_protected,
+    }));
+  }
+
+  /**
+   * Build search result objects from database rows
+   * @private
+   */
+  private buildSearchResults(results: any[]): SearchResult[] {
+    return results.map((file: any) => ({
       fileId: file.id,
       fileName: file.file_name,
       filePath: file.file_path,
       mimeType: file.mime_type,
       sizeBytes: file.size_bytes,
     }));
-
-    return {
-      results: searchResults,
-      total,
-      hasMore: offset + limit < total,
-    };
   }
 
   /**
