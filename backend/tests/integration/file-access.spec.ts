@@ -13,6 +13,10 @@
 import { FileAccessService } from '../../src/modules/storage/file-access.service';
 import {
   PermissionDeniedError,
+  PasswordRequiredError,
+  InvalidPasswordError,
+  InvalidRangeError,
+  FileNotFoundError,
 } from '../../src/modules/storage/storage.types';
 
 describe('FileAccessService (Integration Tests)', () => {
@@ -32,8 +36,18 @@ describe('FileAccessService (Integration Tests)', () => {
     service = new FileAccessService(mockDb);
   });
 
+  beforeEach(() => {
+    // Mock fs methods
+    const fs = require('fs');
+    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+    // Mock createReadStream to return a mock stream
+    const { PassThrough } = require('stream');
+    jest.spyOn(fs, 'createReadStream').mockReturnValue(new PassThrough());
+  });
+
   afterEach(() => {
     jest.clearAllMocks();
+    jest.restoreAllMocks();
   });
 
   // ================================================================================
@@ -930,12 +944,497 @@ describe('FileAccessService (Integration Tests)', () => {
   // ================================================================================
 
   describe('FileAccessService.downloadFile() - Spec 6.3', () => {
-    it('should stream file content', async () => {
-      // TDD: Write test before implementation
+    it('should stream file content in chunks', async () => {
       // GIVEN: file exists and user has READ permission
-      // WHEN: downloadFile(fileId)
-      // THEN: return readable stream with Content-Type header
-      expect(true).toBe(true); // Placeholder for TDD
+      // Mock order: 1) Get file, 2) Verify access, 3) Audit log
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/document.pdf',
+        size_bytes: 1024000,
+        mime_type: 'application/pdf',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({}); // Audit log
+
+      // WHEN: downloadFile called
+      const result = await service.downloadFile(testUserId, 'file-1');
+
+      // THEN: return readable stream with proper headers
+      expect(result.stream).toBeDefined();
+      expect(result.contentType).toBe('application/pdf');
+      expect(result.contentLength).toBe(1024000);
+      expect(result.headers['Content-Type']).toBe('application/pdf');
+      expect(result.headers['Content-Length']).toBe('1024000');
+      expect(result.headers['Accept-Ranges']).toBe('bytes');
+    });
+
+    it('should return correct Content-Type header', async () => {
+      // GIVEN: file with specific MIME type
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/image.jpg',
+        size_bytes: 2048000,
+        mime_type: 'image/jpeg',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({});
+
+      // WHEN: downloadFile called
+      const result = await service.downloadFile(testUserId, 'file-1');
+
+      // THEN: Content-Type matches file MIME type
+      expect(result.contentType).toBe('image/jpeg');
+      expect(result.headers['Content-Type']).toBe('image/jpeg');
+    });
+
+    it('should return octet-stream for unknown MIME types', async () => {
+      // GIVEN: file with null MIME type
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/unknown.bin',
+        size_bytes: 512000,
+        mime_type: null,
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({});
+
+      // WHEN: downloadFile called
+      const result = await service.downloadFile(testUserId, 'file-1');
+
+      // THEN: default to application/octet-stream
+      expect(result.contentType).toBe('application/octet-stream');
+      expect(result.headers['Content-Type']).toBe('application/octet-stream');
+    });
+
+    it('should throw PasswordRequiredError if protected and no password', async () => {
+      // GIVEN: password-protected file, no password provided
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/secret.zip',
+        size_bytes: 5242880,
+        mime_type: 'application/zip',
+        is_password_protected: true,
+        password_hash: '$2b$12$...',
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+
+      // WHEN: downloadFile called without password
+      // THEN: throw PasswordRequiredError
+      await expect(service.downloadFile(testUserId, 'file-1')).rejects.toThrow(
+        PasswordRequiredError
+      );
+    });
+
+    it('should throw InvalidPasswordError if wrong password', async () => {
+      // GIVEN: password-protected file, wrong password provided
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/secret.zip',
+        size_bytes: 5242880,
+        mime_type: 'application/zip',
+        is_password_protected: true,
+        password_hash: '$2b$12$...',
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+
+      // Mock bcrypt.compare to return false
+      jest.spyOn(require('bcrypt'), 'compare').mockResolvedValueOnce(false);
+
+      // WHEN: downloadFile called with wrong password
+      // THEN: throw InvalidPasswordError
+      await expect(
+        service.downloadFile(testUserId, 'file-1', 'wrongpassword')
+      ).rejects.toThrow(InvalidPasswordError);
+    });
+
+    it('should allow download with correct password', async () => {
+      // GIVEN: password-protected file, correct password provided
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/secret.zip',
+        size_bytes: 5242880,
+        mime_type: 'application/zip',
+        is_password_protected: true,
+        password_hash: '$2b$12$...',
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({});
+
+      // Mock bcrypt.compare to return true
+      jest.spyOn(require('bcrypt'), 'compare').mockResolvedValueOnce(true);
+
+      // WHEN: downloadFile called with correct password
+      const result = await service.downloadFile(testUserId, 'file-1', 'correctpassword');
+
+      // THEN: return stream successfully
+      expect(result.stream).toBeDefined();
+      expect(result.contentLength).toBe(5242880);
+    });
+
+    it('should support Range requests for partial downloads', async () => {
+      // GIVEN: file 1MB, range request for first 512KB
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/largefile.bin',
+        size_bytes: 1048576, // 1MB
+        mime_type: 'application/octet-stream',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({});
+
+      // WHEN: downloadFile called with range
+      const result = await service.downloadFile(testUserId, 'file-1', undefined, {
+        start: 0,
+        end: 524287, // First 512KB (0-524287)
+      });
+
+      // THEN: return partial content with range header
+      expect(result.contentLength).toBe(524288); // 524287 - 0 + 1
+      expect(result.headers['Content-Range']).toBe('bytes 0-524287/1048576');
+      expect(result.headers['Content-Length']).toBe('524288');
+    });
+
+    it('should support resumable downloads with Range header', async () => {
+      // GIVEN: file being downloaded in chunks (resume from middle)
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/largefile.bin',
+        size_bytes: 1048576, // 1MB
+        mime_type: 'application/octet-stream',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({});
+
+      // WHEN: resume from byte 524288
+      const result = await service.downloadFile(testUserId, 'file-1', undefined, {
+        start: 524288,
+        end: 1048575, // Rest of file
+      });
+
+      // THEN: return remaining content
+      expect(result.contentLength).toBe(524288); // 1048575 - 524288 + 1
+      expect(result.headers['Content-Range']).toBe('bytes 524288-1048575/1048576');
+    });
+
+    it('should throw InvalidRangeError if range exceeds file size', async () => {
+      // GIVEN: file size 1MB, range request beyond that
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/file.bin',
+        size_bytes: 1048576, // 1MB
+        mime_type: 'application/octet-stream',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+
+      // WHEN: range start >= fileSize
+      // THEN: throw InvalidRangeError
+      await expect(
+        service.downloadFile(testUserId, 'file-1', undefined, {
+          start: 1048576,
+          end: 2097151,
+        })
+      ).rejects.toThrow(InvalidRangeError);
+    });
+
+    it('should throw InvalidRangeError if range is invalid', async () => {
+      // GIVEN: file 1MB, invalid range (start > end)
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/file.bin',
+        size_bytes: 1048576,
+        mime_type: 'application/octet-stream',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+
+      // WHEN: start > end
+      // THEN: throw InvalidRangeError
+      await expect(
+        service.downloadFile(testUserId, 'file-1', undefined, {
+          start: 1000,
+          end: 500,
+        })
+      ).rejects.toThrow(InvalidRangeError);
+    });
+
+    it('should check READ permission before streaming', async () => {
+      // GIVEN: user without READ permission on folder
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/file.pdf',
+        size_bytes: 1024000,
+        mime_type: 'application/pdf',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce(null); // verifyFolderAccess returns null
+
+      // WHEN: downloadFile called
+      // THEN: throw PermissionDeniedError
+      await expect(service.downloadFile(testUserId, 'file-1')).rejects.toThrow(
+        PermissionDeniedError
+      );
+    });
+
+    it('should throw FileNotFoundError if file not in database', async () => {
+      // GIVEN: file ID that doesn't exist
+      mockDb.query.mockResolvedValueOnce(null); // File not found
+
+      // WHEN: downloadFile called
+      // THEN: throw FileNotFoundError
+      await expect(service.downloadFile(testUserId, 'nonexistent-file')).rejects.toThrow(
+        FileNotFoundError
+      );
+    });
+
+    it('should throw FileNotFoundError if file not on disk', async () => {
+      // GIVEN: file in database but not on disk
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/missing.pdf',
+        size_bytes: 1024000,
+        mime_type: 'application/pdf',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+
+      // Mock fs.existsSync to return false
+      const mockFs = require('fs');
+      jest.spyOn(mockFs, 'existsSync').mockReturnValueOnce(false);
+
+      // WHEN: downloadFile called
+      // THEN: throw FileNotFoundError
+      await expect(service.downloadFile(testUserId, 'file-1')).rejects.toThrow(
+        FileNotFoundError
+      );
+    });
+
+    it('should handle very large files (5GB+)', async () => {
+      // GIVEN: 5GB file
+      const fiveGB = 5 * 1024 * 1024 * 1024; // 5GB in bytes
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/largefile.iso',
+        size_bytes: fiveGB,
+        mime_type: 'application/octet-stream',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({});
+
+      // WHEN: downloadFile called
+      const result = await service.downloadFile(testUserId, 'file-1');
+
+      // THEN: handle correctly (no overflow, correct size)
+      expect(result.contentLength).toBe(fiveGB);
+      expect(result.headers['Content-Length']).toBe(String(fiveGB));
+    });
+
+    it('should support range requests on large files', async () => {
+      // GIVEN: 5GB file, request middle chunk
+      const fiveGB = 5 * 1024 * 1024 * 1024;
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/largefile.iso',
+        size_bytes: fiveGB,
+        mime_type: 'application/octet-stream',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({});
+
+      // WHEN: range request for 1GB chunk
+      const oneGB = 1024 * 1024 * 1024;
+      const result = await service.downloadFile(testUserId, 'file-1', undefined, {
+        start: 2 * oneGB,
+        end: 3 * oneGB - 1,
+      });
+
+      // THEN: return correct chunk
+      expect(result.contentLength).toBe(oneGB);
+      expect(result.headers['Content-Range']).toContain(`bytes ${2 * oneGB}-${3 * oneGB - 1}/${fiveGB}`);
+    });
+
+    it('should set proper Accept-Ranges header', async () => {
+      // GIVEN: any file
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/file.bin',
+        size_bytes: 1024000,
+        mime_type: 'application/octet-stream',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({});
+
+      // WHEN: downloadFile called
+      const result = await service.downloadFile(testUserId, 'file-1');
+
+      // THEN: Accept-Ranges header set to bytes
+      expect(result.headers['Accept-Ranges']).toBe('bytes');
+    });
+
+    it('should not include Content-Range header for full file downloads', async () => {
+      // GIVEN: full file download (no range)
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/file.bin',
+        size_bytes: 1024000,
+        mime_type: 'application/octet-stream',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({});
+
+      // WHEN: downloadFile called without range
+      const result = await service.downloadFile(testUserId, 'file-1');
+
+      // THEN: Content-Range header should not be present
+      expect(result.headers['Content-Range']).toBeUndefined();
+    });
+
+    it('should include Content-Range header for partial downloads', async () => {
+      // GIVEN: partial file download (with range)
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/file.bin',
+        size_bytes: 1024000,
+        mime_type: 'application/octet-stream',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({});
+
+      // WHEN: downloadFile called with range
+      const result = await service.downloadFile(testUserId, 'file-1', undefined, {
+        start: 0,
+        end: 512000,
+      });
+
+      // THEN: Content-Range header should be present
+      expect(result.headers['Content-Range']).toBeDefined();
+      expect(result.headers['Content-Range']).toContain('bytes');
+    });
+
+    it('should log file download for audit', async () => {
+      // GIVEN: file download request
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/file.pdf',
+        size_bytes: 1024000,
+        mime_type: 'application/pdf',
+        is_password_protected: false,
+        password_hash: null,
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({}); // Audit log
+
+      // WHEN: downloadFile called
+      await service.downloadFile(testUserId, 'file-1');
+
+      // THEN: audit log should be called
+      const auditCall = mockDb.query.mock.calls.find(call =>
+        call[0].includes('audit_logs')
+      );
+      expect(auditCall).toBeDefined();
+    });
+
+    it('should handle password-protected large files', async () => {
+      // GIVEN: 2GB password-protected file
+      const twoGB = 2 * 1024 * 1024 * 1024;
+      mockDb.query.mockResolvedValueOnce({
+        id: 'file-1',
+        file_path: '/files/secure.iso',
+        size_bytes: twoGB,
+        mime_type: 'application/octet-stream',
+        is_password_protected: true,
+        password_hash: '$2b$12$...',
+        folder_id: testFolderId,
+      });
+      mockDb.query.mockResolvedValueOnce([
+        { id: testFolderId, drive_id: testDriveId }
+      ]);
+      mockDb.query.mockResolvedValueOnce({});
+
+      // Mock bcrypt
+      jest.spyOn(require('bcrypt'), 'compare').mockResolvedValueOnce(true);
+
+      // WHEN: downloadFile called with password
+      const result = await service.downloadFile(testUserId, 'file-1', 'password123');
+
+      // THEN: handle correctly
+      expect(result.contentLength).toBe(twoGB);
     });
   });
 
