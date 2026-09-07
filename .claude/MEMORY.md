@@ -14,7 +14,12 @@ This file serves as an index of persistent memory files for future Claude sessio
 ## Memory Files Index
 
 ### Session-Specific Learning
-- *None yet* — Created on first session completion
+
+#### Session 1: Project Initialization (2026-09-07)
+- [session-1-initialization-complete.md](../memory/session-1-initialization-complete.md) — Complete initialization with all documentation
+- [tech-stack-decisions.md](../memory/tech-stack-decisions.md) — Why we chose NestJS, PostgreSQL, React Native, Sish
+- [tdd-enforcement-strategy.md](../memory/tdd-enforcement-strategy.md) — How TDD is enforced in this project
+- [phase-1-implementation-plan.md](../memory/phase-1-implementation-plan.md) — Week-by-week Phase 1 breakdown
 
 ---
 
@@ -91,6 +96,7 @@ Before ending a session, save learnings:
 
 ---
 
-**Last Updated**: 2026-09-07 (Project initialized)  
-**Next Update**: After completing Phase 1 milestone
+**Last Updated**: 2026-09-07 (Session 1: Project Initialization Complete)  
+**Session 1 Completed**: All documentation, specs, architecture created  
+**Next Update**: After implementing Phase 1 modules (auth, device registration)
 
