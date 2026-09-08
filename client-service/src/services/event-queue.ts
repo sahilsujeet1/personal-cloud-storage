@@ -77,19 +77,9 @@ export class EventQueue extends EventEmitter {
           }
 
           this.createTables()
+            .then(() => this.loadExistingEvents())
             .then(() => {
               this.isRunning = true;
-
-              // Reset stats cache
-              this.statsCache = {
-                total: 0,
-                pending: 0,
-                sent: 0,
-                failed: 0,
-                size: 0,
-                oldest: 0,
-                newest: 0,
-              };
 
               // Start cleanup interval (every hour)
               this.cleanupInterval = setInterval(() => {
@@ -271,7 +261,8 @@ export class EventQueue extends EventEmitter {
             self.emit('error', err);
             reject(err);
           } else {
-            // Update stats cache
+            // Update stats cache (total only counts pending events)
+            self.statsCache.total = Math.max(0, self.statsCache.total - eventIds.length);
             self.statsCache.pending = Math.max(0, self.statsCache.pending - eventIds.length);
             self.statsCache.sent += eventIds.length;
 
@@ -399,6 +390,69 @@ export class EventQueue extends EventEmitter {
     }
 
     return { ...this.statsCache };
+  }
+
+  /**
+   * Load existing events from database and populate stats cache.
+   */
+  private loadExistingEvents(): Promise<void> {
+    if (!this.db) {
+      return Promise.reject(new Error('Database not initialized'));
+    }
+
+    return new Promise((resolve, reject) => {
+      this.db!.get(
+        `SELECT SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending,
+                SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) as sent,
+                SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) as failed,
+                SUM(COALESCE(size, 0)) as size,
+                MIN(timestamp) as oldest,
+                MAX(timestamp) as newest
+         FROM events
+         WHERE status = 'pending'`,
+        (err, row: any) => {
+          if (err) {
+            reject(err);
+            return;
+          }
+
+          // Load pending count from DB, then query for sent/failed separately
+          const pendingCount = row?.pending || 0;
+          const oldest = row?.oldest || 0;
+          const newest = row?.newest || 0;
+
+          // Query for sent and failed events
+          this.db!.get(
+            `SELECT SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) as sent,
+                    SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) as failed
+             FROM events
+             WHERE status IN ('sent', 'failed')`,
+            (err2, row2: any) => {
+              if (err2) {
+                reject(err2);
+                return;
+              }
+
+              const sentCount = row2?.sent || 0;
+              const failedCount = row2?.failed || 0;
+
+              // Initialize cache: total = only pending events in queue
+              this.statsCache = {
+                total: pendingCount,
+                pending: pendingCount,
+                sent: sentCount,
+                failed: failedCount,
+                size: row?.size || 0,
+                oldest,
+                newest,
+              };
+
+              resolve();
+            }
+          );
+        }
+      );
+    });
   }
 
   /**
