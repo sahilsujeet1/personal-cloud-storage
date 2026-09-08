@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { FileChangeEvent, QueuedEvent } from '../models/file-change-event';
+import { FileChangeEvent } from '../models/file-change-event';
 
 interface QueueStats {
   total: number;
@@ -15,6 +15,7 @@ interface DequeuedEvent extends FileChangeEvent {
   queueId: string;
   attempts: number;
   lastAttemptAt?: number;
+  status: 'pending' | 'sent' | 'failed';
 }
 
 /**
@@ -23,16 +24,14 @@ interface DequeuedEvent extends FileChangeEvent {
  * retries when connectivity restored.
  */
 export class EventQueue extends EventEmitter {
-  private dbPath: string;
-  private batchSize: number;
-  private ttlMs: number;
+  // TODO: private _dbPath: string;
+  // TODO: private _batchSize: number;
+  // TODO: private _ttlMs: number;
   private isRunning: boolean = false;
 
-  constructor(dbPath: string, batchSize: number = 50, ttlMs: number = 86400000) {
+  constructor(_dbPath: string, _batchSize: number = 50, _ttlMs: number = 86400000) {
     super();
-    this.dbPath = dbPath;
-    this.batchSize = batchSize;
-    this.ttlMs = ttlMs;
+    // TODO: Store config for implementation
   }
 
   async start(): Promise<void> {
@@ -45,14 +44,14 @@ export class EventQueue extends EventEmitter {
     // TODO: Close database connection
   }
 
-  async enqueue(event: FileChangeEvent): Promise<void> {
+  async enqueue(_event: FileChangeEvent): Promise<void> {
     if (!this.isRunning) {
       throw new Error('EventQueue is not running');
     }
     // TODO: Store event in SQLite and emit 'enqueued'
   }
 
-  async dequeue(count?: number): Promise<DequeuedEvent[]> {
+  async dequeue(_count?: number): Promise<DequeuedEvent[]> {
     if (!this.isRunning) {
       throw new Error('EventQueue is not running');
     }
@@ -60,14 +59,14 @@ export class EventQueue extends EventEmitter {
     return [];
   }
 
-  async remove(eventIds: string[]): Promise<void> {
+  async remove(_eventIds: string[]): Promise<void> {
     if (!this.isRunning) {
       throw new Error('EventQueue is not running');
     }
     // TODO: Mark events as sent and emit 'processed'
   }
 
-  async failed(eventId: string, error?: Error): Promise<void> {
+  async failed(_eventId: string, _error?: Error): Promise<void> {
     if (!this.isRunning) {
       throw new Error('EventQueue is not running');
     }
