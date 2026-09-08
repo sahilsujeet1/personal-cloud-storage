@@ -18,11 +18,14 @@ import {
   HttpCode,
   HttpStatus,
   UseGuards,
+  UseInterceptors,
   Request,
   BadRequestException,
   UnauthorizedException,
   ConflictException,
 } from '@nestjs/common';
+import { RateLimit, RATE_LIMITS } from '../../common/decorators/rate-limit.decorator';
+import { RateLimitInterceptor } from '../../common/interceptors/rate-limit.interceptor';
 import { AuthService, RegisterRequest, LoginRequest, ValidationError, DuplicateEmailError, DuplicateUsernameError, InvalidCredentialsError, TokenExpiredError } from './auth.service';
 
 // DTO: Refresh token request
@@ -73,6 +76,7 @@ export class JwtGuard {
 }
 
 @Controller('/api/v1/auth')
+@UseInterceptors(RateLimitInterceptor)
 export class AuthController {
   constructor(private authService: AuthService) {}
 
@@ -84,12 +88,16 @@ export class AuthController {
    * Returns: { userId, token, refreshToken }
    * Status: 201 Created
    *
+   * Rate Limit: 3 attempts per minute
+   *
    * @throws ValidationError (400) - Invalid email or weak password
    * @throws DuplicateEmailError (409) - Email already registered
    * @throws DuplicateUsernameError (409) - Username already registered
+   * @throws TooManyRequestsException (429) - Rate limit exceeded
    */
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
+  @RateLimit(RATE_LIMITS.AUTH_REGISTER.limit, RATE_LIMITS.AUTH_REGISTER.windowMs)
   async register(@Body() registerRequest: RegisterRequest): Promise<RegisterResponse> {
     try {
       // Validate request body exists
@@ -148,11 +156,14 @@ export class AuthController {
    * Returns: { token, refreshToken, expiresIn }
    * Status: 200 OK
    *
+   * Rate Limit: 5 attempts per minute
+   *
    * @throws InvalidCredentialsError (401) - Wrong email or password
-   * @throws RateLimitError (429) - Too many failed attempts
+   * @throws TooManyRequestsException (429) - Rate limit exceeded
    */
   @Post('login')
   @HttpCode(HttpStatus.OK)
+  @RateLimit(RATE_LIMITS.AUTH_LOGIN.limit, RATE_LIMITS.AUTH_LOGIN.windowMs)
   async login(@Body() loginRequest: LoginRequest): Promise<LoginResponse> {
     try {
       // Validate request body
