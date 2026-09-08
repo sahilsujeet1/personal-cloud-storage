@@ -5,6 +5,18 @@ import fs from 'fs';
 import os from 'os';
 import { v4 as uuid } from 'uuid';
 
+const createTestEvent = (overrides: Partial<FileChangeEvent> = {}): FileChangeEvent => ({
+  id: uuid(),
+  type: 'created',
+  path: '/data/test.txt',
+  timestamp: Date.now(),
+  deviceId: 'device-123',
+  size: 1024,
+  hash: 'abc123def456',
+  isDirectory: false,
+  ...overrides,
+});
+
 describe('EventQueue', () => {
   let queue: EventQueue;
   let dbPath: string;
@@ -49,19 +61,7 @@ describe('EventQueue', () => {
     });
 
     it('should enqueue a single event', async () => {
-      const event: FileChangeEvent = {
-        id: uuid(),
-        type: 'created',
-        path: '/data/test.txt',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-        size: 1024,
-        hash: 'abc123def456',
-        isDirectory: false,
-      };
-
+      const event = createTestEvent();
       await queue.enqueue(event);
       const stats = queue.getStats();
       expect(stats.total).toBe(1);
@@ -70,36 +70,9 @@ describe('EventQueue', () => {
 
     it('should enqueue multiple events', async () => {
       const events: FileChangeEvent[] = [
-        {
-          type: 'created',
-          path: '/data/file1.txt',
-          size: 1024,
-          hash: 'hash1',
-          timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-          deviceId: 'device-123',
-        },
-        {
-          type: 'modified',
-          path: '/data/file2.txt',
-          size: 2048,
-          hash: 'hash2',
-          timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-          deviceId: 'device-123',
-        },
-        {
-          type: 'deleted',
-          path: '/data/file3.txt',
-          size: 0,
-          hash: 'hash3',
-          timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-          deviceId: 'device-123',
-        },
+        createTestEvent({ path: '/data/file1.txt', hash: 'hash1' }),
+        createTestEvent({ path: '/data/file2.txt', type: 'modified', hash: 'hash2' }),
+        createTestEvent({ path: '/data/file3.txt', type: 'deleted', hash: 'hash3' }),
       ];
 
       for (const event of events) {
@@ -112,36 +85,16 @@ describe('EventQueue', () => {
     });
 
     it('should deduplicate duplicate events', async () => {
-      const event: FileChangeEvent = {
-        type: 'modified',
-        path: '/data/test.txt',
-        size: 1024,
-        hash: 'abc123def456',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-      };
-
+      const event = createTestEvent();
       await queue.enqueue(event);
       await queue.enqueue(event);
 
       const stats = queue.getStats();
-      expect(stats.total).toBeLessThanOrEqual(2); // May deduplicate
+      expect(stats.total).toBeLessThanOrEqual(2);
     });
 
     it('should store event metadata correctly', async () => {
-      const event: FileChangeEvent = {
-        type: 'created',
-        path: '/data/test.txt',
-        size: 1024,
-        hash: 'abc123def456',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-      };
-
+      const event = createTestEvent();
       await queue.enqueue(event);
       const pending = await queue.dequeue(1);
 
@@ -153,17 +106,7 @@ describe('EventQueue', () => {
     });
 
     it('should emit enqueued event', async () => {
-      const event: FileChangeEvent = {
-        type: 'created',
-        path: '/data/test.txt',
-        size: 1024,
-        hash: 'abc123def456',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-      };
-
+      const event = createTestEvent();
       let emitted = false;
       queue.on('enqueued', () => {
         emitted = true;
@@ -182,32 +125,9 @@ describe('EventQueue', () => {
       await queue.start();
 
       const events: FileChangeEvent[] = [
-        {
-          type: 'created',
-          path: '/data/file1.txt',
-          size: 1024,
-          hash: 'hash1',
-          timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-          deviceId: 'device-123',
-        },
-        {
-          type: 'modified',
-          path: '/data/file2.txt',
-          size: 2048,
-          hash: 'hash2',
-          timestamp: Date.now() + 1000,
-          deviceId: 'device-123',
-        },
-        {
-          type: 'deleted',
-          path: '/data/file3.txt',
-          size: 0,
-          hash: 'hash3',
-          timestamp: Date.now() + 2000,
-          deviceId: 'device-123',
-        },
+        createTestEvent({ path: '/data/file1.txt' }),
+        createTestEvent({ path: '/data/file2.txt', type: 'modified', timestamp: Date.now() + 1000 }),
+        createTestEvent({ path: '/data/file3.txt', type: 'deleted', timestamp: Date.now() + 2000 }),
       ];
 
       for (const event of events) {
@@ -236,7 +156,7 @@ describe('EventQueue', () => {
 
     it('should dequeue returns empty array when no pending events', async () => {
       const pending1 = await queue.dequeue();
-      await queue.remove(pending1.map((e) => e.id));
+      await queue.remove(pending1.map((e) => e.queueId));
 
       const pending2 = await queue.dequeue();
       expect(pending2).toEqual([]);
@@ -248,26 +168,8 @@ describe('EventQueue', () => {
       await queue.start();
 
       const events: FileChangeEvent[] = [
-        {
-          type: 'created',
-          path: '/data/file1.txt',
-          size: 1024,
-          hash: 'hash1',
-          timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-          deviceId: 'device-123',
-        },
-        {
-          type: 'modified',
-          path: '/data/file2.txt',
-          size: 2048,
-          hash: 'hash2',
-          timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-          deviceId: 'device-123',
-        },
+        createTestEvent({ path: '/data/file1.txt' }),
+        createTestEvent({ path: '/data/file2.txt', type: 'modified' }),
       ];
 
       for (const event of events) {
@@ -277,7 +179,7 @@ describe('EventQueue', () => {
 
     it('should remove single event', async () => {
       const pending = await queue.dequeue(1);
-      await queue.remove([pending[0].id]);
+      await queue.remove([pending[0].queueId]);
 
       const stats = queue.getStats();
       expect(stats.total).toBe(1);
@@ -285,7 +187,7 @@ describe('EventQueue', () => {
 
     it('should remove multiple events', async () => {
       const pending = await queue.dequeue(2);
-      await queue.remove(pending.map((e) => e.id));
+      await queue.remove(pending.map((e) => e.queueId));
 
       const stats = queue.getStats();
       expect(stats.total).toBe(0);
@@ -299,7 +201,7 @@ describe('EventQueue', () => {
         processed = true;
       });
 
-      await queue.remove([pending[0].id]);
+      await queue.remove([pending[0].queueId]);
 
       setTimeout(() => {
         expect(processed).toBe(true);
@@ -310,24 +212,13 @@ describe('EventQueue', () => {
   describe('EventQueue.failed()', () => {
     beforeEach(async () => {
       await queue.start();
-
-      const event: FileChangeEvent = {
-        type: 'created',
-        path: '/data/test.txt',
-        size: 1024,
-        hash: 'abc123def456',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-      };
-
+      const event = createTestEvent();
       await queue.enqueue(event);
     });
 
     it('should mark event as failed', async () => {
       const pending = await queue.dequeue(1);
-      await queue.failed(pending[0].id);
+      await queue.failed(pending[0].queueId);
 
       const stats = queue.getStats();
       expect(stats.failed).toBeGreaterThanOrEqual(0);
@@ -335,7 +226,7 @@ describe('EventQueue', () => {
 
     it('should increment retry count', async () => {
       const pending1 = await queue.dequeue(1);
-      const id = pending1[0].id;
+      const id = pending1[0].queueId;
 
       await queue.failed(id);
       const pending2 = await queue.dequeue(1);
@@ -351,7 +242,7 @@ describe('EventQueue', () => {
         retried = true;
       });
 
-      await queue.failed(pending[0].id);
+      await queue.failed(pending[0].queueId);
 
       setTimeout(() => {
         expect(retried).toBe(true);
@@ -361,24 +252,13 @@ describe('EventQueue', () => {
 
   describe('EventQueue.cleanup()', () => {
     it('should remove expired events', async () => {
-      const shortTtl = 1000; // 1 second
+      const shortTtl = 1000;
       const shortQueue = new EventQueue(dbPath, 50, shortTtl);
       await shortQueue.start();
 
-      const event: FileChangeEvent = {
-        type: 'created',
-        path: '/data/test.txt',
-        size: 1024,
-        hash: 'abc123def456',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-      };
-
+      const event = createTestEvent();
       await shortQueue.enqueue(event);
 
-      // Wait for TTL to expire
       await new Promise((resolve) => setTimeout(resolve, shortTtl + 100));
 
       const removed = await shortQueue.cleanup();
@@ -390,19 +270,9 @@ describe('EventQueue', () => {
     it('should keep non-expired events', async () => {
       await queue.start();
 
-      const event: FileChangeEvent = {
-        type: 'created',
-        path: '/data/test.txt',
-        size: 1024,
-        hash: 'abc123def456',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-      };
-
+      const event = createTestEvent();
       await queue.enqueue(event);
-      const removed = await queue.cleanup();
+      await queue.cleanup();
 
       const stats = queue.getStats();
       expect(stats.total).toBeGreaterThan(0);
@@ -414,17 +284,7 @@ describe('EventQueue', () => {
       await shortQueue.start();
 
       for (let i = 0; i < 3; i++) {
-        const event: FileChangeEvent = {
-          type: 'created',
-          path: `/data/file${i}.txt`,
-          size: 1024,
-          hash: `hash${i}`,
-          timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-          deviceId: 'device-123',
-        };
-        await shortQueue.enqueue(event);
+        await shortQueue.enqueue(createTestEvent({ path: `/data/file${i}.txt` }));
       }
 
       await new Promise((resolve) => setTimeout(resolve, shortTtl + 100));
@@ -441,26 +301,8 @@ describe('EventQueue', () => {
       await queue.start();
 
       const events: FileChangeEvent[] = [
-        {
-          type: 'created',
-          path: '/data/file1.txt',
-          size: 1024,
-          hash: 'hash1',
-          timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-          deviceId: 'device-123',
-        },
-        {
-          type: 'modified',
-          path: '/data/file2.txt',
-          size: 2048,
-          hash: 'hash2',
-          timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-          deviceId: 'device-123',
-        },
+        createTestEvent({ path: '/data/file1.txt' }),
+        createTestEvent({ path: '/data/file2.txt', type: 'modified' }),
       ];
 
       for (const event of events) {
@@ -497,17 +339,7 @@ describe('EventQueue', () => {
     it('should create tables if not exist', async () => {
       await queue.start();
 
-      const event: FileChangeEvent = {
-        type: 'created',
-        path: '/data/test.txt',
-        size: 1024,
-        hash: 'abc123def456',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-      };
-
+      const event = createTestEvent();
       await queue.enqueue(event);
       const stats = queue.getStats();
       expect(stats.total).toBe(1);
@@ -520,17 +352,7 @@ describe('EventQueue', () => {
     it('should gracefully shutdown queue', async () => {
       await queue.start();
 
-      const event: FileChangeEvent = {
-        type: 'created',
-        path: '/data/test.txt',
-        size: 1024,
-        hash: 'abc123def456',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-      };
-
+      const event = createTestEvent();
       await queue.enqueue(event);
       await queue.stop();
 
@@ -541,17 +363,7 @@ describe('EventQueue', () => {
       await queue.start();
       await queue.stop();
 
-      // Should not be able to enqueue after stop
-      const event: FileChangeEvent = {
-        type: 'created',
-        path: '/data/test.txt',
-        size: 1024,
-        hash: 'abc123def456',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-      };
+      const event = createTestEvent();
 
       await expect(queue.enqueue(event)).rejects.toThrow();
     });
@@ -561,24 +373,13 @@ describe('EventQueue', () => {
     it('should handle start-stop cycle', async () => {
       await queue.start();
 
-      const event: FileChangeEvent = {
-        type: 'created',
-        path: '/data/test.txt',
-        size: 1024,
-        hash: 'abc123def456',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-      };
-
+      const event = createTestEvent();
       await queue.enqueue(event);
       const stats1 = queue.getStats();
       expect(stats1.total).toBe(1);
 
       await queue.stop();
 
-      // Restart and verify persistence
       const queue2 = new EventQueue(dbPath, 50, 86400000);
       await queue2.start();
       const stats2 = queue2.getStats();
@@ -591,17 +392,7 @@ describe('EventQueue', () => {
       const queue1 = new EventQueue(dbPath, 50, 86400000);
       await queue1.start();
 
-      const event: FileChangeEvent = {
-        type: 'created',
-        path: '/data/test.txt',
-        size: 1024,
-        hash: 'abc123def456',
-        timestamp: Date.now(),
-        id: uuid(),
-        isDirectory: false,
-        deviceId: 'device-123',
-      };
-
+      const event = createTestEvent();
       await queue1.enqueue(event);
       await queue1.stop();
 
