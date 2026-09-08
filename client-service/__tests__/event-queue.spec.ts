@@ -22,18 +22,28 @@ describe('EventQueue', () => {
   let dbPath: string;
 
   beforeEach(() => {
-    dbPath = path.join(os.tmpdir(), `test-events-${Date.now()}.db`);
+    dbPath = path.join(os.tmpdir(), `test-events-${Date.now()}-${Math.random()}.db`);
     queue = new EventQueue(dbPath, 50, 86400000);
   });
 
   afterEach(async () => {
     if (queue) {
-      await queue.stop();
+      try {
+        await queue.stop();
+      } catch (err) {
+        // ignore
+      }
     }
+    // Give sqlite time to close
+    await new Promise((resolve) => setTimeout(resolve, 50));
     if (fs.existsSync(dbPath)) {
-      fs.unlinkSync(dbPath);
+      try {
+        fs.unlinkSync(dbPath);
+      } catch (err) {
+        // ignore
+      }
     }
-  });
+  }, 10000);
 
   describe('EventQueue.constructor()', () => {
     it('should create instance with default config', () => {

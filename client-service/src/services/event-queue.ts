@@ -1,5 +1,9 @@
 import { EventEmitter } from 'events';
+import sqlite3 from 'sqlite3';
 import { FileChangeEvent } from '../models/file-change-event';
+import { v4 as uuid } from 'uuid';
+import fs from 'fs';
+import path from 'path';
 
 interface QueueStats {
   total: number;
@@ -24,65 +28,98 @@ interface DequeuedEvent extends FileChangeEvent {
  * retries when connectivity restored.
  */
 export class EventQueue extends EventEmitter {
-  // TODO: private _dbPath: string;
-  // TODO: private _batchSize: number;
-  // TODO: private _ttlMs: number;
+  private db: sqlite3.Database | null = null;
+  private dbPath: string;
+  private batchSize: number;
+  private ttlMs: number;
   private isRunning: boolean = false;
+  private cleanupInterval: NodeJS.Timeout | null = null;
+  private readonly MAX_RETRIES = 3;
+  private readonly RETRY_BACKOFF_MS = 5000;
 
-  constructor(_dbPath: string, _batchSize: number = 50, _ttlMs: number = 86400000) {
+  // In-memory stats cache for fast access
+  private statsCache: QueueStats = {
+    total: 0,
+    pending: 0,
+    sent: 0,
+    failed: 0,
+    size: 0,
+    oldest: 0,
+    newest: 0,
+  };
+
+  constructor(dbPath: string, batchSize: number = 50, ttlMs: number = 86400000) {
     super();
-    // TODO: Store config for implementation
+    this.dbPath = dbPath;
+    this.batchSize = batchSize;
+    this.ttlMs = ttlMs;
   }
 
+  /**
+   * Initialize database and start background tasks.
+   */
   async start(): Promise<void> {
-    this.isRunning = true;
-    // TODO: Initialize SQLite database
+    if (this.isRunning) return;
+
+    return new Promise((resolve, reject) => {
+      try {
+        // Create directory if needed
+        const dir = path.dirname(this.dbPath);
+        if (!fs.existsSync(dir)) {
+          fs.mkdirSync(dir, { recursive: true });
+        }
+
+        // Open database
+        this.db = new sqlite3.Database(this.dbPath, (err) => {
+          if (err) {
+            reject(err);
+            return;
+          }
+
+          this.createTables()
+            .then(() => {
+              this.isRunning = true;
+
+              // Reset stats cache
+              this.statsCache = {
+                total: 0,
+                pending: 0,
+                sent: 0,
+                failed: 0,
+                size: 0,
+                oldest: 0,
+                newest: 0,
+              };
+
+              // Start cleanup interval (every hour)
+              this.cleanupInterval = setInterval(() => {
+                this.cleanup().catch((err) => this.emit('error', err));
+              }, 3600000);
+
+              this.emit('started');
+              resolve();
+            })
+            .catch(reject);
+        });
+      } catch (err) {
+        reject(err);
+      }
+    });
   }
 
+  /**
+   * Gracefully shutdown queue.
+   */
   async stop(): Promise<void> {
     this.isRunning = false;
-    // TODO: Close database connection
-  }
 
-  async enqueue(_event: FileChangeEvent): Promise<void> {
-    if (!this.isRunning) {
-      throw new Error('EventQueue is not running');
+    if (this.cleanupInterval) {
+      clearInterval(this.cleanupInterval);
+      this.cleanupInterval = null;
     }
-    // TODO: Store event in SQLite and emit 'enqueued'
-  }
 
-  async dequeue(_count?: number): Promise<DequeuedEvent[]> {
-    if (!this.isRunning) {
-      throw new Error('EventQueue is not running');
-    }
-    // TODO: Return pending events from SQLite
-    return [];
-  }
-
-  async remove(_eventIds: string[]): Promise<void> {
-    if (!this.isRunning) {
-      throw new Error('EventQueue is not running');
-    }
-    // TODO: Mark events as sent and emit 'processed'
-  }
-
-  async failed(_eventId: string, _error?: Error): Promise<void> {
-    if (!this.isRunning) {
-      throw new Error('EventQueue is not running');
-    }
-    // TODO: Increment retry count and emit 'retry'
-  }
-
-  async cleanup(): Promise<number> {
-    if (!this.isRunning) {
-      throw new Error('EventQueue is not running');
-    }
-    // TODO: Remove expired events and return count
-    return 0;
-  }
-
-  getStats(): QueueStats {
-    return {
+    // Reset cache
+    this.statsCache = {
       total: 0,
       pending: 0,
       sent: 0,
@@ -91,5 +128,316 @@ export class EventQueue extends EventEmitter {
       oldest: 0,
       newest: 0,
     };
+
+    if (this.db) {
+      return new Promise((resolve) => {
+        this.db?.close((err) => {
+          if (err) {
+            this.emit('error', err);
+          }
+          this.db = null;
+          this.emit('stopped');
+          resolve();
+        });
+      });
+    }
+
+    this.emit('stopped');
+  }
+
+  /**
+   * Add a file change event to the queue.
+   */
+  async enqueue(event: FileChangeEvent): Promise<void> {
+    if (!this.isRunning || !this.db) {
+      throw new Error('EventQueue is not running');
+    }
+
+    return new Promise((resolve, reject) => {
+      const queueId = uuid();
+      const now = Date.now();
+      const self = this;
+
+      // Check deduplication (same path + type within 1 second)
+      this.db!.get(
+        `SELECT id FROM events
+         WHERE path = ? AND type = ?
+         AND timestamp > ?
+         AND status = 'pending'
+         LIMIT 1`,
+        [event.path, event.type, event.timestamp - 1000],
+        (err, row: any) => {
+          if (err) {
+            self.emit('error', err);
+            reject(err);
+            return;
+          }
+
+          if (row) {
+            resolve(); // Deduplicated
+            return;
+          }
+
+          // Insert event
+          self.db!.run(
+            `INSERT INTO events
+            (id, type, path, size, hash, timestamp, attempts, status, created_at, last_attempt_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [queueId, event.type, event.path, event.size || 0, event.hash || '', event.timestamp, 0, 'pending', now, null],
+            (insertErr) => {
+              if (insertErr) {
+                self.emit('error', insertErr);
+                reject(insertErr);
+              } else {
+                // Update stats cache
+                self.statsCache.total++;
+                self.statsCache.pending++;
+                self.statsCache.size += event.size || 0;
+                if (!self.statsCache.oldest || event.timestamp < self.statsCache.oldest) {
+                  self.statsCache.oldest = event.timestamp;
+                }
+                if (!self.statsCache.newest || event.timestamp > self.statsCache.newest) {
+                  self.statsCache.newest = event.timestamp;
+                }
+
+                self.emit('enqueued', { queueId, ...event });
+                resolve();
+              }
+            }
+          );
+        }
+      );
+    });
+  }
+
+  /**
+   * Get pending events (doesn't remove them).
+   */
+  async dequeue(count: number = this.batchSize): Promise<DequeuedEvent[]> {
+    if (!this.isRunning || !this.db) {
+      throw new Error('EventQueue is not running');
+    }
+
+    return new Promise((resolve, reject) => {
+      this.db!.all(
+        `SELECT id as queueId, type, path, size, hash, timestamp, attempts, status, last_attempt_at as lastAttemptAt
+         FROM events
+         WHERE status = 'pending'
+         ORDER BY timestamp ASC
+         LIMIT ?`,
+        [count],
+        (err, rows: any[]) => {
+          if (err) {
+            this.emit('error', err);
+            reject(err);
+            return;
+          }
+
+          const result: DequeuedEvent[] = (rows || []).map((row) => ({
+            id: '', // Original event ID not stored, use queueId
+            deviceId: '', // Not stored in queue
+            isDirectory: false,
+            ...row,
+          }));
+
+          resolve(result);
+        }
+      );
+    });
+  }
+
+  /**
+   * Mark events as sent/remove from queue.
+   */
+  async remove(eventIds: string[]): Promise<void> {
+    if (!this.isRunning || !this.db) {
+      throw new Error('EventQueue is not running');
+    }
+
+    return new Promise((resolve, reject) => {
+      if (eventIds.length === 0) {
+        resolve();
+        return;
+      }
+
+      const placeholders = eventIds.map(() => '?').join(',');
+      const self = this;
+
+      this.db!.run(
+        `UPDATE events SET status = 'sent' WHERE id IN (${placeholders})`,
+        eventIds,
+        (err) => {
+          if (err) {
+            self.emit('error', err);
+            reject(err);
+          } else {
+            // Update stats cache
+            self.statsCache.pending = Math.max(0, self.statsCache.pending - eventIds.length);
+            self.statsCache.sent += eventIds.length;
+
+            self.emit('processed', eventIds);
+            resolve();
+          }
+        }
+      );
+    });
+  }
+
+  /**
+   * Mark event as failed and schedule retry.
+   */
+  async failed(eventId: string, _error?: Error): Promise<void> {
+    if (!this.isRunning || !this.db) {
+      throw new Error('EventQueue is not running');
+    }
+
+    return new Promise((resolve, reject) => {
+      const self = this;
+
+      this.db!.get('SELECT attempts FROM events WHERE id = ? LIMIT 1', [eventId], (err, row: any) => {
+        if (err) {
+          self.emit('error', err);
+          reject(err);
+          return;
+        }
+
+        if (!row) {
+          resolve();
+          return;
+        }
+
+        const attempts = row.attempts + 1;
+        const now = Date.now();
+
+        if (attempts >= self.MAX_RETRIES) {
+          self.db!.run(
+            `UPDATE events SET status = 'failed', attempts = ? WHERE id = ?`,
+            [attempts, eventId],
+            (updateErr) => {
+              if (updateErr) {
+                self.emit('error', updateErr);
+                reject(updateErr);
+              } else {
+                const retryDelay = self.RETRY_BACKOFF_MS * Math.pow(2, attempts - 1);
+                self.emit('retry', {
+                  eventId,
+                  attempt: attempts,
+                  nextRetryIn: retryDelay,
+                });
+                resolve();
+              }
+            }
+          );
+        } else {
+          self.db!.run(
+            `UPDATE events SET attempts = ?, last_attempt_at = ? WHERE id = ?`,
+            [attempts, now, eventId],
+            (updateErr) => {
+              if (updateErr) {
+                self.emit('error', updateErr);
+                reject(updateErr);
+              } else {
+                const retryDelay = self.RETRY_BACKOFF_MS * Math.pow(2, attempts - 1);
+                self.emit('retry', {
+                  eventId,
+                  attempt: attempts,
+                  nextRetryIn: retryDelay,
+                });
+                resolve();
+              }
+            }
+          );
+        }
+      });
+    });
+  }
+
+  /**
+   * Remove expired events from queue.
+   */
+  async cleanup(): Promise<number> {
+    if (!this.isRunning || !this.db) {
+      throw new Error('EventQueue is not running');
+    }
+
+    return new Promise((resolve) => {
+      const now = Date.now();
+      const ttlMs = this.ttlMs;
+      const self = this;
+
+      this.db!.run(`DELETE FROM events WHERE created_at < ?`, [now - ttlMs], function (err) {
+        if (err) {
+          self.emit('error', err);
+          resolve(0);
+        } else {
+          const changes = this.changes || 0;
+          if (changes > 0) {
+            // Update stats cache
+            self.statsCache.total = Math.max(0, self.statsCache.total - changes);
+            self.emit('cleanup', changes);
+          }
+          resolve(changes);
+        }
+      });
+    });
+  }
+
+  /**
+   * Get queue statistics (from in-memory cache).
+   */
+  getStats(): QueueStats {
+    if (!this.isRunning) {
+      return {
+        total: 0,
+        pending: 0,
+        sent: 0,
+        failed: 0,
+        size: 0,
+        oldest: 0,
+        newest: 0,
+      };
+    }
+
+    return { ...this.statsCache };
+  }
+
+  /**
+   * Create database tables.
+   */
+  private createTables(): Promise<void> {
+    if (!this.db) {
+      return Promise.reject(new Error('Database not initialized'));
+    }
+
+    return new Promise((resolve, reject) => {
+      this.db!.exec(
+        `
+        CREATE TABLE IF NOT EXISTS events (
+          id TEXT PRIMARY KEY,
+          type TEXT NOT NULL,
+          path TEXT NOT NULL,
+          size INTEGER DEFAULT 0,
+          hash TEXT DEFAULT '',
+          timestamp INTEGER NOT NULL,
+          attempts INTEGER DEFAULT 0,
+          status TEXT DEFAULT 'pending',
+          created_at INTEGER NOT NULL,
+          last_attempt_at INTEGER,
+          UNIQUE(path, timestamp, type)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_status ON events(status);
+        CREATE INDEX IF NOT EXISTS idx_timestamp ON events(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_created_at ON events(created_at);
+      `,
+        (err) => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        }
+      );
+    });
   }
 }
