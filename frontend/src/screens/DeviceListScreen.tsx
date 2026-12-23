@@ -8,7 +8,6 @@ import {
   ActivityIndicator,
   RefreshControl,
   Alert,
-  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
@@ -20,18 +19,7 @@ import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Screen } from '../components/ui/Screen';
 import { colors, spacing } from '../theme';
-
-/** Cross-platform confirm (Alert buttons don't render on web). */
-function confirm(title: string, message: string, actionLabel: string, onConfirm: () => void): void {
-  if (Platform.OS === 'web') {
-    if (window.confirm(`${title}\n\n${message}`)) onConfirm();
-    return;
-  }
-  Alert.alert(title, message, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: actionLabel, style: 'destructive', onPress: onConfirm },
-  ]);
-}
+import { confirmAction } from '../utils/confirm';
 
 const DeviceListScreen: React.FC = () => {
   const [devices, setDevices] = useState<Device[]>([]);
@@ -92,7 +80,7 @@ const DeviceListScreen: React.FC = () => {
   };
 
   const handleRemoveDevice = (device: Device): void => {
-    confirm(
+    confirmAction(
       'Remove device?',
       `${device.name} will no longer be reachable online. Its agent will need to be paired again.`,
       'Remove',
