@@ -4,21 +4,34 @@ import { Ionicons } from '@expo/vector-icons';
 import { formatFileSize, formatDate } from '../utils/format';
 import { Entry } from '../services/file.service';
 import { FileIcon } from './ui/FileIcon';
+import { Checkbox } from './ui/Checkbox';
 import { colors, spacing } from '../theme';
 
 interface FileListItemProps {
   file: Entry;
-  onOpen: (fileName: string) => void;
+  onOpen: (fileName: string) => void; // in selection mode the parent toggles instead
   onDownload: (fileName: string) => void;
+  onLongPress?: (fileName: string) => void;
+  selectionMode?: boolean;
+  selected?: boolean;
 }
 
-export const FileListItem: React.FC<FileListItemProps> = ({ file, onOpen, onDownload }) => (
-  <View style={styles.row}>
+export const FileListItem: React.FC<FileListItemProps> = ({
+  file,
+  onOpen,
+  onDownload,
+  onLongPress,
+  selectionMode = false,
+  selected = false,
+}) => (
+  <View style={[styles.row, selected && styles.selected]}>
     <Pressable
       style={({ pressed }) => [styles.main, pressed && styles.pressed]}
       onPress={() => onOpen(file.name)}
+      onLongPress={onLongPress ? () => onLongPress(file.name) : undefined}
       testID={`file-button-${file.name}`}
     >
+      {selectionMode && <Checkbox checked={selected} testID={`check-${file.name}`} />}
       <FileIcon name={file.name} />
       <View style={styles.info}>
         <Text style={styles.name} numberOfLines={1}>
@@ -29,6 +42,7 @@ export const FileListItem: React.FC<FileListItemProps> = ({ file, onOpen, onDown
         </Text>
       </View>
     </Pressable>
+    {!selectionMode && (
     <Pressable
       testID={`download-button-${file.name}`}
       onPress={() => onDownload(file.name)}
@@ -38,6 +52,7 @@ export const FileListItem: React.FC<FileListItemProps> = ({ file, onOpen, onDown
     >
       <Ionicons name="download-outline" size={20} color={colors.textMuted} />
     </Pressable>
+    )}
   </View>
 );
 
@@ -59,6 +74,9 @@ const styles = StyleSheet.create({
   },
   pressed: {
     backgroundColor: colors.surfaceMuted,
+  },
+  selected: {
+    backgroundColor: colors.primarySoft,
   },
   info: {
     flex: 1,

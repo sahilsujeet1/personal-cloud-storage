@@ -10,6 +10,7 @@ import { EventEmitter } from 'events';
 import { Readable } from 'stream';
 import WebSocket from 'ws';
 import { FsHandler } from './fs-handler';
+import { FileOps } from './file-ops';
 import { PathError } from './safe-path';
 import { AgentMessage, ByteRange, RelayError, ServerMessage } from './relay.protocol';
 
@@ -36,7 +37,8 @@ export class RelayAgent extends EventEmitter {
   constructor(
     private readonly relayUrl: string,
     private readonly deviceToken: string,
-    private readonly fsHandler: FsHandler
+    private readonly fsHandler: FsHandler,
+    private readonly fileOps?: FileOps
   ) {
     super();
   }
@@ -158,6 +160,18 @@ export class RelayAgent extends EventEmitter {
           return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.addShare(message.path, message.name) });
         case 'removeShare':
           return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.removeShare(message.shareId) });
+        case 'mkdir':
+          return this.send({ t: 'res', id, ok: true, data: await this.ops().mkdir(message.root, message.path, message.name) });
+        case 'rename':
+          return this.send({ t: 'res', id, ok: true, data: await this.ops().rename(message.root, message.path, message.newName) });
+        case 'delete':
+          return this.send({ t: 'res', id, ok: true, data: await this.ops().remove(message.root, message.paths) });
+        case 'copy':
+          return this.send({ t: 'res', id, ok: true, data: await this.ops().copy(message.root, message.paths, message.destRoot, message.destPath) });
+        case 'move':
+          return this.send({ t: 'res', id, ok: true, data: await this.ops().move(message.root, message.paths, message.destRoot, message.destPath) });
+        case 'stat':
+          return this.send({ t: 'res', id, ok: true, data: await this.ops().stat(message.root, message.paths) });
         default:
           return this.send({ t: 'res', id, ok: false, error: { code: 'BAD_REQUEST', message: 'Unknown operation' } });
       }
@@ -188,6 +202,11 @@ export class RelayAgent extends EventEmitter {
     stream.on('error', (error) => {
       if (this.reads.delete(id)) this.send({ t: 'err', id, error: toRelayError(error) });
     });
+  }
+
+  private ops(): FileOps {
+    if (!this.fileOps) throw new PathError('READ_ONLY', 'File changes are not available on this computer');
+    return this.fileOps;
   }
 
   private applyFlow(read: ActiveRead): void {
@@ -231,6 +250,9 @@ function toRelayError(error: unknown): RelayError {
   if (code === 'EACCES' || code === 'EPERM') return { code: 'FORBIDDEN_PATH', message: 'Permission denied on this computer' };
   if (code === 'ENOTDIR') return { code: 'NOT_A_DIRECTORY', message: 'Not a folder' };
   if (code === 'EISDIR') return { code: 'NOT_A_FILE', message: 'Not a file' };
+  if (code === 'EEXIST') return { code: 'ALREADY_EXISTS', message: 'An item with this name already exists' };
+  if (code === 'EBUSY') return { code: 'FORBIDDEN_PATH', message: 'The file is in use on this computer' };
+  if (code === 'ENOTEMPTY') return { code: 'BAD_REQUEST', message: 'The folder is not empty' };
   // Don't leak local paths or stack traces to the network
   return { code: 'INTERNAL', message: 'The device could not complete the request' };
 }

@@ -5,6 +5,7 @@ import { Entry } from '../services/file.service';
 import { fileKind } from '../utils/fileKind';
 import { formatFileSize } from '../utils/format';
 import { FileIcon } from './ui/FileIcon';
+import { Checkbox } from './ui/Checkbox';
 import { colors, radius, spacing } from '../theme';
 
 interface FileTileProps {
@@ -14,10 +15,21 @@ interface FileTileProps {
   thumbnailUrl?: string;
   onPress: (entry: Entry) => void;
   onLongPress?: (entry: Entry) => void;
+  selectionMode?: boolean;
+  selected?: boolean;
 }
 
 /** Grid tile for the Icons and Thumbnails layouts. */
-export const FileTile: React.FC<FileTileProps> = ({ entry, variant, width, thumbnailUrl, onPress, onLongPress }) => {
+export const FileTile: React.FC<FileTileProps> = ({
+  entry,
+  variant,
+  width,
+  thumbnailUrl,
+  onPress,
+  onLongPress,
+  selectionMode = false,
+  selected = false,
+}) => {
   const [thumbFailed, setThumbFailed] = useState(false);
   const isFolder = entry.type === 'dir';
   const kind = isFolder ? 'folder' : fileKind(entry.name);
@@ -29,8 +41,13 @@ export const FileTile: React.FC<FileTileProps> = ({ entry, variant, width, thumb
       onPress={() => onPress(entry)}
       onLongPress={onLongPress ? () => onLongPress(entry) : undefined}
       testID={`${isFolder ? 'folder' : 'file'}-tile-${entry.name}`}
-      style={({ pressed }) => [styles.tile, { width }, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.tile, { width }, selected && styles.selected, pressed && styles.pressed]}
     >
+      {selectionMode && (
+        <View style={styles.check}>
+          <Checkbox checked={selected} testID={`check-${entry.name}`} />
+        </View>
+      )}
       <View style={[styles.preview, { height: previewHeight }, variant === 'thumbnails' && styles.previewFilled]}>
         {showImage ? (
           <Image
@@ -69,6 +86,16 @@ const styles = StyleSheet.create({
   pressed: {
     backgroundColor: colors.primarySoft,
     borderColor: colors.border,
+  },
+  selected: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primary,
+  },
+  check: {
+    position: 'absolute',
+    top: spacing.sm + 4,
+    left: spacing.sm + 4,
+    zIndex: 2,
   },
   preview: {
     borderRadius: radius.md,

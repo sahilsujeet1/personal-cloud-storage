@@ -11,6 +11,7 @@
  * - POST /api/v1/devices/:deviceId/shared-folders             share a folder   {path, name?}
  * - DELETE /api/v1/devices/:deviceId/shared-folders/:shareId  stop sharing a folder
  * - GET  /api/v1/devices/:deviceId/local-folders?path=        folder picker (names of sub-folders only)
+ * - POST /api/v1/devices/:deviceId/files/mkdir|rename|delete|copy|move|stat   file operations
  *
  * Password-protected devices need `X-Device-Unlock: <unlock token>`.
  * Files are read-only in this version.
@@ -35,7 +36,7 @@ import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { signToken } from '../auth/tokens';
 import { RelayRegistry } from '../relay/relay.registry';
-import { DetectedLocation, DriveInfo, ListResult, LocalFolderListing } from '../relay/relay.protocol';
+import { DetectedLocation, DriveInfo, ListResult, LocalFolderListing, PropertiesResult, RelayOperation } from '../relay/relay.protocol';
 import { DeviceService } from './device.service';
 import { toHttpException } from './device-errors';
 import { streamFile } from './file-stream';
@@ -45,6 +46,9 @@ const MAX_PATH_LENGTH = 4096;
 export const STREAM_LINK_EXPIRY_SECONDS = 4 * 60 * 60;
 
 const MAX_BATCH_LINKS = 500;
+const MAX_ITEMS_PER_OPERATION = 1000;
+// Copying/moving/deleting large folders can take a while on the PC
+const FILE_OPERATION_TIMEOUT_MS = 10 * 60 * 1000;
 
 export interface StreamLinksResponse {
   links: Record<string, string>; // path → url relative to the API base
@@ -220,6 +224,112 @@ export class RemoteFsController {
     }
   }
 
+  // ---- File operations ----------------------------------------------------
+
+  @Post('files/mkdir')
+  async mkdir(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() body: { root?: string; path?: string; name?: string },
+    @Headers('x-device-unlock') unlockToken?: string
+  ): Promise<{ name: string }> {
+    validateLocation(body?.root, body?.path ?? '');
+    return this.runOperation(req, deviceId, unlockToken, {
+      op: 'mkdir',
+      root: body.root as string,
+      path: body.path ?? '',
+      name: requireName(body?.name),
+    });
+  }
+
+  @Post('files/rename')
+  async rename(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() body: { root?: string; path?: string; newName?: string },
+    @Headers('x-device-unlock') unlockToken?: string
+  ): Promise<{ name: string }> {
+    validateFile(body?.root, body?.path);
+    return this.runOperation(req, deviceId, unlockToken, {
+      op: 'rename',
+      root: body.root as string,
+      path: body.path as string,
+      newName: requireName(body?.newName),
+    });
+  }
+
+  @Post('files/delete')
+  async deleteItems(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() body: { root?: string; paths?: string[] },
+    @Headers('x-device-unlock') unlockToken?: string
+  ): Promise<{ deleted: number }> {
+    const paths = validatePaths(body?.root, body?.paths);
+    return this.runOperation(req, deviceId, unlockToken, { op: 'delete', root: body.root as string, paths });
+  }
+
+  @Post('files/copy')
+  async copy(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() body: { root?: string; paths?: string[]; destRoot?: string; destPath?: string },
+    @Headers('x-device-unlock') unlockToken?: string
+  ): Promise<{ names: string[] }> {
+    const paths = validatePaths(body?.root, body?.paths);
+    validateLocation(body?.destRoot, body?.destPath ?? '');
+    return this.runOperation(req, deviceId, unlockToken, {
+      op: 'copy',
+      root: body.root as string,
+      paths,
+      destRoot: body.destRoot as string,
+      destPath: body.destPath ?? '',
+    });
+  }
+
+  @Post('files/move')
+  async move(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() body: { root?: string; paths?: string[]; destRoot?: string; destPath?: string },
+    @Headers('x-device-unlock') unlockToken?: string
+  ): Promise<{ names: string[] }> {
+    const paths = validatePaths(body?.root, body?.paths);
+    validateLocation(body?.destRoot, body?.destPath ?? '');
+    return this.runOperation(req, deviceId, unlockToken, {
+      op: 'move',
+      root: body.root as string,
+      paths,
+      destRoot: body.destRoot as string,
+      destPath: body.destPath ?? '',
+    });
+  }
+
+  @Post('files/stat')
+  async stat(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() body: { root?: string; paths?: string[] },
+    @Headers('x-device-unlock') unlockToken?: string
+  ): Promise<PropertiesResult> {
+    const paths = validatePaths(body?.root, body?.paths, true);
+    return this.runOperation(req, deviceId, unlockToken, { op: 'stat', root: body.root as string, paths });
+  }
+
+  private async runOperation<T>(
+    req: any,
+    deviceId: string,
+    unlockToken: string | undefined,
+    operation: Exclude<RelayOperation, { op: 'read' }>
+  ): Promise<T> {
+    try {
+      await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      return await this.relay.get(deviceId).request<T>(operation, FILE_OPERATION_TIMEOUT_MS);
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
   /** Signed links for many files of one folder at once, e.g. image thumbnails. */
   @Post('files/links')
   async links(
@@ -273,4 +383,26 @@ export function validateFile(root: unknown, path: unknown): void {
   if (!path) {
     throw new BadRequestException({ error: 'path is required', code: 'BAD_REQUEST' });
   }
+}
+
+function requireName(name: unknown): string {
+  if (typeof name !== 'string' || !name.trim() || name.length > 255) {
+    throw new BadRequestException({ error: 'Enter a name', code: 'INVALID_NAME' });
+  }
+  return name;
+}
+
+/** Validates a non-empty list of item paths in one share. */
+function validatePaths(root: unknown, paths: unknown, allowRoot = false): string[] {
+  if (!Array.isArray(paths) || paths.length === 0 || paths.length > MAX_ITEMS_PER_OPERATION) {
+    throw new BadRequestException({
+      error: `Select 1 to ${MAX_ITEMS_PER_OPERATION} items`,
+      code: 'BAD_REQUEST',
+    });
+  }
+  for (const path of paths) {
+    if (allowRoot) validateLocation(root, path);
+    else validateFile(root, path);
+  }
+  return paths as string[];
 }
