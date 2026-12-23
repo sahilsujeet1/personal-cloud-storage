@@ -54,6 +54,12 @@ export function toHttpException(error: unknown): unknown {
       case 'NOT_A_FILE':
       case 'BAD_REQUEST':
         return new BadRequestException(body);
+      case 'ALREADY_EXISTS':
+        return new ConflictException(body);
+      case 'INVALID_NAME':
+        return new BadRequestException(body);
+      case 'READ_ONLY':
+        return new ForbiddenException(body);
       case 'RANGE_NOT_SATISFIABLE':
         return new HttpException(body, HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE);
       default:

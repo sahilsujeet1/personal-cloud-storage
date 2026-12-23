@@ -33,6 +33,7 @@ describe('Relay (integration)', () => {
   let agent: WebSocket | undefined;
   let lockedHash: string;
   const cancelled: string[] = [];
+  const operations: any[] = [];
 
   const userToken = signToken({ sub: USER_ID, type: 'access' }, 600);
   const deviceToken = signToken({ sub: DEVICE_ID, type: 'device' }, 600);
@@ -109,6 +110,24 @@ describe('Relay (integration)', () => {
         }
         if (msg.op === 'removeShare') {
           return reply({ t: 'res', id: msg.id, ok: true, data: [] });
+        }
+        if (['mkdir', 'rename', 'delete', 'copy', 'move', 'stat'].includes(msg.op)) {
+          operations.push(msg);
+          if (msg.op === 'rename' && msg.newName === 'taken.txt') {
+            return reply({ t: 'res', id: msg.id, ok: false, error: { code: 'ALREADY_EXISTS', message: 'An item with this name already exists' } });
+          }
+          if (msg.op === 'delete' && msg.paths.includes('locked.txt')) {
+            return reply({ t: 'res', id: msg.id, ok: false, error: { code: 'READ_ONLY', message: 'Changes are turned off' } });
+          }
+          const data = {
+            mkdir: { name: msg.name },
+            rename: { name: msg.newName },
+            delete: { deleted: (msg.paths || []).length },
+            copy: { names: (msg.paths || []).map((p: string) => p.split('/').pop()) },
+            move: { names: (msg.paths || []).map((p: string) => p.split('/').pop()) },
+            stat: { files: 2, folders: 1, totalBytes: 300, truncated: false, items: [] },
+          }[msg.op as string];
+          return reply({ t: 'res', id: msg.id, ok: true, data });
         }
         if (msg.op === 'list') {
           if (msg.path === '../etc') {
@@ -376,6 +395,55 @@ describe('Relay (integration)', () => {
         .get(`/api/v1/devices/${DEVICE_ID}/shared-folders`)
         .set({ Authorization: `Bearer ${other}` });
       expect(res.status).toBe(403);
+    });
+  });
+
+  describe('file operations', () => {
+    beforeEach(async () => {
+      agent = await startAgent();
+      await waitForOnline(true);
+      operations.length = 0;
+    });
+
+    const post = (op: string, body: object, headers: Record<string, string> = auth) =>
+      api().post(`/api/v1/devices/${DEVICE_ID}/files/${op}`).set(headers).send(body);
+
+    it('creates a folder, renames, copies, moves, deletes and reports properties', async () => {
+      expect((await post('mkdir', { root: 'root-d', path: 'Docs', name: 'New' })).body).toEqual({ name: 'New' });
+      expect((await post('rename', { root: 'root-d', path: 'a.txt', newName: 'b.txt' })).body).toEqual({ name: 'b.txt' });
+      const copy = await post('copy', { root: 'root-d', paths: ['Docs/a.txt', 'Docs/b.txt'], destRoot: 'root-e', destPath: 'Backup' });
+      expect(copy.status).toBe(201);
+      expect(copy.body.names).toEqual(['a.txt', 'b.txt']);
+      expect((await post('move', { root: 'root-d', paths: ['x.txt'], destRoot: 'root-d', destPath: '' })).body.names).toEqual(['x.txt']);
+      expect((await post('delete', { root: 'root-d', paths: ['a.txt', 'Old'] })).body).toEqual({ deleted: 2 });
+      expect((await post('stat', { root: 'root-d', paths: ['Docs'] })).body).toMatchObject({ files: 2, totalBytes: 300 });
+
+      expect(operations.map((o) => o.op)).toEqual(['mkdir', 'rename', 'copy', 'move', 'delete', 'stat']);
+      expect(operations[2]).toMatchObject({ destRoot: 'root-e', destPath: 'Backup' });
+    });
+
+    it('maps agent errors: clash → 409, read-only → 403', async () => {
+      expect((await post('rename', { root: 'root-d', path: 'a.txt', newName: 'taken.txt' })).status).toBe(409);
+      const locked = await post('delete', { root: 'root-d', paths: ['locked.txt'] });
+      expect(locked.status).toBe(403);
+      expect(locked.body.code).toBe('READ_ONLY');
+    });
+
+    it('validates input before reaching the agent', async () => {
+      expect((await post('delete', { root: 'root-d', paths: [] })).status).toBe(400);
+      expect((await post('delete', { root: 'root-d', paths: [''] })).status).toBe(400); // the share root itself
+      expect((await post('rename', { root: 'root-d', path: 'a.txt', newName: '  ' })).status).toBe(400);
+      expect((await post('copy', { root: 'root-d', paths: ['a'], destPath: '' })).status).toBe(400); // no destRoot
+      const tooMany = Array.from({ length: 1001 }, (_, i) => `f${i}`);
+      expect((await post('delete', { root: 'root-d', paths: tooMany })).status).toBe(400);
+      expect(operations).toHaveLength(0);
+    });
+
+    it("requires auth and refuses another user's device", async () => {
+      expect((await post('delete', { root: 'root-d', paths: ['a.txt'] }, {})).status).toBe(401);
+      const other = signToken({ sub: OTHER_USER_ID, type: 'access' }, 60);
+      expect((await post('delete', { root: 'root-d', paths: ['a.txt'] }, { Authorization: `Bearer ${other}` })).status).toBe(403);
+      expect(operations).toHaveLength(0);
     });
   });
 

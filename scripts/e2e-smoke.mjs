@@ -174,6 +174,24 @@ async function main() {
   assert(fixedRemove.status === 400, `SHARE_PATHS share is not removable → ${fixedRemove.status}`);
   ok('Share survived an agent restart; removed from the app; SHARE_PATHS share protected');
 
+  // File operations performed by the agent on real files
+  const op = (name, body) => api('POST', `/v1/devices/${deviceId}/files/${name}`, { token, body: { root, ...body } });
+  assert((await op('mkdir', { path: '', name: 'Archive' })).status === 201, 'mkdir');
+  const copy1 = await op('copy', { paths: ['readme.txt'], destRoot: root, destPath: 'Archive' });
+  const copy2 = await op('copy', { paths: ['readme.txt'], destRoot: root, destPath: 'Archive' });
+  assert(copy1.data.names[0] === 'readme.txt' && copy2.data.names[0] === 'readme (1).txt', `copy names ${JSON.stringify([copy1.data, copy2.data])}`);
+  assert((await op('rename', { path: 'Archive/readme (1).txt', newName: 'notes.txt' })).data.name === 'notes.txt', 'rename');
+  assert((await op('rename', { path: 'Archive/notes.txt', newName: 'readme.txt' })).status === 409, 'rename clash → 409');
+  assert((await op('move', { paths: ['Archive/notes.txt'], destRoot: root, destPath: '' })).status === 201, 'move');
+  assert(fs.readFileSync(path.join(share, 'notes.txt'), 'utf8') === 'hello from my PC', 'moved file content intact');
+  const props = await op('stat', { paths: ['Archive', 'Videos'] });
+  assert(props.data.files === 2 && props.data.totalBytes === video.length + 'hello from my PC'.length, `stat ${JSON.stringify(props.data)}`);
+  assert((await op('delete', { paths: [''] })).status === 400, 'share root cannot be deleted');
+  assert((await op('delete', { paths: ['Archive', 'notes.txt'] })).data.deleted === 2, 'delete');
+  assert(!fs.existsSync(path.join(share, 'Archive')) && !fs.existsSync(path.join(share, 'notes.txt')), 'deleted on disk');
+  assert(fs.existsSync(path.join(share, 'readme.txt')), 'original untouched');
+  ok('File operations on real files: new folder, copy (clash → "(1)"), rename, move, properties, delete');
+
   // Security
   const escape = await api('GET', `/v1/devices/${deviceId}/files/content?root=${root}&path=../outside-secret.txt`, { token });
   assert(escape.status === 403, `traversal → ${escape.status}`);

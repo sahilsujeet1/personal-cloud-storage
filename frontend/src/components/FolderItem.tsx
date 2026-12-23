@@ -4,19 +4,31 @@ import { Ionicons } from '@expo/vector-icons';
 import { Entry } from '../services/file.service';
 import { formatDate } from '../utils/format';
 import { FileIcon } from './ui/FileIcon';
+import { Checkbox } from './ui/Checkbox';
 import { colors, spacing } from '../theme';
 
 interface FolderItemProps {
   folder: Entry;
-  onPress: (folderName: string) => void;
+  onPress: (folderName: string) => void; // in selection mode the parent toggles instead
+  onLongPress?: (folderName: string) => void;
+  selectionMode?: boolean;
+  selected?: boolean;
 }
 
-export const FolderItem: React.FC<FolderItemProps> = ({ folder, onPress }) => (
+export const FolderItem: React.FC<FolderItemProps> = ({
+  folder,
+  onPress,
+  onLongPress,
+  selectionMode = false,
+  selected = false,
+}) => (
   <Pressable
     testID={`folder-button-${folder.name}`}
     onPress={() => onPress(folder.name)}
-    style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+    onLongPress={onLongPress ? () => onLongPress(folder.name) : undefined}
+    style={({ pressed }) => [styles.row, selected && styles.selected, pressed && styles.pressed]}
   >
+    {selectionMode && <Checkbox checked={selected} testID={`check-${folder.name}`} />}
     <FileIcon name={folder.name} isFolder />
     <View style={styles.info}>
       <Text style={styles.name} numberOfLines={1}>
@@ -24,7 +36,7 @@ export const FolderItem: React.FC<FolderItemProps> = ({ folder, onPress }) => (
       </Text>
       <Text style={styles.meta}>Folder · {formatDate(folder.modifiedAt)}</Text>
     </View>
-    <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+    {!selectionMode && <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />}
   </Pressable>
 );
 
@@ -39,6 +51,9 @@ const styles = StyleSheet.create({
   },
   pressed: {
     backgroundColor: colors.surfaceMuted,
+  },
+  selected: {
+    backgroundColor: colors.primarySoft,
   },
   info: {
     flex: 1,

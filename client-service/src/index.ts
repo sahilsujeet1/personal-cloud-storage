@@ -9,6 +9,7 @@
  *   PCS_SERVER_URL        backend base URL (default http://localhost:3001)
  *   SHARE_PATHS           comma-separated folders that are always shared (optional; more can be
  *                         shared from the app: computer → Manage shared folders)
+ *   PCS_READ_ONLY         "true" to refuse every change (copy/move/rename/delete/new folder)
  *   PCS_AGENT_CONFIG      config file path (default ~/.pcs-agent/config.json)
  */
 
@@ -16,6 +17,7 @@ import 'dotenv/config';
 import { loadConfig, saveConfig } from './agent-config';
 import { pairDevice } from './pairing';
 import { FsHandler } from './relay/fs-handler';
+import { FileOps } from './relay/file-ops';
 import { RelayAgent } from './relay/relay-agent';
 import { ShareResolver } from './relay/shares';
 import { RELAY_PATH } from './relay/relay.protocol';
@@ -69,7 +71,9 @@ async function main(): Promise<void> {
     console.log(`\n✓ Paired as device ${result.deviceId}`);
   }
 
-  const agent = new RelayAgent(RELAY_URL, config.deviceToken!, new FsHandler(shares));
+  const readOnly = process.env.PCS_READ_ONLY === 'true';
+  if (readOnly) console.log('Read-only mode: copy, move, rename, delete and new folder are turned off.');
+  const agent = new RelayAgent(RELAY_URL, config.deviceToken!, new FsHandler(shares), new FileOps(shares, { readOnly }));
 
   agent.on('connected', () => console.log('🔗 Connected to relay — drives are reachable online'));
   agent.on('disconnected', () => console.log('🔌 Relay connection lost — reconnecting…'));
