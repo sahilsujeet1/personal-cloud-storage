@@ -89,6 +89,36 @@ class FileService {
   }
 
   /**
+   * Signed URLs for many files of one folder in a single request (e.g. thumbnails).
+   * Returns name → absolute URL, and fills the single-link cache too.
+   */
+  async getStreamUrls(deviceId: string, root: string, paths: string[]): Promise<Record<string, string>> {
+    const result: Record<string, string> = {};
+    const missing: string[] = [];
+    for (const path of paths) {
+      const cached = this.links.get(`${deviceId}\n${root}\n${path}`);
+      if (cached && cached.expiresAt - Date.now() > LINK_REUSE_MARGIN_MS) result[path] = cached.url;
+      else missing.push(path);
+    }
+
+    for (let i = 0; i < missing.length; i += 500) {
+      const chunk = missing.slice(i, i + 500);
+      const response = await api.post<{ links: Record<string, string>; expiresIn: number }>(
+        `/v1/devices/${deviceId}/files/links`,
+        { root, paths: chunk },
+        { headers: deviceService.unlockHeaders(deviceId) }
+      );
+      const expiresAt = Date.now() + response.data.expiresIn * 1000;
+      for (const [path, relative] of Object.entries(response.data.links)) {
+        const url = `${API_URL}${relative}`;
+        result[path] = url;
+        this.links.set(`${deviceId}\n${root}\n${path}`, { url, expiresAt });
+      }
+    }
+    return result;
+  }
+
+  /**
    * Save a file to the user's device.
    * - Web: the browser's own downloader (streams to disk, shows its own progress)
    * - Android/iOS: downloads to app storage, then opens the share sheet so the

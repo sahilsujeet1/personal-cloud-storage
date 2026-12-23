@@ -27,6 +27,7 @@
 | R14 | Real-time change sync | ❌ Not wired (legacy code exists, unused) |
 | R15 | Scale to many backend instances | ❌ Single instance only (in-memory state) |
 | R16 | Viewer: previous/next via side buttons, swipe and keys; zoom (pinch, double-tap, wheel, buttons) | ✅ Done (web verified in real Chrome; native gesture code unit-tested) |
+| R18 | File layouts: List / Icons / Thumbnails, chosen once for the whole app | ✅ Done (`state/preferences.ts`, persisted on the device) |
 | R17 | Clean, consistent, easy UI across web/Android/iOS | ✅ Design system + redesigned screens (desktop and phone layouts reviewed via screenshots) |
 
 **Security requirements (all enforced):** HTTPS/WSS in production; typed JWTs; the owner check on every device/file call; the agent confines paths to shared roots (symlink/junction-safe); the system drive is not shared unless `INCLUDE_SYSTEM_DRIVE=true`; user files are served with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; error messages from the agent never include local absolute paths; rate limits on auth and pairing endpoints.
@@ -76,6 +77,8 @@ Source of truth: `backend/src/modules/relay/relay.protocol.ts`. An identical cop
 
 **Viewer navigation and zoom (FileViewerScreen):** the browser passes the folder's files (`folder`, `files[{name,size}]`, `index`), so the viewer moves between them with side arrow buttons, a horizontal swipe (react-native-gesture-handler Pan, single pointer, disabled while zoomed and for text/docx/pdf whose content scrolls or captures input), and ←/→ keys on web (+/−/0 zoom, Esc closes). Neighbouring files' links are preloaded and images prefetched. Zoom: `ZoomableImage` (pinch, double-tap, mouse wheel, pan when zoomed, 1–5×), TextViewer font scaling and DocxViewer CSS zoom (0.5–3×), all driven by the top-bar +/− buttons. The viewer hides the stack header and draws its own dark top bar using safe-area insets.
 
+**File layouts:** `useFileLayout()` in `frontend/src/state/preferences.ts` is an app-wide preference (AsyncStorage key `pcs.fileLayout`; all mounted screens update together). FileBrowser renders a list (`FileListItem`/`FolderItem`) or a responsive grid of `FileTile`s (`numColumns` from window width; the FlatList `key` changes with the column count). In Thumbnails, image tiles load real images through one `files/links` batch request per folder (cached in `fileService`); videos show a play badge; other types show their type icon. There are no server-side thumbnails yet, so full images are downscaled by the client.
+
 **Design system:** `frontend/src/theme.ts` (colours, spacing, radius, shadow; boxShadow on web, elevation/shadow* on native) plus `components/ui/` (`Button`, `TextField` with password reveal, `EmptyState`, `FileIcon` coloured type tiles, `Screen` max-width container). Icons come from `@expo/vector-icons` (Ionicons). App root: `GestureHandlerRootView` + `SafeAreaProvider`; `frontend/index.js` imports `react-native-gesture-handler` first, as required on native. Jest mocks Ionicons, safe-area and gesture handler (`jest.setup.js`, `jest.config.js` setupFiles).
 
 Platform-specific files use React Native's `.web.tsx` convention (webpack resolves `.web.tsx` first; Metro and Jest use `.tsx`). The download overlay and progress live in `src/hooks/useFileTransfer.tsx`.
@@ -118,6 +121,7 @@ HS256 with `JWT_SECRET` (required when `NODE_ENV=production`; `main.ts` fails fa
 | GET | `/v1/devices/:id/drives` | access (+unlock) | `{drives:[{id,name,totalBytes,freeBytes}]}` |
 | GET | `/v1/devices/:id/files?root=&path=` | access (+unlock) | `{path,entries:[{name,type,size,modifiedAt}],truncated}`; max 5000 entries, folders first |
 | GET | `/v1/devices/:id/files/content?root=&path=&download=1` | access (+unlock) | bytes; `Range` → 206; 416 if unsatisfiable |
+| POST | `/v1/devices/:id/files/links` | access (+unlock) | `{root, paths[≤500]}` → `{links:{path:url}, expiresIn}`; batch for thumbnails |
 | POST | `/v1/devices/:id/files/link` | access (+unlock) | `{root,path}` → `{url:'/v1/files/stream/<token>/<name>', expiresIn:14400}` |
 | GET | `/v1/files/stream/:token/:name[?download=1]` | token in URL | same streaming as `content`; Range/206; ownership re-checked per request; 401 `INVALID_LINK` |
 | WS | `/v1/relay` | device token | agent only |

@@ -6,6 +6,7 @@
  * - GET  /api/v1/devices/:deviceId/files?root=&path=          directory listing
  * - GET  /api/v1/devices/:deviceId/files/content?root=&path=  file bytes (Range supported)
  * - POST /api/v1/devices/:deviceId/files/link                 signed stream link
+ * - POST /api/v1/devices/:deviceId/files/links                many signed links (thumbnails)
  *
  * Password-protected devices need `X-Device-Unlock: <unlock token>`.
  * Files are read-only in this version.
@@ -37,6 +38,13 @@ import { streamFile } from './file-stream';
 const MAX_PATH_LENGTH = 4096;
 // Long enough to watch a film in one sitting; each Range request re-checks ownership
 export const STREAM_LINK_EXPIRY_SECONDS = 4 * 60 * 60;
+
+const MAX_BATCH_LINKS = 500;
+
+export interface StreamLinksResponse {
+  links: Record<string, string>; // path → url relative to the API base
+  expiresIn: number;
+}
 
 export interface StreamLinkResponse {
   url: string; // relative to the API base, e.g. /v1/files/stream/<token>/<name>
@@ -125,16 +133,49 @@ export class RemoteFsController {
       throw toHttpException(error);
     }
 
-    const token = signToken(
-      { sub: req.user.userId, type: 'file-access', deviceId, root, path },
-      STREAM_LINK_EXPIRY_SECONDS
-    );
-    const name = path.split('/').filter(Boolean).pop() || 'file';
     return {
-      url: `/v1/files/stream/${token}/${encodeURIComponent(name)}`,
+      url: signedStreamUrl(req.user.userId, deviceId, root, path),
       expiresIn: STREAM_LINK_EXPIRY_SECONDS,
     };
   }
+
+  /** Signed links for many files of one folder at once, e.g. image thumbnails. */
+  @Post('files/links')
+  async links(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() body: { root?: string; paths?: string[] },
+    @Headers('x-device-unlock') unlockToken?: string
+  ): Promise<StreamLinksResponse> {
+    const root = body?.root as string;
+    const paths = body?.paths;
+    if (!Array.isArray(paths) || paths.length === 0 || paths.length > MAX_BATCH_LINKS) {
+      throw new BadRequestException({
+        error: `paths must contain 1 to ${MAX_BATCH_LINKS} entries`,
+        code: 'BAD_REQUEST',
+      });
+    }
+    paths.forEach((path) => validateFile(root, path));
+
+    try {
+      await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+    } catch (error) {
+      throw toHttpException(error);
+    }
+
+    const links: Record<string, string> = {};
+    for (const path of paths) {
+      links[path] = signedStreamUrl(req.user.userId, deviceId, root, path);
+    }
+    return { links, expiresIn: STREAM_LINK_EXPIRY_SECONDS };
+  }
+}
+
+/** URL (relative to the API base) that streams one file without an auth header. */
+export function signedStreamUrl(userId: string, deviceId: string, root: string, path: string, extra: Record<string, unknown> = {}): string {
+  const token = signToken({ sub: userId, type: 'file-access', deviceId, root, path, ...extra }, STREAM_LINK_EXPIRY_SECONDS);
+  const name = path.split('/').filter(Boolean).pop() || 'file';
+  return `/v1/files/stream/${token}/${encodeURIComponent(name)}`;
 }
 
 export function validateLocation(root: unknown, path: unknown): void {
