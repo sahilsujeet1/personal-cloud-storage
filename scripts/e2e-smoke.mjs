@@ -80,6 +80,9 @@ async function main() {
   fs.writeFileSync(path.join(share, 'Videos', 'holiday.mp4'), video);
   fs.writeFileSync(path.join(share, 'readme.txt'), 'hello from my PC');
   fs.writeFileSync(path.join(work, 'outside-secret.txt'), 'must not leak');
+  const extraShare = path.join(work, 'Extra');
+  fs.mkdirSync(extraShare);
+  fs.writeFileSync(path.join(extraShare, 'added-from-app.txt'), 'shared from the UI');
 
   // Database
   pg = new EmbeddedPostgres({ databaseDir: path.join(work, 'pg'), user: 'pcs', password: 'pcs', port: PG_PORT, persistent: false, initdbFlags: ['--encoding=UTF8', '--locale=C'], onLog: () => {} });
@@ -112,9 +115,9 @@ async function main() {
   ok('User registered, logged in; unauthenticated and refresh-token access rejected');
 
   // Agent pairs
-  const agent = start('agent', path.join(ROOT, 'client-service'), [tsNode, '--transpile-only', 'src/index.ts'], {
-    PCS_SERVER_URL: `http://127.0.0.1:${API_PORT}`, SHARE_PATHS: share, PCS_AGENT_CONFIG: path.join(work, 'agent.json'),
-  });
+  const agentEnv = { PCS_SERVER_URL: `http://127.0.0.1:${API_PORT}`, SHARE_PATHS: share, PCS_AGENT_CONFIG: path.join(work, 'agent.json') };
+  const startAgent = () => start('agent', path.join(ROOT, 'client-service'), [tsNode, '--transpile-only', 'src/index.ts'], agentEnv);
+  let agent = startAgent();
   let code;
   await waitFor(() => (code = /Pairing code:\s+([A-Z0-9]{6})/.exec(agent.output)?.[1]), 'pairing code');
   ok(`Agent showed pairing code ${code}`);
@@ -145,6 +148,31 @@ async function main() {
   const part = await api('GET', `/v1/devices/${deviceId}/files/content?root=${root}&path=Videos/holiday.mp4`, { token, headers: { Range: 'bytes=1000-1999' } });
   assert(part.status === 206 && part.data.equals(video.subarray(1000, 2000)), 'range request');
   ok(`Downloaded ${(video.length / 1048576).toFixed(1)} MB byte-identical; Range request returned 206`);
+
+  // Shared folders registered from the app (persisted by the agent)
+  const managed = await api('GET', `/v1/devices/${deviceId}/shared-folders`, { token });
+  assert(managed.status === 200 && managed.data.shared[0].source === 'env', `shared-folders → ${managed.status}`);
+  assert(managed.data.detected.some((d) => d.kind === 'drive'), 'drives detected on the PC');
+  const picker = await api('GET', `/v1/devices/${deviceId}/local-folders?path=${encodeURIComponent(work)}`, { token });
+  assert(picker.status === 200 && picker.data.folders.some((f) => f.name === 'Extra'), 'folder picker lists Extra');
+  const added = await api('POST', `/v1/devices/${deviceId}/shared-folders`, { token, body: { path: extraShare, name: 'Extra stuff' } });
+  assert(added.status === 201 && added.data.shared.some((d) => d.name === 'Extra stuff' && d.source === 'ui'), `add share → ${added.status}`);
+  const extraRoot = added.data.shared.find((d) => d.name === 'Extra stuff').id;
+  const extraList = await api('GET', `/v1/devices/${deviceId}/files?root=${extraRoot}&path=`, { token });
+  assert(extraList.data.entries[0]?.name === 'added-from-app.txt', 'new share is browsable');
+  ok('Shared a folder from the app (detected drives, folder picker, browsable at once)');
+
+  agent.kill();
+  await waitFor(() => agent.exitCode !== null || agent.signalCode !== null, 'agent stop', 15_000);
+  agent = startAgent();
+  await waitFor(() => agent.output.includes('Connected to relay'), 'agent reconnect', 90_000);
+  const afterRestart = await api('GET', `/v1/devices/${deviceId}/drives`, { token });
+  assert(afterRestart.data.drives.some((d) => d.name === 'Extra stuff'), 'share survives agent restart');
+  const removed = await api('DELETE', `/v1/devices/${deviceId}/shared-folders/${extraRoot}`, { token });
+  assert(removed.status === 200 && !removed.data.shared.some((d) => d.name === 'Extra stuff'), 'remove share');
+  const fixedRemove = await api('DELETE', `/v1/devices/${deviceId}/shared-folders/${root}`, { token });
+  assert(fixedRemove.status === 400, `SHARE_PATHS share is not removable → ${fixedRemove.status}`);
+  ok('Share survived an agent restart; removed from the app; SHARE_PATHS share protected');
 
   // Security
   const escape = await api('GET', `/v1/devices/${deviceId}/files/content?root=${root}&path=../outside-secret.txt`, { token });

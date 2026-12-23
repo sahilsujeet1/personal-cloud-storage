@@ -10,6 +10,7 @@ import DeviceListScreen from './screens/DeviceListScreen';
 import FileBrowserScreen from './screens/FileBrowserScreen';
 import AddDeviceScreen from './screens/AddDeviceScreen';
 import FileViewerScreen from './screens/FileViewerScreen';
+import ManageSharesScreen from './screens/ManageSharesScreen';
 import { colors } from './theme';
 
 const Stack = createStackNavigator();
@@ -89,6 +90,7 @@ const App: React.FC = () => {
                   <Stack.Screen name="FileBrowser" component={FileBrowserScreen} options={{ title: 'Files' }} />
                   <Stack.Screen name="FileViewer" component={FileViewerScreen} options={{ headerShown: false }} />
                   <Stack.Screen name="AddDevice" component={AddDeviceScreen} options={{ title: 'Add Device' }} />
+                  <Stack.Screen name="ManageShares" component={ManageSharesScreen} options={{ title: 'Shared folders' }} />
                 </Stack.Group>
               )}
             </Stack.Navigator>
