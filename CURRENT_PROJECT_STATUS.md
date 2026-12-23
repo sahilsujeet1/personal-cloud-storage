@@ -7,6 +7,8 @@
 
 ## Where things stand
 
+**Verified running locally on Windows 11 (2026-12-23)** without admin rights or Docker: `npm run db` (embedded Postgres), backend, Expo web app, and the agent; sign-up and the web UI work in the browser, including from other devices on the same Wi-Fi (see "Running it locally").
+
 **First working end-to-end slice is done.** A user can sign up, pair a PC by entering the code its agent shows, see the PC online, browse its drives, and download files (with Range support) over the internet. The PC needs no port forwarding.
 
 Verified by `npm run e2e:smoke`, which runs everything for real (Postgres, backend, agent processes) with nothing mocked:
@@ -88,7 +90,8 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 
 ```bash
 npm install
-# Postgres: docker compose -f docker-compose.dev.yml up -d postgres   (or any Postgres 13+)
+npm run db        # local Postgres, no install/admin needed (data in .local/pgdata, runs migrations)
+                  # or any Postgres 13+ / docker compose -f docker-compose.dev.yml up -d postgres
 export DATABASE_URL=postgresql://pcs_user:pcs_password@localhost:5432/pcs_dev
 export JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 npm run migrate
@@ -96,5 +99,7 @@ npm run dev:backend                        # API + relay on :3001
 SHARE_PATHS=/path/to/share npm run agent   # on the PC; prints a pairing code
 npm run dev:frontend                       # Expo web; sign up, then "+" to add the device
 ```
+
+**Other devices on the same Wi-Fi:** open `http://<PC-IP>:19006`. The app then calls the backend at `http://<PC-IP>:3001` automatically. Add that origin to `CORS_ORIGIN` in `backend/.env`, e.g. `CORS_ORIGIN=http://localhost:19006,http://192.168.2.184:19006`, and restart the backend. Windows Firewall must allow inbound TCP 3001/19006; on a "Public" network profile that needs admin rights.
 
 Agent settings: `PCS_SERVER_URL` (default `http://localhost:3001`), `SHARE_PATHS` (default: attached non-system drives), `INCLUDE_SYSTEM_DRIVE=true` to also share `C:\` or `/`. The app reads `EXPO_PUBLIC_API_URL` (default `http://localhost:3001/api`).

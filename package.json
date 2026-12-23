@@ -47,7 +47,8 @@
     "docs:api": "cat docs/API.md",
     "docs:specs": "cat .claude/SPECS.md",
     "agent": "npm run dev --workspace client-service",
-    "e2e:smoke": "node scripts/e2e-smoke.mjs"
+    "e2e:smoke": "node scripts/e2e-smoke.mjs",
+    "db": "node scripts/local-db.mjs"
   },
   "engines": {
     "node": ">=20.0.0",
@@ -76,5 +77,10 @@
     "peer-to-peer"
   ],
   "author": "PCS Team",
-  "license": "MIT"
+  "license": "MIT",
+  "overrides": {
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "react-native": "0.72.10"
+  }
 }

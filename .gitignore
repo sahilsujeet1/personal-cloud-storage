@@ -59,3 +59,7 @@ volumes/
 # Client service
 client-service/bin/
 client-service/obj/
+
+# Local dev database (npm run db)
+.local/
+web-build/

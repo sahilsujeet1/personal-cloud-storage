@@ -1,3 +1,8 @@
+const path = require('path');
+
+// Resolve shared packages wherever npm placed them (frontend/ or hoisted to the root)
+const pkgDir = (name) => path.dirname(require.resolve(`${name}/package.json`, { paths: [__dirname] }));
+
 module.exports = {
   preset: 'jest-expo',
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
@@ -7,13 +12,12 @@ module.exports = {
   ],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
-    // npm workspaces hoist a newer React to the repo root; pin every import to
-    // the app's own React so hooks and the test renderer share one copy
-    '^react$': '<rootDir>/node_modules/react',
-    '^react/(.*)$': '<rootDir>/node_modules/react/$1',
-    // jest-expo's mocks are set up on the hoisted react-native copy; use the same one
-    '^react-native$': '<rootDir>/../node_modules/react-native',
-    '^react-native/(.*)$': '<rootDir>/../node_modules/react-native/$1',
+    // Pin every import to a single React / React Native copy so hooks, the test
+    // renderer and jest-expo's mocks all share them (see root package.json "overrides")
+    '^react$': pkgDir('react'),
+    '^react/(.*)$': `${pkgDir('react')}/$1`,
+    '^react-native$': pkgDir('react-native'),
+    '^react-native/(.*)$': `${pkgDir('react-native')}/$1`,
   },
   collectCoverageFrom: [
     'src/**/*.{ts,tsx}',
