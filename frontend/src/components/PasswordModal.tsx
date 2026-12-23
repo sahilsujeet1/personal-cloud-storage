@@ -1,24 +1,20 @@
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  Modal,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  KeyboardAvoidingView,
-  Platform,
-} from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Button } from './ui/Button';
+import { TextField } from './ui/TextField';
+import { colors, radius, spacing } from '../theme';
 
 interface PasswordModalProps {
   visible: boolean;
-  fileName: string;
+  fileName: string; // name of the computer being unlocked
   onVerify: (password: string) => void;
   onCancel: () => void;
   loading?: boolean;
   error?: string;
 }
 
+/** Asks for a device password before its files can be opened. */
 export const PasswordModal: React.FC<PasswordModalProps> = ({
   visible,
   fileName,
@@ -30,9 +26,7 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({
   const [password, setPassword] = useState('');
 
   const handleVerify = () => {
-    if (password.trim()) {
-      onVerify(password);
-    }
+    if (password.trim()) onVerify(password);
   };
 
   const handleCancel = () => {
@@ -41,56 +35,45 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({
   };
 
   return (
-    <Modal
-      testID="password-modal"
-      visible={visible}
-      transparent
-      animationType="fade"
-    >
-      <KeyboardAvoidingView
-        style={styles.overlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      >
-        <View style={styles.overlay}>
-          <View style={styles.container}>
-            <Text style={styles.title}>Password Required</Text>
-            <Text style={styles.message}>
-              The file "{fileName}" is password protected. Enter the password to download.
-            </Text>
+    <Modal testID="password-modal" visible={visible} transparent animationType="fade" onRequestClose={handleCancel}>
+      <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={styles.dialog}>
+          <View style={styles.icon}>
+            <Ionicons name="lock-closed" size={26} color={colors.primary} />
+          </View>
+          <Text style={styles.title}>Unlock {fileName}</Text>
+          <Text style={styles.message}>This computer is password protected. Enter its device password to see its files.</Text>
 
-            <TextInput
-              testID="password-input"
-              placeholder="Enter password"
-              placeholderTextColor="#999"
-              secureTextEntry
-              value={password}
-              onChangeText={setPassword}
-              style={styles.input}
-              editable={!loading}
-            />
+          <TextField
+            testID="password-input"
+            placeholder="Device password"
+            icon="key-outline"
+            secureTextEntry
+            value={password}
+            onChangeText={setPassword}
+            editable={!loading}
+            autoFocus
+            onSubmitEditing={handleVerify}
+          />
 
-            {error && <Text style={styles.error}>{error}</Text>}
-
-            <View style={styles.buttons}>
-              <TouchableOpacity
-                onPress={handleCancel}
-                style={[styles.button, styles.cancelButton]}
-                disabled={loading}
-              >
-                <Text style={styles.cancelButtonText}>Cancel</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                testID="password-verify-button"
-                onPress={handleVerify}
-                style={[styles.button, styles.verifyButton]}
-                disabled={loading || !password.trim()}
-              >
-                <Text style={styles.verifyButtonText}>
-                  {loading ? 'Verifying...' : 'Verify'}
-                </Text>
-              </TouchableOpacity>
+          {error ? (
+            <View style={styles.error}>
+              <Ionicons name="alert-circle" size={16} color={colors.danger} />
+              <Text style={styles.errorText}>{error}</Text>
             </View>
+          ) : null}
+
+          <View style={styles.buttons}>
+            <Button title="Cancel" variant="secondary" onPress={handleCancel} disabled={loading} style={styles.button} />
+            <Button
+              title="Unlock"
+              loadingTitle="Checking…"
+              onPress={handleVerify}
+              loading={loading}
+              disabled={!password.trim()}
+              testID="password-verify-button"
+              style={styles.button}
+            />
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -101,69 +84,59 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: 'rgba(17, 24, 39, 0.55)',
     justifyContent: 'center',
     alignItems: 'center',
+    padding: spacing.xl,
   },
-  container: {
-    width: '85%',
-    maxWidth: 350,
-    backgroundColor: 'white',
-    borderRadius: 12,
-    padding: 20,
+  dialog: {
+    width: '100%',
+    maxWidth: 400,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: spacing.xl,
+  },
+  icon: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: colors.primarySoft,
+    justifyContent: 'center',
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginBottom: spacing.md,
   },
   title: {
     fontSize: 18,
-    fontWeight: '600',
-    color: '#333',
-    marginBottom: 12,
+    fontWeight: '700',
+    color: colors.text,
+    textAlign: 'center',
   },
   message: {
     fontSize: 14,
-    color: '#666',
-    marginBottom: 16,
-    lineHeight: 20,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-    color: '#333',
-    marginBottom: 12,
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginTop: spacing.xs,
+    marginBottom: spacing.xl,
   },
   error: {
-    fontSize: 12,
-    color: '#d32f2f',
-    marginBottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: -spacing.sm,
+    marginBottom: spacing.md,
+  },
+  errorText: {
+    color: colors.danger,
+    fontSize: 13,
+    flex: 1,
   },
   buttons: {
     flexDirection: 'row',
-    gap: 12,
+    gap: spacing.sm,
   },
   button: {
     flex: 1,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 6,
-    alignItems: 'center',
-  },
-  cancelButton: {
-    backgroundColor: '#f0f0f0',
-  },
-  cancelButtonText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#333',
-  },
-  verifyButton: {
-    backgroundColor: '#0066cc',
-  },
-  verifyButtonText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: 'white',
+    paddingHorizontal: spacing.md,
   },
 });

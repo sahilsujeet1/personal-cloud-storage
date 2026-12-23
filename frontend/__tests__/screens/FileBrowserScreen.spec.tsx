@@ -86,9 +86,9 @@ describe('FileBrowserScreen', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('FileViewer', {
       deviceId: 'dev-1',
       root: 'root-d',
-      path: 'holiday.mp4',
-      name: 'holiday.mp4',
-      size: 5000,
+      folder: '',
+      files: [{ name: 'holiday.mp4', size: 5000 }],
+      index: 0,
     });
   });
 
@@ -100,7 +100,7 @@ describe('FileBrowserScreen', () => {
     render(<FileBrowserScreen navigation={navigation} route={route()} />);
 
     expect(await screen.findByText(/This computer is offline/)).toBeTruthy();
-    expect(screen.getByText('⚠️ Device offline')).toBeTruthy();
+    expect(screen.getByText('Device offline')).toBeTruthy();
   });
 
   it('asks for the device password before browsing a protected device', async () => {

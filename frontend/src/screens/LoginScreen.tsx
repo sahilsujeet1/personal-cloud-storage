@@ -1,24 +1,22 @@
 import React, { useState } from 'react';
 import {
   View,
-  TextInput,
-  TouchableOpacity,
   Text,
-  ActivityIndicator,
+  Pressable,
   StyleSheet,
   Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { authService } from '../services/auth.service';
 import { errorMessage } from '../services/api';
+import { Button } from '../components/ui/Button';
+import { TextField } from '../components/ui/TextField';
+import { colors, radius, shadow, spacing } from '../theme';
 
-interface LoginScreenProps {
-  // Empty for now
-}
-
-const LoginScreen: React.FC<LoginScreenProps> = () => {
+const LoginScreen: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
@@ -26,32 +24,23 @@ const LoginScreen: React.FC<LoginScreenProps> = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const validateEmail = (emailStr: string): boolean => {
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return emailRegex.test(emailStr);
-  };
+  const validateEmail = (emailStr: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailStr);
 
-  const handleLogin = async (): Promise<void> => {
+  const handleSubmit = async (): Promise<void> => {
     setError('');
 
-    // Validate both fields present
     if (!email.trim() || !password.trim()) {
       setError('Email and password required');
       return;
     }
-
-    // Validate email format
-    if (!validateEmail(email)) {
+    if (!validateEmail(email.trim())) {
       setError('Invalid email format');
       return;
     }
-
-    // Validate password length
     if (password.length < 8) {
       setError('Password must be at least 8 characters');
       return;
     }
-
     if (isSignUp && !username.trim()) {
       setError('Username required');
       return;
@@ -68,44 +57,61 @@ const LoginScreen: React.FC<LoginScreenProps> = () => {
     } catch (err: any) {
       const message = errorMessage(err, isSignUp ? 'Could not create account' : 'Invalid credentials');
       setError(message);
-      Alert.alert(isSignUp ? 'Sign Up Failed' : 'Login Failed', message);
+      if (Platform.OS !== 'web') {
+        Alert.alert(isSignUp ? 'Sign Up Failed' : 'Login Failed', message);
+      }
     } finally {
       setLoading(false);
     }
   };
 
+  const toggleMode = () => {
+    setIsSignUp(!isSignUp);
+    setError('');
+  };
+
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      style={styles.container}
-    >
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-      >
-        <View style={styles.content}>
-          <Text style={styles.title}>PCS</Text>
-          <Text style={styles.subtitle}>Personal Cloud Storage</Text>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.page}>
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <View style={styles.brand}>
+          <View style={styles.logo}>
+            <Ionicons name="cloud" size={34} color="#fff" />
+          </View>
+          <Text style={styles.appName}>PCS</Text>
+          <Text style={styles.tagline}>Personal Cloud Storage</Text>
+        </View>
 
-          {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        <View style={styles.card}>
+          <Text style={styles.heading}>{isSignUp ? 'Create your account' : 'Welcome back'}</Text>
+          <Text style={styles.subheading}>
+            {isSignUp ? 'Reach the drives on your computers from anywhere.' : 'Sign in to reach your computers.'}
+          </Text>
 
-          <TextInput
-            style={styles.input}
+          {error ? (
+            <View style={styles.error} accessibilityRole="alert">
+              <Ionicons name="alert-circle" size={18} color={colors.danger} />
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          ) : null}
+
+          <TextField
+            label="Email"
+            icon="mail-outline"
             placeholder="Email"
-            placeholderTextColor="#999"
             value={email}
             onChangeText={setEmail}
             editable={!loading}
             keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
+            autoComplete="email"
           />
 
           {isSignUp && (
-            <TextInput
-              style={styles.input}
+            <TextField
+              label="Username"
+              icon="person-outline"
               placeholder="Username"
-              placeholderTextColor="#999"
               value={username}
               onChangeText={setUsername}
               editable={!loading}
@@ -114,52 +120,37 @@ const LoginScreen: React.FC<LoginScreenProps> = () => {
             />
           )}
 
-          <TextInput
-            style={styles.input}
+          <TextField
+            label="Password"
+            icon="lock-closed-outline"
             placeholder="Password"
-            placeholderTextColor="#999"
             value={password}
             onChangeText={setPassword}
-            secureTextEntry={true}
+            secureTextEntry
             editable={!loading}
             autoCapitalize="none"
             autoCorrect={false}
+            onSubmitEditing={handleSubmit}
+            hint={isSignUp ? 'At least 8 characters, with upper & lower case, a number and a symbol.' : undefined}
           />
 
-          <TouchableOpacity
-            style={[styles.button, loading && styles.buttonDisabled]}
-            onPress={handleLogin}
-            disabled={loading}
-          >
-            {loading ? (
-              <>
-                <ActivityIndicator
-                  size="small"
-                  color="#fff"
-                  testID="login-loading-indicator"
-                />
-                <Text style={styles.buttonText}>{isSignUp ? 'Creating account...' : 'Signing in...'}</Text>
-              </>
-            ) : (
-              <Text style={styles.buttonText}>{isSignUp ? 'Create Account' : 'Sign In'}</Text>
-            )}
-          </TouchableOpacity>
+          <Button
+            title={isSignUp ? 'Create Account' : 'Sign In'}
+            loadingTitle={isSignUp ? 'Creating account…' : 'Signing in…'}
+            onPress={handleSubmit}
+            loading={loading}
+            testID="login-button"
+            style={styles.submit}
+          />
+        </View>
 
-          <View style={styles.footer}>
-            <Text style={styles.footerText}>
-              {isSignUp ? 'Already have an account? ' : "Don't have an account? "}
-            </Text>
-            <TouchableOpacity
-              disabled={loading}
-              onPress={() => {
-                setIsSignUp(!isSignUp);
-                setError('');
-              }}
-              testID="toggle-signup"
-            >
-              <Text style={styles.linkText}>{isSignUp ? 'Sign In' : 'Sign Up'}</Text>
-            </TouchableOpacity>
-          </View>
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>
+            {isSignUp ? 'Already have an account? ' : "Don't have an account? "}
+          </Text>
+          <Pressable disabled={loading} onPress={toggleMode} testID="toggle-signup" hitSlop={8}>
+            <Text style={styles.link}>{isSignUp ? 'Sign In' : 'Sign Up'}</Text>
+          </Pressable>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -167,86 +158,91 @@ const LoginScreen: React.FC<LoginScreenProps> = () => {
 };
 
 const styles = StyleSheet.create({
-  container: {
+  page: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: colors.background,
   },
-  scrollContent: {
+  scroll: {
     flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    padding: spacing.xl,
   },
-  content: {
-    width: '100%',
-    maxWidth: 400,
-    paddingHorizontal: 20,
-    paddingVertical: 40,
+  brand: {
+    alignItems: 'center',
+    marginBottom: spacing.xl,
   },
-  title: {
-    fontSize: 36,
-    fontWeight: 'bold',
-    color: '#333',
-    textAlign: 'center',
-    marginBottom: 8,
+  logo: {
+    width: 64,
+    height: 64,
+    borderRadius: 20,
+    backgroundColor: colors.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: spacing.md,
   },
-  subtitle: {
+  appName: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: colors.text,
+    letterSpacing: 1,
+  },
+  tagline: {
     fontSize: 14,
-    color: '#666',
-    textAlign: 'center',
-    marginBottom: 32,
+    color: colors.textMuted,
+    marginTop: 2,
+  },
+  card: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.xl,
+    ...shadow,
+  },
+  heading: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  subheading: {
+    fontSize: 14,
+    color: colors.textMuted,
+    marginTop: spacing.xs,
+    marginBottom: spacing.xl,
+  },
+  error: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.dangerSoft,
+    borderRadius: radius.sm,
+    padding: spacing.md,
+    marginBottom: spacing.lg,
   },
   errorText: {
-    color: '#d32f2f',
+    flex: 1,
+    color: colors.danger,
     fontSize: 14,
-    marginBottom: 16,
-    textAlign: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: '#ffebee',
-    borderRadius: 4,
   },
-  input: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 16,
-    fontSize: 16,
-    color: '#333',
-  },
-  button: {
-    backgroundColor: '#1976d2',
-    borderRadius: 8,
-    padding: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    marginTop: 8,
-  },
-  buttonDisabled: {
-    opacity: 0.6,
-  },
-  buttonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-    marginLeft: 8,
+  submit: {
+    marginTop: spacing.sm,
   },
   footer: {
-    marginTop: 24,
     flexDirection: 'row',
-    justifyContent: 'center',
     alignItems: 'center',
+    marginTop: spacing.xl,
   },
   footerText: {
-    color: '#666',
     fontSize: 14,
+    color: colors.textMuted,
   },
-  linkText: {
-    color: '#1976d2',
+  link: {
     fontSize: 14,
     fontWeight: '600',
+    color: colors.primary,
   },
 });
 

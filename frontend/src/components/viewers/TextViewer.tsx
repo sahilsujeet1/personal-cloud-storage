@@ -3,13 +3,14 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, View, Platform } from 
 
 interface TextViewerProps {
   url: string;
+  zoom?: number; // scales the font; 1 = 13px
   onError: (message: string) => void;
 }
 
 // Show at most the first 512 KB; bigger files are offered for download
 const MAX_PREVIEW_BYTES = 512 * 1024;
 
-export const TextViewer: React.FC<TextViewerProps> = ({ url, onError }) => {
+export const TextViewer: React.FC<TextViewerProps> = ({ url, zoom = 1, onError }) => {
   const [text, setText] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
 
@@ -45,7 +46,7 @@ export const TextViewer: React.FC<TextViewerProps> = ({ url, onError }) => {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content} testID="text-viewer">
       <ScrollView horizontal>
-        <Text style={styles.text} selectable>
+        <Text style={[styles.text, { fontSize: 13 * zoom, lineHeight: 19 * zoom }]} selectable>
           {text}
         </Text>
       </ScrollView>
@@ -62,7 +63,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
   },
   content: {
-    padding: 12,
+    padding: 20,
   },
   centered: {
     flex: 1,

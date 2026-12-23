@@ -11,6 +11,8 @@
 
 **File viewer (2026-12-23):** tapping a file opens it in the app. Video and audio stream with seeking (HTTP Range through signed links, like Google Drive), and images, PDFs, Word (.docx), and text/code are previewed. Anything else can be opened in another app or downloaded. Verified in real Chrome against the full stack (see `docs/AI_AGENT_CONTEXT.md` → "File viewing and streaming").
 
+**Viewer navigation, zoom and UI redesign (2026-12-23):** in the viewer, move to the previous/next file with the side arrow buttons, by swiping, or with ←/→ on web. Zoom images by pinch, double-tap, mouse wheel or the +/− control (text and Word documents zoom too). Every screen was redesigned on a shared design system (colours, spacing, Ionicons) for web, Android and iOS: sign-in card, device cards with OS logo and status badge, numbered add-device steps, drive cards with usage bars, a card-style file list with coloured type icons, and a full-screen dark viewer.
+
 **First working end-to-end slice is done.** A user can sign up, pair a PC by entering the code its agent shows, see the PC online, browse its drives, and download files (with Range support) over the internet. The PC needs no port forwarding.
 
 Verified by `npm run e2e:smoke`, which runs everything for real (Postgres, backend, agent processes) with nothing mocked:
@@ -64,10 +66,10 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 
 | Package | Result |
 |---|---|
-| backend | 130 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
+| backend | 138 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
 | client-service | 147 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
-| frontend | 18 pass (first time these tests have run) |
-| end-to-end | `npm run e2e:smoke` passes |
+| frontend | 50 pass |
+| end-to-end | `npm run e2e:smoke` passes (10/10); real-browser UI check passes (see `docs/AI_AGENT_CONTEXT.md` §6) |
 
 ## Legacy code no longer used (candidates for removal)
 

@@ -3,18 +3,35 @@ import {
   View,
   Text,
   FlatList,
-  TouchableOpacity,
+  Pressable,
   StyleSheet,
   ActivityIndicator,
   RefreshControl,
   Alert,
-  SafeAreaView,
+  Platform,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { deviceService, Device } from '../services/device.service';
 import { authService } from '../services/auth.service';
 import { errorMessage } from '../services/api';
 import DeviceCard from '../components/DeviceCard';
+import { Button } from '../components/ui/Button';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Screen } from '../components/ui/Screen';
+import { colors, spacing } from '../theme';
+
+/** Cross-platform confirm (Alert buttons don't render on web). */
+function confirm(title: string, message: string, actionLabel: string, onConfirm: () => void): void {
+  if (Platform.OS === 'web') {
+    if (window.confirm(`${title}\n\n${message}`)) onConfirm();
+    return;
+  }
+  Alert.alert(title, message, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: actionLabel, style: 'destructive', onPress: onConfirm },
+  ]);
+}
 
 const DeviceListScreen: React.FC = () => {
   const [devices, setDevices] = useState<Device[]>([]);
@@ -26,8 +43,7 @@ const DeviceListScreen: React.FC = () => {
   const loadDevices = useCallback(async (): Promise<void> => {
     try {
       setError('');
-      const data = await deviceService.getDevices();
-      setDevices(data);
+      setDevices(await deviceService.getDevices());
     } catch (err: any) {
       setError(errorMessage(err, 'Failed to load devices'));
     } finally {
@@ -36,7 +52,6 @@ const DeviceListScreen: React.FC = () => {
     }
   }, []);
 
-  // Load devices on mount
   useEffect(() => {
     loadDevices();
   }, [loadDevices]);
@@ -44,14 +59,15 @@ const DeviceListScreen: React.FC = () => {
   useEffect(() => {
     navigation.setOptions?.({
       headerRight: () => (
-        <TouchableOpacity onPress={() => authService.logout()} style={styles.headerAction} testID="logout-button">
+        <Pressable onPress={() => authService.logout()} style={styles.headerAction} testID="logout-button" hitSlop={8}>
+          <Ionicons name="log-out-outline" size={20} color={colors.textMuted} />
           <Text style={styles.headerActionText}>Sign out</Text>
-        </TouchableOpacity>
+        </Pressable>
       ),
     });
   }, [navigation]);
 
-  // Refresh devices when screen comes into focus
+  // Refresh when coming back (e.g. after adding a device)
   useFocusEffect(
     useCallback(() => {
       loadDevices();
@@ -76,21 +92,18 @@ const DeviceListScreen: React.FC = () => {
   };
 
   const handleRemoveDevice = (device: Device): void => {
-    const remove = async () => {
-      try {
-        await deviceService.deleteDevice(device.id);
-        await loadDevices();
-      } catch (err: any) {
-        Alert.alert('Could not remove device', errorMessage(err, 'Please try again.'));
-      }
-    };
-    Alert.alert(
+    confirm(
       'Remove device?',
       `${device.name} will no longer be reachable online. Its agent will need to be paired again.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Remove', style: 'destructive', onPress: remove },
-      ]
+      'Remove',
+      async () => {
+        try {
+          await deviceService.deleteDevice(device.id);
+          await loadDevices();
+        } catch (err: any) {
+          Alert.alert('Could not remove device', errorMessage(err, 'Please try again.'));
+        }
+      }
     );
   };
 
@@ -99,229 +112,126 @@ const DeviceListScreen: React.FC = () => {
     loadDevices();
   };
 
-  const renderEmptyState = (): React.ReactElement => (
-    <View style={styles.emptyContainer}>
-      <Text style={styles.emptyTitle}>No Devices Found</Text>
-      <Text style={styles.emptyMessage}>
-        Run the PCS agent on a computer, then add it here with the code it shows
-      </Text>
-      <TouchableOpacity
-        style={styles.emptyButton}
-        onPress={handleAddDevice}
-      >
-        <Text style={styles.emptyButtonText}>Add Device</Text>
-      </TouchableOpacity>
-    </View>
-  );
-
-  const renderErrorState = (): React.ReactElement => (
-    <View style={styles.errorContainer}>
-      <Text style={styles.errorTitle}>Failed to Load Devices</Text>
-      <Text style={styles.errorMessage}>{error}</Text>
-      <TouchableOpacity
-        style={styles.retryButton}
-        onPress={handleRetry}
-        testID="retry-button"
-      >
-        <Text style={styles.retryButtonText}>Retry</Text>
-      </TouchableOpacity>
-    </View>
-  );
-
-  const renderLoadingState = (): React.ReactElement => (
-    <View style={styles.centerContainer}>
-      <ActivityIndicator
-        size="large"
-        color="#1976d2"
-        testID="devices-loading-indicator"
-      />
-      <Text style={styles.loadingText}>Loading devices...</Text>
-    </View>
-  );
-
   if (loading) {
-    return renderLoadingState();
+    return (
+      <Screen style={styles.centered}>
+        <ActivityIndicator size="large" color={colors.primary} testID="devices-loading-indicator" />
+        <Text style={styles.loadingText}>Loading devices…</Text>
+      </Screen>
+    );
   }
 
   if (error) {
-    return renderErrorState();
+    return (
+      <Screen>
+        <EmptyState icon="cloud-offline-outline" tone="danger" title="Failed to load devices" message={error}>
+          <Button title="Retry" icon="refresh" onPress={handleRetry} testID="retry-button" />
+        </EmptyState>
+      </Screen>
+    );
   }
 
-  if (!devices || devices.length === 0) {
-    return renderEmptyState();
+  if (devices.length === 0) {
+    return (
+      <Screen>
+        <EmptyState
+          icon="desktop-outline"
+          title="No computers yet"
+          message="Run the PCS agent on a computer, then add it here with the pairing code it shows."
+        >
+          <Button title="Add Device" icon="add" onPress={handleAddDevice} />
+        </EmptyState>
+      </Screen>
+    );
   }
+
+  const onlineCount = devices.filter((d) => d.status === 'online').length;
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.titleContainer}>
-          <Text style={styles.title}>My Devices</Text>
-          <Text style={styles.subtitle}>{devices.length} device{devices.length !== 1 ? 's' : ''}</Text>
-        </View>
-        <TouchableOpacity
-          style={styles.addButton}
-          onPress={handleAddDevice}
-          testID="add-device-button"
-        >
-          <Text style={styles.addButtonText}>+</Text>
-        </TouchableOpacity>
-      </View>
-
+    <Screen>
       <FlatList
         data={devices}
         keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.list}
+        ListHeaderComponent={
+          <View style={styles.header}>
+            <View style={styles.headerText}>
+              <Text style={styles.title}>My Devices</Text>
+              <Text style={styles.subtitle}>
+                {devices.length} computer{devices.length !== 1 ? 's' : ''} · {onlineCount} online
+              </Text>
+            </View>
+            <Button title="Add" icon="add" onPress={handleAddDevice} testID="add-device-button" style={styles.addButton} />
+          </View>
+        }
+        ItemSeparatorComponent={() => <View style={styles.separator} />}
         renderItem={({ item }) => (
-          <TouchableOpacity
-            style={styles.deviceCardContainer}
-            onPress={() => handleDeviceTap(item)}
-            onLongPress={() => handleRemoveDevice(item)}
-            testID={`device-button-${item.id}`}
-          >
-            <DeviceCard device={item} />
-          </TouchableOpacity>
+          <DeviceCard device={item} onPress={() => handleDeviceTap(item)} onRemove={() => handleRemoveDevice(item)} />
         )}
         refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={handleRefresh}
-            testID="devices-refresh-control"
-          />
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} testID="devices-refresh-control" />
         }
-        contentContainerStyle={styles.listContent}
-        scrollEnabled={true}
+        ListFooterComponent={<Text style={styles.hint}>Tap a computer to browse its files.</Text>}
       />
-    </SafeAreaView>
+    </Screen>
   );
 };
 
 const styles = StyleSheet.create({
-  headerAction: {
-    paddingHorizontal: 16,
+  centered: {
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  headerActionText: {
-    color: '#1976d2',
-    fontSize: 15,
-    fontWeight: '600',
+  loadingText: {
+    marginTop: spacing.md,
+    fontSize: 14,
+    color: colors.textMuted,
   },
-  container: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
+  list: {
+    padding: spacing.lg,
+    paddingBottom: spacing.xxl,
   },
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
+    marginBottom: spacing.lg,
   },
-  titleContainer: {
+  headerText: {
     flex: 1,
   },
   title: {
     fontSize: 24,
-    fontWeight: 'bold',
-    color: '#333',
+    fontWeight: '700',
+    color: colors.text,
   },
   subtitle: {
-    fontSize: 12,
-    color: '#999',
-    marginTop: 4,
+    fontSize: 13,
+    color: colors.textMuted,
+    marginTop: 2,
   },
   addButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#1976d2',
-    justifyContent: 'center',
-    alignItems: 'center',
+    minHeight: 40,
+    paddingHorizontal: spacing.lg,
   },
-  addButtonText: {
-    fontSize: 24,
-    color: '#fff',
-    fontWeight: '600',
+  separator: {
+    height: spacing.md,
   },
-  deviceCardContainer: {
-    marginHorizontal: 12,
-    marginVertical: 6,
-    borderRadius: 8,
-  },
-  listContent: {
-    paddingTop: 8,
-    paddingBottom: 16,
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#f5f5f5',
-  },
-  loadingText: {
-    marginTop: 12,
-    fontSize: 14,
-    color: '#666',
-  },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#f5f5f5',
-    paddingHorizontal: 20,
-  },
-  emptyTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#333',
-    marginBottom: 8,
-  },
-  emptyMessage: {
-    fontSize: 14,
-    color: '#666',
+  hint: {
     textAlign: 'center',
-    marginBottom: 24,
+    fontSize: 13,
+    color: colors.textFaint,
+    marginTop: spacing.xl,
   },
-  emptyButton: {
-    backgroundColor: '#1976d2',
-    paddingHorizontal: 32,
-    paddingVertical: 12,
-    borderRadius: 8,
-  },
-  emptyButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  errorContainer: {
-    flex: 1,
-    justifyContent: 'center',
+  headerAction: {
+    flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f5f5f5',
-    paddingHorizontal: 20,
+    gap: 6,
+    paddingHorizontal: spacing.lg,
   },
-  errorTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#d32f2f',
-    marginBottom: 8,
-  },
-  errorMessage: {
+  headerActionText: {
+    color: colors.textMuted,
     fontSize: 14,
-    color: '#666',
-    textAlign: 'center',
-    marginBottom: 24,
-  },
-  retryButton: {
-    backgroundColor: '#1976d2',
-    paddingHorizontal: 32,
-    paddingVertical: 12,
-    borderRadius: 8,
-  },
-  retryButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
+    fontWeight: '500',
   },
 });
 

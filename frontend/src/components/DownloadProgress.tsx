@@ -1,12 +1,9 @@
 import React from 'react';
-import {
-  View,
-  Text,
-  Modal,
-  TouchableOpacity,
-  StyleSheet,
-} from 'react-native';
-import { formatFileSize, formatSpeed, formatETA } from '../utils/format';
+import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { formatFileSize } from '../utils/format';
+import { Button } from './ui/Button';
+import { colors, radius, spacing } from '../theme';
 
 interface DownloadProgressProps {
   visible: boolean;
@@ -14,144 +11,111 @@ interface DownloadProgressProps {
   percent: number;
   bytesDownloaded: number;
   totalBytes: number;
-  speed?: number;
-  eta?: number;
   onCancel: () => void;
 }
 
+/** Progress dialog for downloads on Android/iOS (browsers show their own). */
 export const DownloadProgress: React.FC<DownloadProgressProps> = ({
   visible,
   fileName,
   percent,
   bytesDownloaded,
   totalBytes,
-  speed = 0,
-  eta = 0,
   onCancel,
-}) => {
-  return (
-    <Modal
-      testID="download-progress"
-      visible={visible}
-      transparent
-      animationType="fade"
-    >
-      <View style={styles.overlay}>
-        <View style={styles.container}>
-          <Text style={styles.title}>Downloading</Text>
-          <Text style={styles.fileName} numberOfLines={2}>
-            {fileName}
-          </Text>
-
-          <View style={styles.progressBar}>
-            <View
-              style={[styles.progressFill, { width: `${percent}%` }]}
-            />
+}) => (
+  <Modal testID="download-progress" visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+    <View style={styles.overlay}>
+      <View style={styles.dialog}>
+        <View style={styles.header}>
+          <View style={styles.icon}>
+            <Ionicons name="cloud-download-outline" size={22} color={colors.primary} />
           </View>
-
-          <View style={styles.stats}>
-            <View style={styles.statRow}>
-              <Text style={styles.statLabel}>Progress</Text>
-              <Text style={styles.statValue}>{percent}%</Text>
-            </View>
-
-            <View style={styles.statRow}>
-              <Text style={styles.statLabel}>Downloaded</Text>
-              <Text style={styles.statValue}>
-                {formatFileSize(bytesDownloaded)} / {formatFileSize(totalBytes)}
-              </Text>
-            </View>
-
-            {speed > 0 && (
-              <View style={styles.statRow}>
-                <Text style={styles.statLabel}>Speed</Text>
-                <Text style={styles.statValue}>{formatSpeed(speed)}</Text>
-              </View>
-            )}
-
-            {eta > 0 && (
-              <View style={styles.statRow}>
-                <Text style={styles.statLabel}>ETA</Text>
-                <Text style={styles.statValue}>{formatETA(eta)}</Text>
-              </View>
-            )}
+          <View style={styles.headerText}>
+            <Text style={styles.title}>Downloading</Text>
+            <Text style={styles.fileName} numberOfLines={1}>
+              {fileName}
+            </Text>
           </View>
-
-          <TouchableOpacity
-            onPress={onCancel}
-            style={styles.cancelButton}
-          >
-            <Text style={styles.cancelText}>Cancel</Text>
-          </TouchableOpacity>
+          <Text style={styles.percent}>{percent}%</Text>
         </View>
+
+        <View style={styles.track}>
+          <View style={[styles.fill, { width: `${Math.min(100, Math.max(0, percent))}%` }]} />
+        </View>
+        <Text style={styles.bytes}>
+          {formatFileSize(bytesDownloaded)}
+          {totalBytes > 0 ? ` of ${formatFileSize(totalBytes)}` : ''}
+        </Text>
+
+        <Button title="Cancel" variant="secondary" onPress={onCancel} />
       </View>
-    </Modal>
-  );
-};
+    </View>
+  </Modal>
+);
 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: 'rgba(17, 24, 39, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: spacing.xl,
+  },
+  dialog: {
+    width: '100%',
+    maxWidth: 400,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: spacing.xl,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginBottom: spacing.lg,
+  },
+  icon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.primarySoft,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  container: {
-    width: '80%',
-    maxWidth: 400,
-    backgroundColor: 'white',
-    borderRadius: 12,
-    padding: 20,
+  headerText: {
+    flex: 1,
+    minWidth: 0,
   },
   title: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#333',
-    marginBottom: 12,
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.text,
   },
   fileName: {
-    fontSize: 14,
-    color: '#666',
-    marginBottom: 16,
+    fontSize: 13,
+    color: colors.textMuted,
+    marginTop: 2,
   },
-  progressBar: {
+  percent: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  track: {
     height: 8,
-    backgroundColor: '#e0e0e0',
     borderRadius: 4,
+    backgroundColor: colors.surfaceMuted,
     overflow: 'hidden',
-    marginBottom: 16,
   },
-  progressFill: {
+  fill: {
     height: '100%',
-    backgroundColor: '#4CAF50',
+    backgroundColor: colors.primary,
+    borderRadius: 4,
   },
-  stats: {
-    marginBottom: 16,
-  },
-  statRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  statLabel: {
+  bytes: {
     fontSize: 12,
-    color: '#666',
-  },
-  statValue: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#333',
-  },
-  cancelButton: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    backgroundColor: '#f0f0f0',
-    borderRadius: 6,
-    alignItems: 'center',
-  },
-  cancelText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#333',
+    color: colors.textMuted,
+    marginTop: spacing.sm,
+    marginBottom: spacing.xl,
   },
 });

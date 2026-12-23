@@ -1,14 +1,17 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
   FlatList,
-  TouchableOpacity,
+  Pressable,
   StyleSheet,
   ActivityIndicator,
   RefreshControl,
-  SafeAreaView,
+  BackHandler,
+  Platform,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import { fileService, Drive, Entry, joinPath } from '../services/file.service';
 import { deviceService } from '../services/device.service';
 import { errorCode, errorMessage } from '../services/api';
@@ -18,6 +21,10 @@ import { FolderItem } from '../components/FolderItem';
 import { PasswordModal } from '../components/PasswordModal';
 import { useFileTransfer } from '../hooks/useFileTransfer';
 import { formatFileSize } from '../utils/format';
+import { Button } from '../components/ui/Button';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Screen } from '../components/ui/Screen';
+import { colors, radius, shadow, spacing } from '../theme';
 
 /**
  * Browse a device's drives live through the relay.
@@ -41,20 +48,23 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const [unlocking, setUnlocking] = useState(false);
   const { download, overlay: transferOverlay } = useFileTransfer(deviceId);
 
-  const handleError = useCallback((err: any, fallback: string) => {
-    const code = errorCode(err);
-    if (code === 'INVALID_PASSWORD') {
-      deviceService.forgetUnlock(deviceId);
-      setLocked(true);
-      return;
-    }
-    setOffline(code === 'DEVICE_OFFLINE');
-    setError(
-      code === 'DEVICE_OFFLINE'
-        ? 'This computer is offline. Make sure it is on and the PCS agent is running.'
-        : errorMessage(err, fallback)
-    );
-  }, [deviceId]);
+  const handleError = useCallback(
+    (err: any, fallback: string) => {
+      const code = errorCode(err);
+      if (code === 'INVALID_PASSWORD') {
+        deviceService.forgetUnlock(deviceId);
+        setLocked(true);
+        return;
+      }
+      setOffline(code === 'DEVICE_OFFLINE');
+      setError(
+        code === 'DEVICE_OFFLINE'
+          ? 'This computer is offline. Make sure it is on and the PCS agent is running.'
+          : errorMessage(err, fallback)
+      );
+    },
+    [deviceId]
+  );
 
   const load = useCallback(
     async (targetDrive: Drive | null, targetSegments: string[]) => {
@@ -84,14 +94,27 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   );
 
   useEffect(() => {
-    if (!locked) {
-      load(null, []);
-    }
+    if (!locked) load(null, []);
   }, [locked, load]);
 
   useEffect(() => {
     navigation.setOptions({ title: deviceName });
   }, [navigation, deviceName]);
+
+  const goUp = useCallback((): boolean => {
+    if (!drive) return false;
+    load(segments.length ? drive : null, segments.slice(0, -1));
+    return true;
+  }, [drive, segments, load]);
+
+  // Android back button goes up one folder before leaving the screen
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android') return undefined;
+      const sub = BackHandler.addEventListener('hardwareBackPress', goUp);
+      return () => sub.remove();
+    }, [goUp])
+  );
 
   const handleUnlock = useCallback(
     async (password: string) => {
@@ -125,6 +148,9 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       ]
     : [];
 
+  const files = useMemo(() => entries.filter((e) => e.type === 'file'), [entries]);
+  const folderCount = entries.length - files.length;
+
   const handleDownload = useCallback(
     (fileName: string) => {
       if (!drive) return;
@@ -137,16 +163,16 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const handleOpenFile = useCallback(
     (fileName: string) => {
       if (!drive) return;
-      const entry = entries.find((e) => e.name === fileName);
+      // Pass the folder's files so the viewer can move to the previous/next one
       navigation.navigate('FileViewer', {
         deviceId,
         root: drive.id,
-        path: joinPath([...segments, fileName]),
-        name: fileName,
-        size: entry?.size || 0,
+        folder: joinPath(segments),
+        files: files.map((f) => ({ name: f.name, size: f.size })),
+        index: Math.max(0, files.findIndex((f) => f.name === fileName)),
       });
     },
-    [navigation, deviceId, drive, segments, entries]
+    [navigation, deviceId, drive, segments, files]
   );
 
   const handleRefresh = () => {
@@ -156,11 +182,12 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
 
   if (locked) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.centered}>
-          <Text style={styles.emptyText}>🔒</Text>
-          <Text style={styles.emptyMessage}>This computer is password protected</Text>
-        </View>
+      <Screen>
+        <EmptyState
+          icon="lock-closed-outline"
+          title="This computer is password protected"
+          message="Enter its device password to browse files."
+        />
         <PasswordModal
           visible
           fileName={deviceName}
@@ -169,28 +196,47 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           loading={unlocking}
           error={unlockError}
         />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
-  const renderDrive = ({ item }: { item: Drive }) => (
-    <TouchableOpacity
-      style={styles.driveRow}
-      onPress={() => openDrive(item)}
-      testID={`drive-button-${item.id}`}
-    >
-      <Text style={styles.driveIcon}>💽</Text>
-      <View style={styles.driveInfo}>
-        <Text style={styles.driveName}>{item.name}</Text>
-        {item.totalBytes > 0 && (
-          <Text style={styles.driveMeta}>
-            {formatFileSize(item.freeBytes)} free of {formatFileSize(item.totalBytes)}
+  const renderDrive = ({ item }: { item: Drive }) => {
+    const used = item.totalBytes > 0 ? (item.totalBytes - item.freeBytes) / item.totalBytes : 0;
+    return (
+      <Pressable
+        style={({ pressed }) => [styles.driveCard, pressed && styles.pressed]}
+        onPress={() => openDrive(item)}
+        testID={`drive-button-${item.id}`}
+      >
+        <View style={styles.driveIcon}>
+          <Ionicons name="server-outline" size={24} color={colors.primary} />
+        </View>
+        <View style={styles.driveInfo}>
+          <Text style={styles.driveName} numberOfLines={1}>
+            {item.name}
           </Text>
-        )}
-      </View>
-      <Text style={styles.arrow}>›</Text>
-    </TouchableOpacity>
-  );
+          {item.totalBytes > 0 ? (
+            <>
+              <View style={styles.usageTrack}>
+                <View
+                  style={[
+                    styles.usageFill,
+                    { width: `${Math.round(used * 100)}%`, backgroundColor: used > 0.9 ? colors.danger : colors.primary },
+                  ]}
+                />
+              </View>
+              <Text style={styles.driveMeta}>
+                {formatFileSize(item.freeBytes)} free of {formatFileSize(item.totalBytes)}
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.driveMeta}>Shared folder</Text>
+          )}
+        </View>
+        <Ionicons name="chevron-forward" size={20} color={colors.textFaint} />
+      </Pressable>
+    );
+  };
 
   const renderEntry = ({ item }: { item: Entry }) =>
     item.type === 'dir' ? (
@@ -200,146 +246,195 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     );
 
   const isEmpty = drive ? entries.length === 0 : drives.length === 0;
+  const refresh = <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />;
+
+  const renderBody = () => {
+    if (loading && !refreshing) {
+      return (
+        <View style={styles.centered} testID="loading-indicator">
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      );
+    }
+    if (error) {
+      return (
+        <EmptyState
+          icon={offline ? 'cloud-offline-outline' : 'alert-circle-outline'}
+          tone={offline ? 'warning' : 'danger'}
+          title={offline ? 'Computer offline' : 'Something went wrong'}
+          message={error}
+        >
+          <Button title="Retry" icon="refresh" onPress={() => load(drive, segments)} testID="retry-button" />
+        </EmptyState>
+      );
+    }
+    if (isEmpty) {
+      return drive ? (
+        <EmptyState icon="folder-open-outline" title="This folder is empty" />
+      ) : (
+        <EmptyState
+          icon="server-outline"
+          title="No drives are shared from this computer"
+          message="Set SHARE_PATHS in the agent's settings, or attach a drive."
+        />
+      );
+    }
+    if (!drive) {
+      return (
+        <FlatList
+          data={drives}
+          keyExtractor={(item) => item.id}
+          renderItem={renderDrive}
+          refreshControl={refresh}
+          contentContainerStyle={styles.drivesList}
+          ItemSeparatorComponent={() => <View style={{ height: spacing.md }} />}
+          ListHeaderComponent={<Text style={styles.sectionTitle}>Drives & shared folders</Text>}
+        />
+      );
+    }
+    return (
+      <FlatList
+        data={entries}
+        keyExtractor={(item) => `${item.type}:${item.name}`}
+        renderItem={renderEntry}
+        refreshControl={refresh}
+        contentContainerStyle={styles.entriesList}
+        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        ListHeaderComponent={
+          <Text style={styles.summary}>
+            {folderCount > 0 ? `${folderCount} folder${folderCount !== 1 ? 's' : ''}` : ''}
+            {folderCount > 0 && files.length > 0 ? ' · ' : ''}
+            {files.length > 0 ? `${files.length} file${files.length !== 1 ? 's' : ''}` : ''}
+          </Text>
+        }
+        ListFooterComponent={truncated ? <Text style={styles.truncated}>Showing the first 5,000 items</Text> : null}
+      />
+    );
+  };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <Screen>
       {offline && (
         <View style={styles.offlineBar}>
-          <Text style={styles.offlineText}>⚠️ Device offline</Text>
+          <Ionicons name="cloud-offline-outline" size={16} color={colors.warning} />
+          <Text style={styles.offlineText}>Device offline</Text>
         </View>
       )}
-
       {drive && <BreadcrumbNav items={breadcrumb} onNavigate={handleBreadcrumb} />}
-
-      {loading && !refreshing && (
-        <View style={styles.centered} testID="loading-indicator">
-          <ActivityIndicator size="large" color="#1976d2" />
-        </View>
-      )}
-
-      {error && !loading && (
-        <View style={styles.centered}>
-          <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity testID="retry-button" onPress={() => load(drive, segments)} style={styles.retryButton}>
-            <Text style={styles.retryButtonText}>Retry</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {!loading && !error && isEmpty && (
-        <View style={styles.centered}>
-          <Text style={styles.emptyText}>📁</Text>
-          <Text style={styles.emptyMessage}>
-            {drive ? 'This folder is empty' : 'No drives are shared from this computer'}
-          </Text>
-        </View>
-      )}
-
-      {!loading && !error && !isEmpty && (
-        drive ? (
-          <FlatList
-            data={entries}
-            keyExtractor={(item) => `${item.type}:${item.name}`}
-            renderItem={renderEntry}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
-            ListFooterComponent={
-              truncated ? <Text style={styles.truncated}>Showing the first 5,000 items</Text> : null
-            }
-          />
-        ) : (
-          <FlatList
-            data={drives}
-            keyExtractor={(item) => item.id}
-            renderItem={renderDrive}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
-          />
-        )
-      )}
-
+      {renderBody()}
       {transferOverlay}
-    </SafeAreaView>
+    </Screen>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
   centered: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
+  },
+  pressed: {
+    backgroundColor: colors.surfaceMuted,
   },
   offlineBar: {
-    backgroundColor: '#fff3cd',
-    padding: 8,
-    alignItems: 'center',
-  },
-  offlineText: {
-    color: '#856404',
-    fontWeight: '600',
-  },
-  errorText: {
-    color: '#d32f2f',
-    fontSize: 15,
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  retryButton: {
-    backgroundColor: '#1976d2',
-    paddingHorizontal: 24,
-    paddingVertical: 10,
-    borderRadius: 8,
-  },
-  retryButtonText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
-  emptyText: {
-    fontSize: 48,
-    marginBottom: 8,
-  },
-  emptyMessage: {
-    fontSize: 15,
-    color: '#666',
-    textAlign: 'center',
-  },
-  driveRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.warningSoft,
+    paddingVertical: spacing.sm,
+  },
+  offlineText: {
+    color: colors.warning,
+    fontWeight: '600',
+    fontSize: 13,
+  },
+  sectionTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: spacing.md,
+  },
+  drivesList: {
+    padding: spacing.lg,
+  },
+  driveCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    ...shadow,
   },
   driveIcon: {
-    fontSize: 28,
-    marginRight: 12,
+    width: 48,
+    height: 48,
+    borderRadius: radius.md,
+    backgroundColor: colors.primarySoft,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   driveInfo: {
     flex: 1,
+    minWidth: 0,
   },
   driveName: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#333',
+    color: colors.text,
+  },
+  usageTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+    marginTop: spacing.sm,
+  },
+  usageFill: {
+    height: '100%',
+    borderRadius: 3,
   },
   driveMeta: {
     fontSize: 12,
-    color: '#888',
-    marginTop: 2,
+    color: colors.textMuted,
+    marginTop: 6,
   },
-  arrow: {
-    fontSize: 24,
-    color: '#bbb',
+  // The whole list renders as one rounded card, matching the drive and device screens
+  entriesList: {
+    margin: spacing.lg,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+    ...shadow,
+  },
+  summary: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textMuted,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surfaceMuted,
+  },
+  separator: {
+    height: 1,
+    backgroundColor: colors.border,
+    marginLeft: spacing.lg + 40 + spacing.md, // aligned with the text, not the icon
   },
   truncated: {
     textAlign: 'center',
-    color: '#888',
-    padding: 12,
+    color: colors.textMuted,
+    padding: spacing.md,
   },
 });
 
