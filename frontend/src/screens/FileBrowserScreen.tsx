@@ -9,6 +9,7 @@ import {
   RefreshControl,
   BackHandler,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
@@ -24,7 +25,11 @@ import { formatFileSize } from '../utils/format';
 import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Screen } from '../components/ui/Screen';
-import { colors, radius, shadow, spacing } from '../theme';
+import { LayoutSwitcher } from '../components/LayoutSwitcher';
+import { FileTile } from '../components/FileTile';
+import { useFileLayout } from '../state/preferences';
+import { fileKind } from '../utils/fileKind';
+import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
 
 /**
  * Browse a device's drives live through the relay.
@@ -151,6 +156,35 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const files = useMemo(() => entries.filter((e) => e.type === 'file'), [entries]);
   const folderCount = entries.length - files.length;
 
+  // Layout (List / Icons / Thumbnails) is an app-wide preference
+  const [layout, setLayout] = useFileLayout();
+  const { width: windowWidth } = useWindowDimensions();
+  const gridWidth = Math.min(windowWidth, MAX_CONTENT_WIDTH) - spacing.lg * 2;
+  const columns = Math.max(2, Math.floor(gridWidth / (layout === 'thumbnails' ? 168 : 128)));
+  const tileWidth = Math.floor(gridWidth / columns);
+
+  // Thumbnails: one batch request for the folder's image links
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (layout !== 'thumbnails' || !drive) return;
+    const images = files.filter((f) => fileKind(f.name) === 'image').map((f) => f.name);
+    if (images.length === 0) return;
+    let cancelled = false;
+    const prefix = segments.length ? `${joinPath(segments)}/` : '';
+    fileService
+      .getStreamUrls(deviceId, drive.id, images.map((name) => prefix + name))
+      .then((byPath) => {
+        if (cancelled) return;
+        const byName: Record<string, string> = {};
+        for (const [path, url] of Object.entries(byPath)) byName[path.slice(prefix.length)] = url;
+        setThumbnails(byName);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [layout, drive, files, segments, deviceId]);
+
   const handleDownload = useCallback(
     (fileName: string) => {
       if (!drive) return;
@@ -238,6 +272,16 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     );
   };
 
+  const renderTile = ({ item }: { item: Entry }) => (
+    <FileTile
+      entry={item}
+      variant={layout === 'thumbnails' ? 'thumbnails' : 'icons'}
+      width={tileWidth}
+      thumbnailUrl={thumbnails[item.name]}
+      onPress={(entry) => (entry.type === 'dir' ? openFolder(entry.name) : handleOpenFile(entry.name))}
+    />
+  );
+
   const renderEntry = ({ item }: { item: Entry }) =>
     item.type === 'dir' ? (
       <FolderItem folder={item} onPress={openFolder} />
@@ -292,25 +336,43 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         />
       );
     }
+    const footer = truncated ? <Text style={styles.truncated}>Showing the first 5,000 items</Text> : null;
+    if (layout === 'list') {
+      return (
+        <FlatList
+          key="list"
+          data={entries}
+          keyExtractor={(item) => `${item.type}:${item.name}`}
+          renderItem={renderEntry}
+          refreshControl={refresh}
+          contentContainerStyle={styles.entriesList}
+          ItemSeparatorComponent={() => <View style={styles.separator} />}
+          ListFooterComponent={footer}
+          testID="file-list"
+        />
+      );
+    }
     return (
       <FlatList
+        key={`grid-${layout}-${columns}`} // FlatList can't change numColumns in place
         data={entries}
+        numColumns={columns}
         keyExtractor={(item) => `${item.type}:${item.name}`}
-        renderItem={renderEntry}
+        renderItem={renderTile}
         refreshControl={refresh}
-        contentContainerStyle={styles.entriesList}
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
-        ListHeaderComponent={
-          <Text style={styles.summary}>
-            {folderCount > 0 ? `${folderCount} folder${folderCount !== 1 ? 's' : ''}` : ''}
-            {folderCount > 0 && files.length > 0 ? ' · ' : ''}
-            {files.length > 0 ? `${files.length} file${files.length !== 1 ? 's' : ''}` : ''}
-          </Text>
-        }
-        ListFooterComponent={truncated ? <Text style={styles.truncated}>Showing the first 5,000 items</Text> : null}
+        contentContainerStyle={styles.grid}
+        ListFooterComponent={footer}
+        testID="file-grid"
       />
     );
   };
+
+  const summary = [
+    folderCount > 0 ? `${folderCount} folder${folderCount !== 1 ? 's' : ''}` : '',
+    files.length > 0 ? `${files.length} file${files.length !== 1 ? 's' : ''}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <Screen>
@@ -321,6 +383,14 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         </View>
       )}
       {drive && <BreadcrumbNav items={breadcrumb} onNavigate={handleBreadcrumb} />}
+      {drive && !error && (
+        <View style={styles.toolbar}>
+          <Text style={styles.summary} numberOfLines={1}>
+            {loading ? '' : summary}
+          </Text>
+          <LayoutSwitcher value={layout} onChange={setLayout} />
+        </View>
+      )}
       {renderBody()}
       {transferOverlay}
     </Screen>
@@ -416,15 +486,23 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     ...shadow,
   },
+  toolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+  },
   summary: {
-    fontSize: 12,
-    fontWeight: '600',
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '500',
     color: colors.textMuted,
+  },
+  grid: {
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.surfaceMuted,
   },
   separator: {
     height: 1,

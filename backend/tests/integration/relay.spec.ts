@@ -358,6 +358,28 @@ describe('Relay (integration)', () => {
       expect(res.headers['content-security-policy']).toMatch(/sandbox/);
     });
 
+    it('creates links for many files at once (thumbnails)', async () => {
+      const res = await api()
+        .post(`/api/v1/devices/${DEVICE_ID}/files/links`)
+        .set(auth)
+        .send({ root: 'root-d', paths: ['Photos/a.jpg', 'Photos/b.png'] });
+
+      expect(res.status).toBe(201);
+      expect(Object.keys(res.body.links)).toEqual(['Photos/a.jpg', 'Photos/b.png']);
+      expect(res.body.links['Photos/b.png']).toMatch(/^\/v1\/files\/stream\/[^/]+\/b\.png$/);
+
+      const image = await api().get(`/api${res.body.links['Photos/a.jpg']}`).set('Range', 'bytes=0-3');
+      expect(image.status).toBe(206);
+    });
+
+    it('limits and validates batch link requests', async () => {
+      const tooMany = Array.from({ length: 501 }, (_, i) => `f${i}.jpg`);
+      const big = await api().post(`/api/v1/devices/${DEVICE_ID}/files/links`).set(auth).send({ root: 'root-d', paths: tooMany });
+      expect(big.status).toBe(400);
+      const bad = await api().post(`/api/v1/devices/${DEVICE_ID}/files/links`).set(auth).send({ root: 'root-d', paths: [''] });
+      expect(bad.status).toBe(400);
+    });
+
     it('requires auth and device access to create a link', async () => {
       expect((await createLink({ root: 'root-d', path: 'a.mp4' }, {})).status).toBe(401);
 

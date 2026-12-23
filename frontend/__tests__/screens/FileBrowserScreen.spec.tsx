@@ -3,6 +3,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react-nativ
 import FileBrowserScreen from '../../src/screens/FileBrowserScreen';
 import { fileService } from '../../src/services/file.service';
 import { deviceService } from '../../src/services/device.service';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { resetPreferencesForTests } from '../../src/state/preferences';
 
 /**
  * SPEC 8.3: FileBrowserScreen — live browsing through the relay
@@ -19,6 +21,8 @@ describe('FileBrowserScreen', () => {
     jest.restoreAllMocks();
     navigation.goBack.mockReset();
     navigation.navigate.mockReset();
+    resetPreferencesForTests();
+    (AsyncStorage.getItem as jest.Mock).mockResolvedValue(null);
   });
 
   it('lists the shared drives', async () => {
@@ -117,5 +121,63 @@ describe('FileBrowserScreen', () => {
 
     await waitFor(() => expect(unlock).toHaveBeenCalledWith('dev-1', 'secret'));
     expect(await screen.findByText('Data (D:)')).toBeTruthy();
+  });
+
+  describe('layouts', () => {
+    const folderEntries = {
+      path: '',
+      truncated: false,
+      entries: [
+        { name: 'Trips', type: 'dir' as const, size: 0, modifiedAt: '2026-01-01T00:00:00Z' },
+        { name: 'beach.jpg', type: 'file' as const, size: 2048, modifiedAt: '2026-01-01T00:00:00Z' },
+        { name: 'clip.mp4', type: 'file' as const, size: 4096, modifiedAt: '2026-01-01T00:00:00Z' },
+      ],
+    };
+
+    beforeEach(() => {
+      jest.spyOn(fileService, 'getDrives').mockResolvedValue([drive]);
+      jest.spyOn(fileService, 'list').mockResolvedValue(folderEntries);
+    });
+
+    it('switches between list, icons and thumbnails and remembers the choice', async () => {
+      const getStreamUrls = jest
+        .spyOn(fileService, 'getStreamUrls')
+        .mockResolvedValue({ 'beach.jpg': 'http://pc/stream/beach.jpg' });
+
+      render(<FileBrowserScreen navigation={navigation} route={route()} />);
+      fireEvent.press(await screen.findByTestId('drive-button-root-d'));
+      expect(await screen.findByTestId('file-list')).toBeTruthy();
+      expect(screen.getByText('1 folder · 2 files')).toBeTruthy();
+
+      fireEvent.press(screen.getByTestId('layout-icons'));
+      expect(await screen.findByTestId('file-grid')).toBeTruthy();
+      expect(screen.getByTestId('folder-tile-Trips')).toBeTruthy();
+      expect(AsyncStorage.setItem).toHaveBeenCalledWith('pcs.fileLayout', 'icons');
+      expect(screen.queryByTestId('thumbnail-beach.jpg')).toBeNull(); // icons only
+
+      fireEvent.press(screen.getByTestId('layout-thumbnails'));
+      expect(await screen.findByTestId('thumbnail-beach.jpg')).toBeTruthy();
+      expect(getStreamUrls).toHaveBeenCalledTimes(1);
+      expect(getStreamUrls).toHaveBeenCalledWith('dev-1', 'root-d', ['beach.jpg']); // images only, one request
+      expect(AsyncStorage.setItem).toHaveBeenCalledWith('pcs.fileLayout', 'thumbnails');
+    });
+
+    it('restores the saved layout', async () => {
+      (AsyncStorage.getItem as jest.Mock).mockResolvedValue('icons');
+      render(<FileBrowserScreen navigation={navigation} route={route()} />);
+      fireEvent.press(await screen.findByTestId('drive-button-root-d'));
+      expect(await screen.findByTestId('file-grid')).toBeTruthy();
+    });
+
+    it('opens folders and files from grid tiles', async () => {
+      (AsyncStorage.getItem as jest.Mock).mockResolvedValue('icons');
+      render(<FileBrowserScreen navigation={navigation} route={route()} />);
+      fireEvent.press(await screen.findByTestId('drive-button-root-d'));
+      fireEvent.press(await screen.findByTestId('file-tile-clip.mp4'));
+      expect(navigation.navigate).toHaveBeenCalledWith('FileViewer', expect.objectContaining({ index: 1, folder: '' }));
+
+      fireEvent.press(screen.getByTestId('folder-tile-Trips'));
+      await waitFor(() => expect(fileService.list).toHaveBeenLastCalledWith('dev-1', 'root-d', 'Trips'));
+    });
   });
 });
