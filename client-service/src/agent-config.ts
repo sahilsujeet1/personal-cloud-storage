@@ -13,6 +13,7 @@ export interface AgentConfig {
   serverUrl?: string;
   deviceId?: string;
   deviceToken?: string;
+  shares?: { path: string; name: string }[]; // folders shared from the app
 }
 
 export function defaultConfigPath(): string {

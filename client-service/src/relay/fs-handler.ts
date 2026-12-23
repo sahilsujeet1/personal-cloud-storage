@@ -8,7 +8,15 @@ import * as fs from 'fs';
 import { promises as fsp } from 'fs';
 import * as path from 'path';
 import { Readable } from 'stream';
-import { ByteRange, DirectoryEntry, DriveInfo, ListResult, ReadMeta } from './relay.protocol';
+import {
+  ByteRange,
+  DetectedLocation,
+  DirectoryEntry,
+  DriveInfo,
+  ListResult,
+  LocalFolderListing,
+  ReadMeta,
+} from './relay.protocol';
 import { PathError, resolveInsideRoot } from './safe-path';
 import { ShareResolver } from './shares';
 
@@ -19,6 +27,26 @@ export class FsHandler {
   constructor(private readonly shares: ShareResolver) {}
 
   drives(): Promise<DriveInfo[]> {
+    return this.shares.describe();
+  }
+
+  // Shared-folder management (requests come only from the device owner)
+
+  detect(): Promise<DetectedLocation[]> {
+    return this.shares.detect();
+  }
+
+  localList(path: string): Promise<LocalFolderListing> {
+    return this.shares.listLocalFolders(path);
+  }
+
+  async addShare(path: string, name?: string): Promise<DriveInfo[]> {
+    await this.shares.add(path, name);
+    return this.shares.describe();
+  }
+
+  async removeShare(id: string): Promise<DriveInfo[]> {
+    await this.shares.remove(id);
     return this.shares.describe();
   }
 

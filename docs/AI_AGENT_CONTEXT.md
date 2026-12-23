@@ -14,7 +14,7 @@
 | R1 | User accounts (sign up, log in, JWT sessions) | ✅ Done |
 | R2 | Pair a PC to an account securely | ✅ Done (6-character device code) |
 | R3 | Works behind NAT/firewalls, no inbound ports on the PC | ✅ Done (agent dials out over WebSocket) |
-| R4 | Detect drives attached to the PC (any OS) and expose them | ✅ Done (auto-detect + `SHARE_PATHS`) |
+| R4 | Detect drives attached to the PC (any OS) and let the owner choose what to share from the app | ✅ Done (Manage shared folders screen; `SHARE_PATHS` still works as fixed shares) |
 | R5 | Browse folders remotely | ✅ Done |
 | R6 | Download / stream files, resumable (HTTP Range) | ✅ Done (backend); web download in app |
 | R7 | Only the owner can access their device | ✅ Done |
@@ -27,6 +27,7 @@
 | R14 | Real-time change sync | ❌ Not wired (legacy code exists, unused) |
 | R15 | Scale to many backend instances | ❌ Single instance only (in-memory state) |
 | R16 | Viewer: previous/next via side buttons, swipe and keys; zoom (pinch, double-tap, wheel, buttons) | ✅ Done (web verified in real Chrome; native gesture code unit-tested) |
+| R19 | Register drives/folders from the UI (detected drives + folder picker), persisted on the PC | ✅ Done (feature/ui-share-registration) |
 | R18 | File layouts: List / Icons / Thumbnails, chosen once for the whole app | ✅ Done (`state/preferences.ts`, persisted on the device) |
 | R17 | Clean, consistent, easy UI across web/Android/iOS | ✅ Design system + redesigned screens (desktop and phone layouts reviewed via screenshots) |
 
@@ -55,7 +56,7 @@
 
 ### Relay protocol
 Source of truth: `backend/src/modules/relay/relay.protocol.ts`. An identical copy lives at `client-service/src/relay/relay.protocol.ts`, so **edit both**.
-- Text frames: JSON. Server→agent: `req` (op `drives` | `list` | `read`), `cancel`, `pause`, `resume`. Agent→server: `res` (ok/data or error), `end`, `err`.
+- Text frames: JSON. Server→agent: `req` (op `drives` | `list` | `read` | `detect` | `localList` | `addShare` | `removeShare`), `cancel`, `pause`, `resume`. Operation fields must never be named `id` (that is the request id in the envelope; `removeShare` uses `shareId` for this reason). Agent→server: `res` (ok/data or error), `end`, `err`.
 - Binary frames: the 36-byte ASCII request id (a UUID) followed by the payload.
 - Error codes: `NOT_FOUND`, `FORBIDDEN_PATH`, `NOT_A_DIRECTORY`, `NOT_A_FILE`, `UNKNOWN_ROOT`, `RANGE_NOT_SATISFIABLE`, `BAD_REQUEST`, `INTERNAL`. The backend adds `DEVICE_OFFLINE` and `TIMEOUT`. HTTP mapping is in `devices/device-errors.ts`.
 - Agent auth: header `Authorization: Bearer <device token>` on the upgrade request. The gateway also checks that `devices.deleted_at IS NULL`. Close code 4000 = replaced by a newer connection; 4001 = device removed (the agent stops and clears its token).
@@ -118,7 +119,11 @@ HS256 with `JWT_SECRET` (required when `NODE_ENV=production`; `main.ts` fails fa
 | GET | `/v1/devices` | access | `[{id,name,type,isActive,isPasswordProtected,lastSeenAt,createdAt}]`; `isActive` = agent connected now |
 | GET/PUT/DELETE | `/v1/devices/:id` | access | UUID validated; 404 missing / 403 not owner |
 | POST | `/v1/devices/:id/unlock` | access | `{password}` → `{unlockToken,expiresIn}`; 403 wrong; limit 10/min |
-| GET | `/v1/devices/:id/drives` | access (+unlock) | `{drives:[{id,name,totalBytes,freeBytes}]}` |
+| GET | `/v1/devices/:id/drives` | access (+unlock) | `{drives:[{id,name,totalBytes,freeBytes,path,source}]}`; `source` is `env` (SHARE_PATHS) or `ui` |
+| GET | `/v1/devices/:id/shared-folders` | access (+unlock) | `{shared: Drive[], detected: [{path,name,kind:'drive'|'folder',isSystem,shared,totalBytes,freeBytes}]}` |
+| POST | `/v1/devices/:id/shared-folders` | access (+unlock) | `{path, name?}` → `{shared}`; 404 missing folder, 400 duplicate/file |
+| DELETE | `/v1/devices/:id/shared-folders/:shareId` | access (+unlock) | → `{shared}`; 400 for SHARE_PATHS shares |
+| GET | `/v1/devices/:id/local-folders?path=` | access (+unlock) | folder picker: `{path, parent, folders:[{name,path}], truncated}`; `''` = drives + home |
 | GET | `/v1/devices/:id/files?root=&path=` | access (+unlock) | `{path,entries:[{name,type,size,modifiedAt}],truncated}`; max 5000 entries, folders first |
 | GET | `/v1/devices/:id/files/content?root=&path=&download=1` | access (+unlock) | bytes; `Range` → 206; 416 if unsatisfiable |
 | POST | `/v1/devices/:id/files/links` | access (+unlock) | `{root, paths[≤500]}` → `{links:{path:url}, expiresIn}`; batch for thumbnails |
@@ -152,14 +157,15 @@ npm workspaces: `backend`, `client-service`, `frontend`. Dependencies are hoiste
 - `src/relay/relay-agent.ts`: WebSocket client, reconnection, request handling, flow control.
 - `src/relay/fs-handler.ts`: `drives()`, `list()`, `read(range)`.
 - `src/relay/safe-path.ts`: `resolveInsideRoot`, which rejects `..`, drive letters, and NUL, and re-checks after `realpath`.
-- `src/relay/shares.ts`: `ShareResolver`. Uses `SHARE_PATHS`, or auto-detects (Windows D:–Z: minus the system drive; macOS `/Volumes/*` minus the root volume; Linux `/media`, `/run/media`, `/mnt`). Re-evaluated on every request, so hot-plugged drives appear. Capacity comes from `fs.statfs`.
-- Env: `PCS_SERVER_URL` (default `http://localhost:3001`), `SHARE_PATHS`, `INCLUDE_SYSTEM_DRIVE`, `PCS_AGENT_CONFIG`.
+- `src/relay/shares.ts`: `ShareResolver`. Shares = `SHARE_PATHS` (source `env`, fixed) + folders registered from the app (source `ui`, saved in `~/.pcs-agent/config.json` under `shares`). **Nothing is shared automatically.** `detect()` offers drives (Windows A:–Z:, macOS `/` + `/Volumes/*`, Linux `/` + `/media`, `/run/media`, `/mnt`; the system drive is flagged) and common home folders (Desktop, Documents, Downloads, Music, Pictures, Videos, Movies). `listLocalFolders()` powers the app's folder picker (folder names only). `add()` validates absolute, existing directories and rejects duplicates; `remove()` refuses `env` shares. Capacity comes from `fs.statfs`.
+- Env: `PCS_SERVER_URL` (default `http://localhost:3001`), `SHARE_PATHS` (optional fixed shares), `PCS_AGENT_CONFIG`. `INCLUDE_SYSTEM_DRIVE` was removed: the system drive is offered in the app with a warning instead.
 - Tests: `__tests__/*.spec.ts` (`testMatch` only covers `__tests__`; `tests/` is NOT run).
 
 ### frontend/ (Expo SDK 49, React Native 0.72, react-navigation stack)
 - `src/App.tsx`: auth gate driven by `authService.onSessionChange`. Screens: Login | DeviceList, FileBrowser, AddDevice.
 - `src/services/api.ts`: axios instance. Base URL from `EXPO_PUBLIC_API_URL`; otherwise, in a browser, `<page protocol>//<page hostname>:3001/api` (so LAN devices reach the PC's backend), falling back to `http://localhost:3001/api`. Bearer interceptor; a 401 on a non-auth call logs out. Exports `errorMessage()` and `errorCode()`.
 - `src/services/auth.service.ts`, `device.service.ts` (keeps unlock tokens in memory), `file.service.ts` (`getDrives`, `list`, `downloadFile` with progress and AbortSignal; on web it saves through an `<a download>`).
+- `src/screens/ManageSharesScreen.tsx` + `components/FolderPickerModal.tsx`: choose what a computer shares (shared now / on this computer / choose another folder). Opened from the drives view's **Manage** button or the empty state. `utils/confirm.ts` has cross-platform confirm/notify helpers.
 - `src/screens/`: `LoginScreen` (sign in / sign up toggle), `DeviceListScreen` (long-press to remove, Sign out in the header), `AddDeviceScreen` (pairing code), `FileBrowserScreen` (drive → path segments, breadcrumb ids are depth indexes, lock screen, offline banner; tap a file → `FileViewer`, ↓ → download), `FileViewerScreen` (picks a viewer by `fileKind`; falls back on player/preview errors).
 - `src/components/viewers/`: `MediaPlayer`, `ImageViewer`, `TextViewer`, `PdfViewer(.web)`, `DocxViewer(.web)`, `FallbackViewer`.
 - `src/services/file.service.ts`: also `getStreamUrl()` (cached signed links), `download()`, `openExternally()`. Web uses an anchor or new tab; native uses `createDownloadResumable` + `Sharing.shareAsync`.
@@ -204,17 +210,19 @@ npm workspaces: `backend`, `client-service`, `frontend`. Dependencies are hoiste
 |---|---|
 | `5b90078` | Runs locally on Windows 11 without Docker or admin rights (`npm run db`); fixed the blank web page (duplicate React; npm `overrides` + dedupe); LAN access (API host derived from the page host) |
 | `0529896` | Open any file in the app: signed stream links (`POST files/link`, `GET files/stream/:token/:name`), Range streaming for video/audio, per-platform viewers, native download + share sheet; fixed EXPO_PUBLIC_* being ignored on web |
+| `5e03288` (merge `dc9ac0a`) | File layouts: List / Icons / Thumbnails, app-wide; batch link endpoint for thumbnails |
+| `777f9b2` + follow-up (merge into dev) | Register drives/folders from the app; agent persists shares; folder picker |
 | `e28be6b` | UI/UX redesign with a design system and Ionicons; viewer previous/next (buttons, swipe, keys) and zoom (pinch, double-tap, wheel, +/−); Android back goes up a folder; device removal via a visible ⋮ menu |
 
 ## 6. Test status and how to run
 
 | Command | Result (2026-12-23) |
 |---|---|
-| `cd backend && npx jest` | 138 pass. `file-access.spec` fails (legacy, see §5). One `sync.spec` debounce test is flaky under parallel load (34/34 when run alone with `--forceExit`) |
-| `cd client-service && npx jest` | 147 pass. 4 fail in `tunnel-client.spec` (legacy) |
-| `cd frontend && npx jest` | 50/50 pass |
+| `cd backend && npx jest` | 143 pass. `file-access.spec` fails (legacy, see §5). One `sync.spec` debounce test is flaky under parallel load (34/34 when run alone with `--forceExit`) |
+| `cd client-service && npx jest` | 158 pass. 4 fail in `tunnel-client.spec` (legacy) |
+| `cd frontend && npx jest` | 61/61 pass |
 | `npx tsc --noEmit -p backend` / `client-service` / `frontend` | clean |
-| `npm run e2e:smoke` | all 10 checks pass (about 1–2 min) |
+| `npm run e2e:smoke` | all 12 checks pass (about 2 min), including sharing a folder from the app and persistence across an agent restart |
 | Real-browser UI check (headless Chrome + puppeteer-core, kept outside the repo in `C:/tmp/pcs-browser-check/check.mjs`) | 15 checks: sign-in through the UI; zoom (button, wheel, reset); swipe, ←/→ key and arrow-button navigation; video/audio play and seek via Range; PDF, .docx, text; download; no page errors. The download step is occasionally flaky in headless Chrome (the request is sent correctly) |
 
 Local run: see "Running it locally" in `CURRENT_PROJECT_STATUS.md` (Postgres → `npm run migrate` → `npm run dev:backend` → `SHARE_PATHS=... npm run agent` → `npm run dev:frontend`).

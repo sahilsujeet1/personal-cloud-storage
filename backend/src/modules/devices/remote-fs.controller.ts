@@ -7,6 +7,10 @@
  * - GET  /api/v1/devices/:deviceId/files/content?root=&path=  file bytes (Range supported)
  * - POST /api/v1/devices/:deviceId/files/link                 signed stream link
  * - POST /api/v1/devices/:deviceId/files/links                many signed links (thumbnails)
+ * - GET  /api/v1/devices/:deviceId/shared-folders             shares + drives/folders found on the PC
+ * - POST /api/v1/devices/:deviceId/shared-folders             share a folder   {path, name?}
+ * - DELETE /api/v1/devices/:deviceId/shared-folders/:shareId  stop sharing a folder
+ * - GET  /api/v1/devices/:deviceId/local-folders?path=        folder picker (names of sub-folders only)
  *
  * Password-protected devices need `X-Device-Unlock: <unlock token>`.
  * Files are read-only in this version.
@@ -21,6 +25,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Delete,
   Query,
   Request,
   Res,
@@ -30,7 +35,7 @@ import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { signToken } from '../auth/tokens';
 import { RelayRegistry } from '../relay/relay.registry';
-import { DriveInfo, ListResult } from '../relay/relay.protocol';
+import { DetectedLocation, DriveInfo, ListResult, LocalFolderListing } from '../relay/relay.protocol';
 import { DeviceService } from './device.service';
 import { toHttpException } from './device-errors';
 import { streamFile } from './file-stream';
@@ -137,6 +142,82 @@ export class RemoteFsController {
       url: signedStreamUrl(req.user.userId, deviceId, root, path),
       expiresIn: STREAM_LINK_EXPIRY_SECONDS,
     };
+  }
+
+  // ---- Shared-folder management -------------------------------------------
+
+  @Get('shared-folders')
+  async sharedFolders(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Headers('x-device-unlock') unlockToken?: string
+  ): Promise<{ shared: DriveInfo[]; detected: DetectedLocation[] }> {
+    try {
+      await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      const agent = this.relay.get(deviceId);
+      const [shared, detected] = await Promise.all([
+        agent.request<DriveInfo[]>({ op: 'drives' }),
+        agent.request<DetectedLocation[]>({ op: 'detect' }),
+      ]);
+      return { shared, detected };
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
+  @Post('shared-folders')
+  async addSharedFolder(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() body: { path?: string; name?: string },
+    @Headers('x-device-unlock') unlockToken?: string
+  ): Promise<{ shared: DriveInfo[] }> {
+    const path = body?.path;
+    if (!path || typeof path !== 'string' || path.length > MAX_PATH_LENGTH || path.includes('\0')) {
+      throw new BadRequestException({ error: 'Choose a folder to share', code: 'BAD_REQUEST' });
+    }
+    const name = typeof body?.name === 'string' ? body.name.slice(0, 100) : undefined;
+    try {
+      await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      const shared = await this.relay.get(deviceId).request<DriveInfo[]>({ op: 'addShare', path, name });
+      return { shared };
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
+  @Delete('shared-folders/:shareId')
+  async removeSharedFolder(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Param('shareId') shareId: string,
+    @Headers('x-device-unlock') unlockToken?: string
+  ): Promise<{ shared: DriveInfo[] }> {
+    try {
+      await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      const shared = await this.relay.get(deviceId).request<DriveInfo[]>({ op: 'removeShare', shareId });
+      return { shared };
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
+  @Get('local-folders')
+  async localFolders(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Query('path') path = '',
+    @Headers('x-device-unlock') unlockToken?: string
+  ): Promise<LocalFolderListing> {
+    if (typeof path !== 'string' || path.length > MAX_PATH_LENGTH || path.includes('\0')) {
+      throw new BadRequestException({ error: 'Invalid folder', code: 'BAD_REQUEST' });
+    }
+    try {
+      await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      return await this.relay.get(deviceId).request<LocalFolderListing>({ op: 'localList', path });
+    } catch (error) {
+      throw toHttpException(error);
+    }
   }
 
   /** Signed links for many files of one folder at once, e.g. image thumbnails. */

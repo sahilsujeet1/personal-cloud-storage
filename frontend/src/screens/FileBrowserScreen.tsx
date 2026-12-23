@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -209,6 +209,23 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     [navigation, deviceId, drive, segments, files]
   );
 
+  const openManageShares = useCallback(
+    () => navigation.navigate('ManageShares', { deviceId, deviceName }),
+    [navigation, deviceId, deviceName]
+  );
+
+  // Coming back from Manage shared folders: refresh the drive list (not on first open)
+  const focusedOnce = useRef(false);
+  const latest = useRef({ drive, locked, load });
+  latest.current = { drive, locked, load };
+  useFocusEffect(
+    useCallback(() => {
+      const { drive: current, locked: isLocked, load: reload } = latest.current;
+      if (focusedOnce.current && !current && !isLocked) reload(null, []);
+      focusedOnce.current = true;
+    }, [])
+  );
+
   const handleRefresh = () => {
     setRefreshing(true);
     load(drive, segments);
@@ -318,9 +335,11 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       ) : (
         <EmptyState
           icon="server-outline"
-          title="No drives are shared from this computer"
-          message="Set SHARE_PATHS in the agent's settings, or attach a drive."
-        />
+          title="Nothing is shared from this computer yet"
+          message="Choose which drives and folders on this computer you want to reach from the app."
+        >
+          <Button title="Choose folders to share" icon="add" onPress={openManageShares} testID="empty-manage-shares" />
+        </EmptyState>
       );
     }
     if (!drive) {
@@ -332,7 +351,15 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           refreshControl={refresh}
           contentContainerStyle={styles.drivesList}
           ItemSeparatorComponent={() => <View style={{ height: spacing.md }} />}
-          ListHeaderComponent={<Text style={styles.sectionTitle}>Drives & shared folders</Text>}
+          ListHeaderComponent={
+            <View style={styles.drivesHeader}>
+              <Text style={[styles.sectionTitle, styles.sectionTitleInline]}>Drives & shared folders</Text>
+              <Pressable onPress={openManageShares} style={styles.manageButton} testID="manage-shares-button" hitSlop={6}>
+                <Ionicons name="settings-outline" size={15} color={colors.primary} />
+                <Text style={styles.manageText}>Manage</Text>
+              </Pressable>
+            </View>
+          }
         />
       );
     }
@@ -419,6 +446,25 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 13,
   },
+  drivesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.md,
+  },
+  manageButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radius.sm,
+  },
+  manageText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.primary,
+  },
   sectionTitle: {
     fontSize: 13,
     fontWeight: '600',
@@ -426,6 +472,9 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.5,
     marginBottom: spacing.md,
+  },
+  sectionTitleInline: {
+    marginBottom: 0,
   },
   drivesList: {
     padding: spacing.lg,
