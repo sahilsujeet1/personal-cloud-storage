@@ -24,7 +24,12 @@ export interface ByteRange {
 export type RelayOperation =
   | { op: 'drives' }
   | { op: 'list'; root: string; path: string }
-  | { op: 'read'; root: string; path: string; range?: ByteRange };
+  | { op: 'read'; root: string; path: string; range?: ByteRange }
+  // Shared-folder management (owner only, enforced by the backend)
+  | { op: 'detect' }
+  | { op: 'localList'; path: string }
+  | { op: 'addShare'; path: string; name?: string }
+  | { op: 'removeShare'; shareId: string }; // not `id`: that is the request id in the envelope
 
 export type ServerMessage =
   | ({ t: 'req'; id: string } & RelayOperation)
@@ -60,6 +65,27 @@ export interface DriveInfo {
   name: string;
   totalBytes: number;
   freeBytes: number;
+  path?: string; // location on the PC (shown to the owner)
+  source?: 'env' | 'ui'; // agent settings (fixed) or registered from the app
+}
+
+/** A drive or common folder found on the PC, offered for sharing. */
+export interface DetectedLocation {
+  path: string;
+  name: string;
+  kind: 'drive' | 'folder';
+  isSystem: boolean;
+  shared: boolean;
+  totalBytes: number;
+  freeBytes: number;
+}
+
+/** Sub-folders of a folder on the PC, for the app's folder picker. */
+export interface LocalFolderListing {
+  path: string; // '' = starting points (drives + home)
+  parent: string | null; // null at the starting points; '' = back to starting points
+  folders: { name: string; path: string }[];
+  truncated: boolean;
 }
 
 export interface DirectoryEntry {

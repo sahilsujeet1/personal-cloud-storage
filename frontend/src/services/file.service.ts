@@ -12,6 +12,28 @@ export interface Drive {
   freeBytes: number;
 }
 
+export interface SharedFolder extends Drive {
+  path?: string;
+  source?: 'env' | 'ui'; // agent settings (fixed) or registered from the app
+}
+
+export interface DetectedLocation {
+  path: string;
+  name: string;
+  kind: 'drive' | 'folder';
+  isSystem: boolean;
+  shared: boolean;
+  totalBytes: number;
+  freeBytes: number;
+}
+
+export interface LocalFolderListing {
+  path: string; // '' = starting points
+  parent: string | null;
+  folders: { name: string; path: string }[];
+  truncated: boolean;
+}
+
 export interface Entry {
   name: string;
   type: 'file' | 'dir';
@@ -56,6 +78,39 @@ class FileService {
       headers: deviceService.unlockHeaders(deviceId),
     });
     return response.data.drives;
+  }
+
+  // ---- Shared folders (registered from the app) ----
+
+  async getSharedFolders(deviceId: string): Promise<{ shared: SharedFolder[]; detected: DetectedLocation[] }> {
+    const response = await api.get(`/v1/devices/${deviceId}/shared-folders`, {
+      headers: deviceService.unlockHeaders(deviceId),
+    });
+    return response.data;
+  }
+
+  async addSharedFolder(deviceId: string, path: string, name?: string): Promise<SharedFolder[]> {
+    const response = await api.post(
+      `/v1/devices/${deviceId}/shared-folders`,
+      { path, name },
+      { headers: deviceService.unlockHeaders(deviceId) }
+    );
+    return response.data.shared;
+  }
+
+  async removeSharedFolder(deviceId: string, shareId: string): Promise<SharedFolder[]> {
+    const response = await api.delete(`/v1/devices/${deviceId}/shared-folders/${encodeURIComponent(shareId)}`, {
+      headers: deviceService.unlockHeaders(deviceId),
+    });
+    return response.data.shared;
+  }
+
+  async listLocalFolders(deviceId: string, path: string): Promise<LocalFolderListing> {
+    const response = await api.get(`/v1/devices/${deviceId}/local-folders`, {
+      params: { path },
+      headers: deviceService.unlockHeaders(deviceId),
+    });
+    return response.data;
   }
 
   async list(deviceId: string, root: string, path: string): Promise<Listing> {
