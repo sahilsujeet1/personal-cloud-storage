@@ -1,6 +1,9 @@
 import { Platform } from 'react-native';
-import { api } from './api';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import { api, API_URL } from './api';
 import { deviceService } from './device.service';
+import { mimeTypeFor } from '../utils/format';
 
 export interface Drive {
   id: string;
@@ -28,12 +31,26 @@ export interface DownloadProgress {
   totalBytes: number;
 }
 
+interface CachedLink {
+  url: string;
+  expiresAt: number;
+}
+
+// Reuse a signed link until it is this close to expiring
+const LINK_REUSE_MARGIN_MS = 10 * 60 * 1000;
+
 /** Join remote path segments ("Photos", "2026") into "Photos/2026". */
 export function joinPath(segments: string[]): string {
   return segments.join('/');
 }
 
+function fileNameOf(path: string): string {
+  return path.split('/').filter(Boolean).pop() || 'file';
+}
+
 class FileService {
+  private links = new Map<string, CachedLink>();
+
   async getDrives(deviceId: string): Promise<Drive[]> {
     const response = await api.get<{ drives: Drive[] }>(`/v1/devices/${deviceId}/drives`, {
       headers: deviceService.unlockHeaders(deviceId),
@@ -50,46 +67,104 @@ class FileService {
   }
 
   /**
-   * Download a file through the relay.
-   * Web: saves via the browser. Native: returns the Blob (saving to device
-   * storage needs expo-file-system, not yet added).
+   * Signed, time-limited URL for one file. Works without auth headers, so it
+   * can be handed to video/audio players, <Image>, PDF viewers and downloads.
+   * Supports HTTP Range, which makes media seekable (streaming).
    */
-  async downloadFile(
+  async getStreamUrl(deviceId: string, root: string, path: string): Promise<string> {
+    const key = `${deviceId}\n${root}\n${path}`;
+    const cached = this.links.get(key);
+    if (cached && cached.expiresAt - Date.now() > LINK_REUSE_MARGIN_MS) {
+      return cached.url;
+    }
+
+    const response = await api.post<{ url: string; expiresIn: number }>(
+      `/v1/devices/${deviceId}/files/link`,
+      { root, path },
+      { headers: deviceService.unlockHeaders(deviceId) }
+    );
+    const url = `${API_URL}${response.data.url}`;
+    this.links.set(key, { url, expiresAt: Date.now() + response.data.expiresIn * 1000 });
+    return url;
+  }
+
+  /**
+   * Save a file to the user's device.
+   * - Web: the browser's own downloader (streams to disk, shows its own progress)
+   * - Android/iOS: downloads to app storage, then opens the share sheet so the
+   *   user can save it to Files or open it in any installed app
+   */
+  async download(
     deviceId: string,
     root: string,
     path: string,
     onProgress?: (progress: DownloadProgress) => void,
     signal?: AbortSignal
-  ): Promise<Blob> {
-    const response = await api.get<Blob>(`/v1/devices/${deviceId}/files/content`, {
-      params: { root, path, download: 1 },
-      signal,
-      headers: deviceService.unlockHeaders(deviceId),
-      responseType: 'blob',
-      timeout: 0, // large files can take a while
-      onDownloadProgress: (event) => {
-        if (onProgress && event.total) {
-          onProgress({
-            percent: Math.round((event.loaded / event.total) * 100),
-            bytesDownloaded: event.loaded,
-            totalBytes: event.total,
-          });
-        }
-      },
-    });
+  ): Promise<void> {
+    const url = `${await this.getStreamUrl(deviceId, root, path)}?download=1`;
 
-    if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      const url = URL.createObjectURL(response.data);
+    if (Platform.OS === 'web') {
       const link = document.createElement('a');
       link.href = url;
-      link.download = path.split('/').pop() || 'download';
+      link.rel = 'noopener';
       document.body.appendChild(link);
       link.click();
       link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      return;
     }
 
-    return response.data;
+    await this.saveAndShare(url, fileNameOf(path), onProgress, signal);
+  }
+
+  /**
+   * Open a file in another app (formats the app can't preview).
+   * - Web: a new browser tab (the browser displays or downloads it)
+   * - Android/iOS: share sheet with "Open in…" / "Save to Files"
+   */
+  async openExternally(
+    deviceId: string,
+    root: string,
+    path: string,
+    onProgress?: (progress: DownloadProgress) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const url = await this.getStreamUrl(deviceId, root, path);
+    if (Platform.OS === 'web') {
+      window.open(url, '_blank', 'noopener');
+      return;
+    }
+    await this.saveAndShare(url, fileNameOf(path), onProgress, signal);
+  }
+
+  private async saveAndShare(
+    url: string,
+    name: string,
+    onProgress?: (progress: DownloadProgress) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const target = `${FileSystem.cacheDirectory}${name.replace(/[\\/:*?"<>|]/g, '_')}`;
+    const task = FileSystem.createDownloadResumable(url, target, {}, (p) => {
+      if (onProgress && p.totalBytesExpectedToWrite > 0) {
+        onProgress({
+          percent: Math.round((p.totalBytesWritten / p.totalBytesExpectedToWrite) * 100),
+          bytesDownloaded: p.totalBytesWritten,
+          totalBytes: p.totalBytesExpectedToWrite,
+        });
+      }
+    });
+    signal?.addEventListener('abort', () => {
+      void task.pauseAsync().catch(() => {});
+    });
+
+    const result = await task.downloadAsync();
+    if (!result || signal?.aborted) return;
+    if (result.status >= 400) {
+      throw new Error(`Download failed (HTTP ${result.status})`);
+    }
+
+    if (await Sharing.isAvailableAsync()) {
+      await Sharing.shareAsync(result.uri, { mimeType: mimeTypeFor(name), dialogTitle: name });
+    }
   }
 }
 

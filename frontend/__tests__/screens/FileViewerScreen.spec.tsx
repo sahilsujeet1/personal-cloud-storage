@@ -1,0 +1,103 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
+import FileViewerScreen from '../../src/screens/FileViewerScreen';
+import { fileService } from '../../src/services/file.service';
+
+/**
+ * FileViewerScreen — picks a viewer by file type.
+ * Jest runs as iOS (jest-expo default), so this covers the native code paths.
+ */
+describe('FileViewerScreen', () => {
+  const navigation = { setOptions: jest.fn() };
+  const STREAM_URL = 'http://pc:3001/api/v1/files/stream/token/file';
+
+  const open = (name: string, size = 1234) =>
+    render(
+      <FileViewerScreen
+        navigation={navigation}
+        route={{ params: { deviceId: 'dev-1', root: 'root-d', path: `Folder/${name}`, name, size } }}
+      />
+    );
+
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    navigation.setOptions.mockReset();
+    jest.spyOn(fileService, 'getStreamUrl').mockResolvedValue(STREAM_URL);
+  });
+
+  it('requests a stream link for the file', async () => {
+    open('holiday.mp4');
+    await screen.findByTestId('video-player');
+    expect(fileService.getStreamUrl).toHaveBeenCalledWith('dev-1', 'root-d', 'Folder/holiday.mp4');
+  });
+
+  it('streams videos through the player with native controls', async () => {
+    open('holiday.mp4');
+    const video = await screen.findByTestId('expo-av-video');
+    expect(video.props.source).toEqual({ uri: STREAM_URL });
+    expect(video.props.useNativeControls).toBe(true);
+  });
+
+  it('plays audio files', async () => {
+    open('song.mp3');
+    expect(await screen.findByTestId('audio-player')).toBeTruthy();
+  });
+
+  it('shows images', async () => {
+    open('photo.jpg');
+    expect(await screen.findByTestId('image-viewer')).toBeTruthy();
+  });
+
+  it('shows PDFs in a web view on iOS', async () => {
+    open('report.pdf');
+    expect(await screen.findByTestId('pdf-viewer')).toBeTruthy();
+  });
+
+  it('shows text files', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      text: () => Promise.resolve('hello from my PC'),
+      headers: { get: () => 'bytes 0-15/16' },
+    }) as any;
+
+    open('notes.txt');
+
+    expect(await screen.findByText('hello from my PC')).toBeTruthy();
+    expect(global.fetch).toHaveBeenCalledWith(STREAM_URL, { headers: { Range: 'bytes=0-524287' } });
+  });
+
+  it('offers open-in-app and download for other formats', async () => {
+    const openExternally = jest.spyOn(fileService, 'openExternally').mockResolvedValue();
+    const download = jest.spyOn(fileService, 'download').mockResolvedValue();
+
+    open('archive.zip');
+    fireEvent.press(await screen.findByTestId('open-externally-button'));
+    fireEvent.press(screen.getByTestId('fallback-download-button'));
+
+    await waitFor(() => {
+      expect(openExternally).toHaveBeenCalledWith('dev-1', 'root-d', 'Folder/archive.zip', expect.any(Function), expect.anything());
+      expect(download).toHaveBeenCalledWith('dev-1', 'root-d', 'Folder/archive.zip', expect.any(Function), expect.anything());
+    });
+  });
+
+  it('falls back when the player cannot play the format', async () => {
+    open('old-camera.avi');
+    const video = await screen.findByTestId('expo-av-video');
+
+    video.props.onError('Unsupported codec');
+
+    expect(await screen.findByTestId('fallback-viewer')).toBeTruthy();
+    expect(screen.getByText(/Unsupported codec/)).toBeTruthy();
+  });
+
+  it('explains when the computer is offline', async () => {
+    (fileService.getStreamUrl as jest.Mock).mockRejectedValue({
+      response: { status: 503, data: { code: 'DEVICE_OFFLINE', error: 'Device is offline' } },
+    });
+
+    open('holiday.mp4');
+
+    expect(await screen.findByText(/This computer is offline/)).toBeTruthy();
+    expect(screen.getByTestId('viewer-retry-button')).toBeTruthy();
+  });
+});

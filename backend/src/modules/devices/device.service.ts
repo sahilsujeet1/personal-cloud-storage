@@ -171,6 +171,16 @@ export class DeviceService {
     throw new DevicePasswordError('Device is locked. Unlock it with the device password.');
   }
 
+  /**
+   * Ownership check only (no unlock). Used when serving signed file links,
+   * whose creation already required access.
+   *
+   * @throws DeviceNotFoundError | ForbiddenError
+   */
+  async assertOwnsDevice(userId: string, deviceId: string): Promise<void> {
+    await this.findOwned(userId, deviceId);
+  }
+
   private async findOwned(userId: string, deviceId: string): Promise<DeviceRow> {
     const device = await this.db.queryOne<DeviceRow>(
       `SELECT ${DEVICE_COLUMNS} FROM devices WHERE id = $1 AND deleted_at IS NULL`,

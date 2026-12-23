@@ -7,6 +7,7 @@ import LoginScreen from './screens/LoginScreen';
 import DeviceListScreen from './screens/DeviceListScreen';
 import FileBrowserScreen from './screens/FileBrowserScreen';
 import AddDeviceScreen from './screens/AddDeviceScreen';
+import FileViewerScreen from './screens/FileViewerScreen';
 
 const Stack = createStackNavigator();
 
@@ -70,6 +71,11 @@ const App: React.FC = () => {
               name="FileBrowser"
               component={FileBrowserScreen}
               options={{ title: 'Files' }}
+            />
+            <Stack.Screen
+              name="FileViewer"
+              component={FileViewerScreen}
+              options={{ title: 'File' }}
             />
             <Stack.Screen
               name="AddDevice"

@@ -20,8 +20,8 @@
 | R7 | Only the owner can access their device | ✅ Done |
 | R8 | Optional device password | ✅ Done (unlock token, 1 h) |
 | R9 | Revoke a device | ✅ Done (delete → agent disconnected and token rejected) |
-| R10 | Media preview/streaming in app | ❌ Not started (backend ready) |
-| R11 | Native (iOS/Android) file saving | ❌ Not started (needs `expo-file-system`) |
+| R10 | Open any file in the app; stream video/audio with seeking (like Google Drive) | ✅ Done (web verified in real Chrome; native code paths written and unit-tested, not yet run on a device) |
+| R11 | Native (iOS/Android) file saving | ✅ Implemented: download to app cache, then share sheet (`expo-file-system` + `expo-sharing`); not yet run on a device |
 | R12 | Write ops (upload/rename/delete) | ❌ Out of scope for now; relay is read-only by design |
 | R13 | Per-file/folder passwords, share links | ❌ Not started (were in the original spec) |
 | R14 | Real-time change sync | ❌ Not wired (legacy code exists, unused) |
@@ -58,6 +58,22 @@ Source of truth: `backend/src/modules/relay/relay.protocol.ts`. An identical cop
 - Agent auth: header `Authorization: Bearer <device token>` on the upgrade request. The gateway also checks that `devices.deleted_at IS NULL`. Close code 4000 = replaced by a newer connection; 4001 = device removed (the agent stops and clears its token).
 - Liveness: the server pings every 30 s. The agent reconnects with exponential backoff (1 s to 60 s, with jitter).
 
+### File viewing and streaming
+- Media elements (`<video>`, `<audio>`, `<img>`, PDF iframe), native players and downloads can't send `Authorization`, so the app first calls `POST files/link` and gets a **signed, file-scoped URL** (4 h). The browser or player then requests byte ranges from it; each Range becomes a relay `read`, so playback starts at once and seeking doesn't fetch the whole file. Leaving or seeking cancels the in-flight read on the agent.
+- Shared streaming code: `backend/src/modules/devices/file-stream.ts` (headers, Range, cancel). `Content-Security-Policy: sandbox` is only sent for scriptable types (html/svg/xml/…), because sandboxing breaks Chrome's PDF viewer. `nosniff` and `Cache-Control: private, max-age=300` are always sent.
+- No server-side transcoding: formats the platform's player can't decode (e.g. some AVI/WMV/HEVC files) show a fallback (open in another app / download). Agent-side ffmpeg → HLS would be the next step.
+
+| Kind (`frontend/src/utils/fileKind.ts`) | Web | Android | iOS |
+|---|---|---|---|
+| video, audio | `expo-av` Video → HTML5 `<video>` | `expo-av` (ExoPlayer) | `expo-av` (AVPlayer) |
+| image | RN `<Image>` | same | same |
+| pdf | `<iframe>` (browser viewer), `PdfViewer.web.tsx` | fallback → share sheet (Android WebView can't render PDFs) | `react-native-webview` |
+| docx | `docx-preview` in page, `DocxViewer.web.tsx` (links sanitized) | fallback → share sheet | fallback → share sheet |
+| text/code (incl. html/svg as source) | fetch first 512 KB, `<Text>` | same | same |
+| other | Open in new tab / Download | Open in another app (share sheet) / Download | same |
+
+Platform-specific files use React Native's `.web.tsx` convention (webpack resolves `.web.tsx` first; Metro and Jest use `.tsx`). The download overlay and progress live in `src/hooks/useFileTransfer.tsx`.
+
 ### Pairing flow (device-code style)
 1. Agent → `POST /api/v1/devices/register-init` `{deviceName, deviceType, deviceUuid}` (no auth) → `{registrationCode, registrationToken, expiresIn: 3600}`.
 2. User → `POST /api/v1/devices/register-confirm` `{registrationCode, deviceName?, devicePassword?}` (JWT) → inserts the `devices` row.
@@ -74,6 +90,7 @@ HS256 with `JWT_SECRET` (required when `NODE_ENV=production`; `main.ts` fails fa
 | registration | pairingId | 1 h | agent polling |
 | device | deviceId | 365 d | relay connection (revoked by deleting the device) |
 | device-unlock | userId (+`deviceId` claim) | 1 h | `X-Device-Unlock` header |
+| file-access | userId (+`deviceId`,`root`,`path`) | 4 h | signed stream links in URLs (media elements can't send headers) |
 
 ---
 
@@ -95,6 +112,8 @@ HS256 with `JWT_SECRET` (required when `NODE_ENV=production`; `main.ts` fails fa
 | GET | `/v1/devices/:id/drives` | access (+unlock) | `{drives:[{id,name,totalBytes,freeBytes}]}` |
 | GET | `/v1/devices/:id/files?root=&path=` | access (+unlock) | `{path,entries:[{name,type,size,modifiedAt}],truncated}`; max 5000 entries, folders first |
 | GET | `/v1/devices/:id/files/content?root=&path=&download=1` | access (+unlock) | bytes; `Range` → 206; 416 if unsatisfiable |
+| POST | `/v1/devices/:id/files/link` | access (+unlock) | `{root,path}` → `{url:'/v1/files/stream/<token>/<name>', expiresIn:14400}` |
+| GET | `/v1/files/stream/:token/:name[?download=1]` | token in URL | same streaming as `content`; Range/206; ownership re-checked per request; 401 `INVALID_LINK` |
 | WS | `/v1/relay` | device token | agent only |
 
 `root` is an opaque drive id (base64url of the absolute path on the PC). `path` is relative to it and always uses `/`. Offline device → 503 `DEVICE_OFFLINE`; agent timeout (30 s) → 504.
@@ -131,7 +150,9 @@ npm workspaces: `backend`, `client-service`, `frontend`. Dependencies are hoiste
 - `src/App.tsx`: auth gate driven by `authService.onSessionChange`. Screens: Login | DeviceList, FileBrowser, AddDevice.
 - `src/services/api.ts`: axios instance. Base URL from `EXPO_PUBLIC_API_URL`; otherwise, in a browser, `<page protocol>//<page hostname>:3001/api` (so LAN devices reach the PC's backend), falling back to `http://localhost:3001/api`. Bearer interceptor; a 401 on a non-auth call logs out. Exports `errorMessage()` and `errorCode()`.
 - `src/services/auth.service.ts`, `device.service.ts` (keeps unlock tokens in memory), `file.service.ts` (`getDrives`, `list`, `downloadFile` with progress and AbortSignal; on web it saves through an `<a download>`).
-- `src/screens/`: `LoginScreen` (sign in / sign up toggle), `DeviceListScreen` (long-press to remove, Sign out in the header), `AddDeviceScreen` (pairing code), `FileBrowserScreen` (drive → path segments, breadcrumb ids are depth indexes, lock screen, offline banner).
+- `src/screens/`: `LoginScreen` (sign in / sign up toggle), `DeviceListScreen` (long-press to remove, Sign out in the header), `AddDeviceScreen` (pairing code), `FileBrowserScreen` (drive → path segments, breadcrumb ids are depth indexes, lock screen, offline banner; tap a file → `FileViewer`, ↓ → download), `FileViewerScreen` (picks a viewer by `fileKind`; falls back on player/preview errors).
+- `src/components/viewers/`: `MediaPlayer`, `ImageViewer`, `TextViewer`, `PdfViewer(.web)`, `DocxViewer(.web)`, `FallbackViewer`.
+- `src/services/file.service.ts`: also `getStreamUrl()` (cached signed links), `download()`, `openExternally()`. Web uses an anchor or new tab; native uses `createDownloadResumable` + `Sharing.shareAsync`.
 - `src/components/`: `DeviceCard`, `FolderItem`, `FileListItem` (take relay `Entry` objects), `BreadcrumbNav`, `PasswordModal`, `DownloadProgress`.
 - Tests: `__tests__/screens/*.spec.tsx` (jest-expo + @testing-library/react-native).
 
@@ -183,6 +204,8 @@ Local run: see "Running it locally" in `CURRENT_PROJECT_STATUS.md` (Postgres →
 
 ## 7. Gotchas for agents
 
+- **EXPO_PUBLIC_* on web:** Expo 49's webpack config exposes no `EXPO_*` env vars (only `CI`). `frontend/webpack.config.js` injects `EXPO_PUBLIC_*`; without it `EXPO_PUBLIC_API_URL` is silently ignored on web. Metro (native) supports these natively.
+- **Native builds (Android/iOS):** set `EXPO_PUBLIC_API_URL` to an **HTTPS** backend for release builds; Android blocks cleartext HTTP and iOS ATS blocks it by default. In dev (Expo Go / dev client), `api.ts` derives the backend from `Constants.expoConfig.hostUri` (the dev machine's IP) on port 3001. Native modules added: `expo-av`, `react-native-webview` (pinned 13.2.2), `expo-file-system`, `expo-sharing`, `expo-constants`, `expo-web-browser`, all at SDK 49 versions; keep them matched to `expo/bundledNativeModules.json`. Jest mocks for them are in `frontend/jest.setup.js`.
 - **Single React copy:** root `package.json` `overrides` pin react 18.2.0, react-dom 18.2.0 and react-native 0.72.10 (the Expo 49 versions). Without them npm auto-installs newer copies as peers and the web app goes blank ("Invalid hook call"). After changing frontend dependencies, run `npm install` and then `npm dedupe`, and check that `find node_modules -path '*node_modules/react/package.json'` finds only one. `frontend/webpack.config.js` and `frontend/jest.config.js` also pin imports to the resolved copy as a safety net.
 - **npm 11 blocks install scripts.** bcrypt and sqlite3 prebuilt binaries are already present. New native deps may need `npm install-scripts approve`.
 - **Windows paths:** use `fs.realpathSync.native` in tests (8.3 short names such as `SAHILK~1`). The agent compares paths case-insensitively on win32 and darwin.
@@ -199,8 +222,8 @@ Local run: see "Running it locally" in `CURRENT_PROJECT_STATUS.md` (Postgres →
 ## 8. Next work (priority order)
 
 1. Deploy the backend over TLS (reverse proxy for HTTPS and WSS upgrades); set `JWT_SECRET`, `DATABASE_URL`, `CORS_ORIGIN`, `DATABASE_SSL`.
-2. Native downloads (`expo-file-system` + sharing) in `file.service.ts`.
-3. In-app media preview (video/image/PDF) using Range streaming. Browsers can't add a Bearer header to `<video src>`, so this needs short-lived signed URLs or a cookie.
+2. Run and verify the Android/iOS apps on real devices (EAS build or dev client); the native viewer and download paths are unit-tested only.
+3. Optional server-side transcoding (agent ffmpeg → HLS) for codecs browsers/phones can't play; thumbnails for images and videos.
 4. Package the agent as an OS service with an installer (Windows service / launchd / systemd).
 5. Redis-backed pairing store and relay routing for horizontal scaling.
 6. Server-side session revocation (the `sessions` table exists but is unused).

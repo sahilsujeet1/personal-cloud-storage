@@ -112,7 +112,7 @@ describe('Relay (integration)', () => {
           if (msg.range?.start !== undefined) start = msg.range.start;
           if (msg.range?.end !== undefined) end = Math.min(msg.range.end, total - 1);
 
-          reply({ t: 'res', id: msg.id, ok: true, data: { name: 'movie.mp4', totalSize: total, start, end, modifiedAt: new Date(0).toISOString() } });
+          reply({ t: 'res', id: msg.id, ok: true, data: { name: String(msg.path).split('/').pop(), totalSize: total, start, end, modifiedAt: new Date(0).toISOString() } });
 
           const state = { paused: false, cancelled: false };
           reads.set(msg.id, state);
@@ -307,6 +307,88 @@ describe('Relay (integration)', () => {
         await new Promise((r) => setTimeout(r, 10));
       }
       expect(cancelled.length).toBeGreaterThan(before);
+    });
+  });
+
+  describe('signed stream links (for <video>, <audio>, <img>, PDF viewers)', () => {
+    beforeEach(async () => {
+      agent = await startAgent();
+      await waitForOnline(true);
+    });
+
+    const createLink = (body: object, headers: Record<string, string> = auth) =>
+      api().post(`/api/v1/devices/${DEVICE_ID}/files/link`).set(headers).send(body);
+
+    const binary = (r: any, cb: any) => {
+      const chunks: Buffer[] = [];
+      r.on('data', (c: Buffer) => chunks.push(c));
+      r.on('end', () => cb(null, Buffer.concat(chunks)));
+    };
+
+    it('creates a link that streams with Range requests and no auth header', async () => {
+      const link = await createLink({ root: 'root-d', path: 'Videos/movie.mp4' });
+      expect(link.status).toBe(201);
+      expect(link.body.url).toMatch(/^\/v1\/files\/stream\/[^/]+\/movie\.mp4$/);
+      expect(link.body.expiresIn).toBeGreaterThan(0);
+
+      const res = await api()
+        .get(`/api${link.body.url}`)
+        .set('Range', 'bytes=1048576-2097151')
+        .buffer(true)
+        .parse(binary);
+
+      expect(res.status).toBe(206);
+      expect(res.headers['content-type']).toBe('video/mp4');
+      expect(res.headers['accept-ranges']).toBe('bytes');
+      expect(res.headers['content-range']).toBe(`bytes 1048576-2097151/${FILE.length}`);
+      // Non-scriptable media must not be sandboxed (that breaks PDF viewers)
+      expect(res.headers['content-security-policy']).toBeUndefined();
+      expect(res.body.equals(FILE.subarray(1048576, 2097152))).toBe(true);
+    });
+
+    it('serves an attachment when download=1', async () => {
+      const link = await createLink({ root: 'root-d', path: 'Videos/movie.mp4' });
+      const res = await api().get(`/api${link.body.url}?download=1`).set('Range', 'bytes=0-9');
+      expect(res.headers['content-disposition']).toMatch(/^attachment;/);
+    });
+
+    it('sandboxes scriptable types such as HTML and SVG', async () => {
+      const link = await createLink({ root: 'root-d', path: 'page.html' });
+      const res = await api().get(`/api${link.body.url}`).set('Range', 'bytes=0-9');
+      expect(res.headers['content-security-policy']).toMatch(/sandbox/);
+    });
+
+    it('requires auth and device access to create a link', async () => {
+      expect((await createLink({ root: 'root-d', path: 'a.mp4' }, {})).status).toBe(401);
+
+      const other = signToken({ sub: OTHER_USER_ID, type: 'access' }, 60);
+      const res = await createLink({ root: 'root-d', path: 'a.mp4' }, { Authorization: `Bearer ${other}` });
+      expect(res.status).toBe(403);
+    });
+
+    it('rejects a missing path', async () => {
+      expect((await createLink({ root: 'root-d', path: '' })).status).toBe(400);
+    });
+
+    it('rejects invalid, expired, or wrong-type tokens', async () => {
+      expect((await api().get('/api/v1/files/stream/garbage/x.mp4')).status).toBe(401);
+
+      const expired = signToken(
+        { sub: USER_ID, type: 'file-access', deviceId: DEVICE_ID, root: 'root-d', path: 'movie.mp4' },
+        -10
+      );
+      expect((await api().get(`/api/v1/files/stream/${expired}/movie.mp4`)).status).toBe(401);
+
+      // A normal access token is not a file link
+      expect((await api().get(`/api/v1/files/stream/${userToken}/movie.mp4`)).status).toBe(401);
+    });
+
+    it("stops working if the link's owner no longer owns the device", async () => {
+      const stolen = signToken(
+        { sub: OTHER_USER_ID, type: 'file-access', deviceId: DEVICE_ID, root: 'root-d', path: 'movie.mp4' },
+        60
+      );
+      expect((await api().get(`/api/v1/files/stream/${stolen}/movie.mp4`)).status).toBe(403);
     });
   });
 

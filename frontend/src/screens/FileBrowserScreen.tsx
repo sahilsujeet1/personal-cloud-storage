@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,6 @@ import {
   ActivityIndicator,
   RefreshControl,
   SafeAreaView,
-  Alert,
 } from 'react-native';
 import { fileService, Drive, Entry, joinPath } from '../services/file.service';
 import { deviceService } from '../services/device.service';
@@ -16,16 +15,9 @@ import { errorCode, errorMessage } from '../services/api';
 import { BreadcrumbNav, BreadcrumbItem } from '../components/BreadcrumbNav';
 import { FileListItem } from '../components/FileListItem';
 import { FolderItem } from '../components/FolderItem';
-import { DownloadProgress } from '../components/DownloadProgress';
 import { PasswordModal } from '../components/PasswordModal';
+import { useFileTransfer } from '../hooks/useFileTransfer';
 import { formatFileSize } from '../utils/format';
-
-interface DownloadingFile {
-  name: string;
-  percent: number;
-  bytesDownloaded: number;
-  totalBytes: number;
-}
 
 /**
  * Browse a device's drives live through the relay.
@@ -47,8 +39,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const [locked, setLocked] = useState<boolean>(!!isPasswordProtected);
   const [unlockError, setUnlockError] = useState('');
   const [unlocking, setUnlocking] = useState(false);
-  const [downloading, setDownloading] = useState<DownloadingFile | null>(null);
-  const downloadAbort = useRef<AbortController | null>(null);
+  const { download, overlay: transferOverlay } = useFileTransfer(deviceId);
 
   const handleError = useCallback((err: any, fallback: string) => {
     const code = errorCode(err);
@@ -135,30 +126,27 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     : [];
 
   const handleDownload = useCallback(
-    async (fileName: string) => {
+    (fileName: string) => {
       if (!drive) return;
       const entry = entries.find((e) => e.name === fileName);
-      setDownloading({ name: fileName, percent: 0, bytesDownloaded: 0, totalBytes: entry?.size || 0 });
-      const abort = new AbortController();
-      downloadAbort.current = abort;
-      try {
-        await fileService.downloadFile(
-          deviceId,
-          drive.id,
-          joinPath([...segments, fileName]),
-          (progress) => setDownloading((prev) => (prev ? { ...prev, ...progress } : null)),
-          abort.signal
-        );
-      } catch (err) {
-        if (!abort.signal.aborted) {
-          Alert.alert('Download failed', errorMessage(err, 'Please try again.'));
-        }
-      } finally {
-        downloadAbort.current = null;
-        setDownloading(null);
-      }
+      download(drive.id, joinPath([...segments, fileName]), entry?.size);
     },
-    [deviceId, drive, segments, entries]
+    [download, drive, segments, entries]
+  );
+
+  const handleOpenFile = useCallback(
+    (fileName: string) => {
+      if (!drive) return;
+      const entry = entries.find((e) => e.name === fileName);
+      navigation.navigate('FileViewer', {
+        deviceId,
+        root: drive.id,
+        path: joinPath([...segments, fileName]),
+        name: fileName,
+        size: entry?.size || 0,
+      });
+    },
+    [navigation, deviceId, drive, segments, entries]
   );
 
   const handleRefresh = () => {
@@ -208,7 +196,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     item.type === 'dir' ? (
       <FolderItem folder={item} onPress={openFolder} />
     ) : (
-      <FileListItem file={item} onDownload={handleDownload} />
+      <FileListItem file={item} onOpen={handleOpenFile} onDownload={handleDownload} />
     );
 
   const isEmpty = drive ? entries.length === 0 : drives.length === 0;
@@ -268,16 +256,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         )
       )}
 
-      {downloading && (
-        <DownloadProgress
-          visible
-          fileName={downloading.name}
-          percent={downloading.percent}
-          bytesDownloaded={downloading.bytesDownloaded}
-          totalBytes={downloading.totalBytes}
-          onCancel={() => downloadAbort.current?.abort()}
-        />
-      )}
+      {transferOverlay}
     </SafeAreaView>
   );
 };

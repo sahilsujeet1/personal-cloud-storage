@@ -17,3 +17,30 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   removeItem: jest.fn(),
   clear: jest.fn(),
 }));
+
+// Native modules: replaced with light stand-ins so screens render under Jest
+jest.mock('expo-av', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return {
+    Video: (props) => React.createElement(View, { testID: 'expo-av-video', ...props }),
+    ResizeMode: { CONTAIN: 'contain' },
+    Audio: { setAudioModeAsync: jest.fn(() => Promise.resolve()) },
+  };
+});
+
+jest.mock('react-native-webview', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return { WebView: (props) => React.createElement(View, props) };
+});
+
+jest.mock('expo-file-system', () => ({
+  cacheDirectory: 'file:///cache/',
+  createDownloadResumable: jest.fn(),
+}));
+
+jest.mock('expo-sharing', () => ({
+  isAvailableAsync: jest.fn(() => Promise.resolve(true)),
+  shareAsync: jest.fn(() => Promise.resolve()),
+}));

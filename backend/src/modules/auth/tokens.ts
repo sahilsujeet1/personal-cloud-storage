@@ -8,7 +8,7 @@
 
 import * as jwt from 'jsonwebtoken';
 
-export type TokenType = 'access' | 'refresh' | 'registration' | 'device' | 'device-unlock';
+export type TokenType = 'access' | 'refresh' | 'registration' | 'device' | 'device-unlock' | 'file-access';
 
 export interface TokenClaims {
   sub: string;

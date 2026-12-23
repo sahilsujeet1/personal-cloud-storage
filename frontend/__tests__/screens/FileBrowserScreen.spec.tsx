@@ -8,7 +8,7 @@ import { deviceService } from '../../src/services/device.service';
  * SPEC 8.3: FileBrowserScreen — live browsing through the relay
  */
 describe('FileBrowserScreen', () => {
-  const navigation = { setOptions: jest.fn(), goBack: jest.fn() };
+  const navigation = { setOptions: jest.fn(), goBack: jest.fn(), navigate: jest.fn() };
   const route = (params: object = {}) => ({
     params: { deviceId: 'dev-1', deviceName: 'Office PC', isPasswordProtected: false, ...params },
   });
@@ -18,6 +18,7 @@ describe('FileBrowserScreen', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
     navigation.goBack.mockReset();
+    navigation.navigate.mockReset();
   });
 
   it('lists the shared drives', async () => {
@@ -59,7 +60,7 @@ describe('FileBrowserScreen', () => {
       truncated: false,
       entries: [{ name: 'notes.txt', type: 'file', size: 10, modifiedAt: '2026-01-01T00:00:00Z' }],
     });
-    const download = jest.spyOn(fileService, 'downloadFile').mockResolvedValue(new Blob());
+    const download = jest.spyOn(fileService, 'download').mockResolvedValue();
 
     render(<FileBrowserScreen navigation={navigation} route={route()} />);
     fireEvent.press(await screen.findByTestId('drive-button-root-d'));
@@ -68,6 +69,27 @@ describe('FileBrowserScreen', () => {
     await waitFor(() =>
       expect(download).toHaveBeenCalledWith('dev-1', 'root-d', 'notes.txt', expect.any(Function), expect.anything())
     );
+  });
+
+  it('opens a file in the viewer when tapped', async () => {
+    jest.spyOn(fileService, 'getDrives').mockResolvedValue([drive]);
+    jest.spyOn(fileService, 'list').mockResolvedValue({
+      path: 'Videos',
+      truncated: false,
+      entries: [{ name: 'holiday.mp4', type: 'file', size: 5000, modifiedAt: '2026-01-01T00:00:00Z' }],
+    });
+
+    render(<FileBrowserScreen navigation={navigation} route={route()} />);
+    fireEvent.press(await screen.findByTestId('drive-button-root-d'));
+    fireEvent.press(await screen.findByTestId('file-button-holiday.mp4'));
+
+    expect(navigation.navigate).toHaveBeenCalledWith('FileViewer', {
+      deviceId: 'dev-1',
+      root: 'root-d',
+      path: 'holiday.mp4',
+      name: 'holiday.mp4',
+      size: 5000,
+    });
   });
 
   it('explains when the computer is offline', async () => {
