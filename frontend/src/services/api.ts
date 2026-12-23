@@ -1,15 +1,23 @@
 import axios, { AxiosInstance } from 'axios';
+import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /**
  * Shared API client.
- * Base URL: EXPO_PUBLIC_API_URL (e.g. https://pcs.example.com/api). Otherwise, in a
- * browser, the backend on the same host the page was opened from (port 3001), so
- * http://<PC-IP>:19006 on another device on the Wi-Fi reaches http://<PC-IP>:3001.
+ * Base URL: EXPO_PUBLIC_API_URL (e.g. https://pcs.example.com/api); required for
+ * release Android/iOS builds. Otherwise:
+ * - web: the backend on the host the page was opened from (port 3001), so
+ *   http://<PC-IP>:19006 on another device on the Wi-Fi reaches http://<PC-IP>:3001
+ * - Android/iOS dev (Expo Go / dev client): the dev machine's address from Expo
  */
 function defaultApiUrl(): string {
-  if (typeof window !== 'undefined' && window.location?.hostname) {
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.hostname) {
     return `${window.location.protocol}//${window.location.hostname}:3001/api`;
+  }
+  const devHost = Constants.expoConfig?.hostUri?.split(':')[0];
+  if (devHost) {
+    return `http://${devHost}:3001/api`;
   }
   return 'http://localhost:3001/api';
 }

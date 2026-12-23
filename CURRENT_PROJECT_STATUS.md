@@ -9,6 +9,8 @@
 
 **Verified running locally on Windows 11 (2026-12-23)** without admin rights or Docker: `npm run db` (embedded Postgres), backend, Expo web app, and the agent; sign-up and the web UI work in the browser, including from other devices on the same Wi-Fi (see "Running it locally").
 
+**File viewer (2026-12-23):** tapping a file opens it in the app. Video and audio stream with seeking (HTTP Range through signed links, like Google Drive), and images, PDFs, Word (.docx), and text/code are previewed. Anything else can be opened in another app or downloaded. Verified in real Chrome against the full stack (see `docs/AI_AGENT_CONTEXT.md` → "File viewing and streaming").
+
 **First working end-to-end slice is done.** A user can sign up, pair a PC by entering the code its agent shows, see the PC online, browse its drives, and download files (with Range support) over the internet. The PC needs no port forwarding.
 
 Verified by `npm run e2e:smoke`, which runs everything for real (Postgres, backend, agent processes) with nothing mocked:
@@ -78,8 +80,8 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 ## Remaining work (priority order)
 
 1. **Deploy**: put the backend behind HTTPS/WSS (a reverse proxy with TLS) on a public host. Set `JWT_SECRET`, `DATABASE_URL`, and `CORS_ORIGIN`. The relay only works across the internet once the backend is reachable there.
-2. **Native downloads**: on iOS/Android, `downloadFile` returns a Blob but doesn't save it yet (needs `expo-file-system` / sharing). Web downloads work.
-3. **Media preview/streaming in the app**: the backend already serves Range requests suitable for `<video>` and image viewers.
+2. **Run the Android/iOS apps on real devices** (EAS build / dev client). The file viewer and downloads are implemented for native (expo-av, WebView, share sheet) and unit-tested, but not yet run on a phone. Release builds need an HTTPS `EXPO_PUBLIC_API_URL`.
+3. **Optional transcoding and thumbnails**: formats the player can't decode fall back to open/download. Agent-side ffmpeg → HLS would cover them.
 4. **Agent packaging**: run as a background service (Windows service / launchd / systemd) with an installer, instead of `npm run agent`.
 5. **Scale-out**: pairings and relay connections live in one process's memory. Multiple backend instances need Redis plus sticky routing by device.
 6. **Session revocation**: logout is client-side only. Add a token denylist or session table.

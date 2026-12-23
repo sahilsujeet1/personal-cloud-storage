@@ -4,31 +4,33 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  Alert,
 } from 'react-native';
 import { formatFileSize, formatDate, getFileIcon, mimeTypeFor } from '../utils/format';
 import { Entry } from '../services/file.service';
 
 interface FileListItemProps {
   file: Entry;
+  onOpen: (fileName: string) => void;
   onDownload: (fileName: string) => void;
 }
 
 export const FileListItem: React.FC<FileListItemProps> = ({
   file,
+  onOpen,
   onDownload,
 }) => {
   const handleDownload = () => {
     onDownload(file.name);
   };
 
-  const handleMore = () => {
-    Alert.alert('Options', 'More options coming soon');
-  };
-
   return (
     <View style={styles.container}>
-      <View style={styles.content}>
+      <TouchableOpacity
+        style={styles.content}
+        onPress={() => onOpen(file.name)}
+        testID={`file-button-${file.name}`}
+        activeOpacity={0.6}
+      >
         <Text style={styles.icon}>{getFileIcon(mimeTypeFor(file.name))}</Text>
         <View style={styles.info}>
           <Text style={styles.name} numberOfLines={1}>
@@ -39,7 +41,7 @@ export const FileListItem: React.FC<FileListItemProps> = ({
             <Text style={styles.date}>{formatDate(file.modifiedAt)}</Text>
           </View>
         </View>
-      </View>
+      </TouchableOpacity>
 
       <View style={styles.actions}>
         <TouchableOpacity
@@ -50,13 +52,6 @@ export const FileListItem: React.FC<FileListItemProps> = ({
           <Text style={styles.actionText}>↓</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          testID={`more-button-${file.name}`}
-          onPress={handleMore}
-          style={styles.actionButton}
-        >
-          <Text style={styles.actionText}>⋮</Text>
-        </TouchableOpacity>
       </View>
     </View>
   );
