@@ -2,8 +2,6 @@
 -- Purpose: Track user sessions for security and audit
 -- Created: 2026-09-07
 
--- Drop table if exists
-DROP TABLE IF EXISTS sessions CASCADE;
 
 -- Create sessions table
 CREATE TABLE sessions (
@@ -27,10 +25,8 @@ CREATE INDEX idx_sessions_device_id ON sessions(device_id);
 CREATE INDEX idx_sessions_expires_at ON sessions(expires_at);
 CREATE INDEX idx_sessions_created_at ON sessions(created_at DESC);
 
--- Auto-expire old sessions (PostgreSQL feature)
--- This is optional; you can also clean up in application code
-CREATE INDEX idx_sessions_active ON sessions(expires_at)
-  WHERE expires_at > CURRENT_TIMESTAMP;
+-- Expired sessions are cleaned up in application code. (A partial index on
+-- "expires_at > CURRENT_TIMESTAMP" is invalid: index predicates must be immutable.)
 
 -- Comments
 COMMENT ON TABLE sessions IS 'User session tracking for security and audit';

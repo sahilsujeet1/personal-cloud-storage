@@ -2,34 +2,38 @@
  * Device Registration Service
  * TDD Implementation: SPECS.md → Module 2 → Device Registration Service
  *
- * Handles:
- * - Device registration initialization (6-digit code generation)
- * - Device registration confirmation
- * - Device password hashing
- * - Tunnel configuration setup
+ * Pairing flow (device-code style, works behind NAT):
+ * 1. Agent (unauthenticated) calls initializeRegistration → shows code to user
+ * 2. Owner (authenticated) calls confirmRegistration with the code
+ * 3. Agent polls getRegistrationStatus with its registration token and
+ *    receives a long-lived device token once, used to connect to the relay
  */
 
 import * as bcrypt from 'bcrypt';
-import * as jwt from 'jsonwebtoken';
-import { v4 as uuidv4 } from 'uuid';
+import { randomInt, randomUUID } from 'crypto';
 import { Injectable } from '@nestjs/common';
+import { DatabaseService } from '../../database/database.service';
+import { signToken, verifyToken } from '../auth/tokens';
+import { PairingStore } from './pairing.store';
 import {
   InitializeRegistrationRequest,
   InitializeRegistrationResponse,
   ConfirmRegistrationRequest,
   ConfirmRegistrationResponse,
+  RegistrationStatusResponse,
   DeviceType,
   InvalidRegistrationCodeError,
   RegistrationExpiredError,
   DeviceAlreadyRegisteredError,
+  DeviceValidationError,
 } from './device.types';
 
 // Constants
 const BCRYPT_COST = 12;
 const REGISTRATION_CODE_LENGTH = 6;
 const REGISTRATION_EXPIRY_SECONDS = 3600; // 1 hour
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-key';
-const JWT_ALGORITHM = 'HS256';
+const DEVICE_TOKEN_EXPIRY_SECONDS = 365 * 24 * 60 * 60; // 1 year; revoked by deleting the device
+const MAX_NAME_LENGTH = 255;
 
 // Valid device types
 const VALID_DEVICE_TYPES: DeviceType[] = ['WINDOWS', 'MACOS', 'LINUX'];
@@ -40,31 +44,32 @@ const REGISTRATION_CODE_ALPHABET = 'BCDFGHJKMNPQRSTVWXYZ23456789';
 
 @Injectable()
 export class DeviceRegistrationService {
-  constructor(private db: any) {}
+  constructor(
+    private db: DatabaseService,
+    private pairings: PairingStore
+  ) {}
 
   /**
-   * Initialize device registration
+   * Initialize device registration (called by the agent, no user auth)
    * SPEC: SPECS.md → Module 2 → Spec 2.1
    *
-   * Generates a 6-digit registration code (no vowels for clarity)
-   * Returns registration token valid for 1 hour
-   *
    * @throws DeviceAlreadyRegisteredError if device UUID already exists
-   * @throws ValidationError if deviceType not in ['WINDOWS', 'MACOS', 'LINUX']
+   * @throws DeviceValidationError if deviceType not in ['WINDOWS', 'MACOS', 'LINUX']
    */
   async initializeRegistration(
-    userId: string,
     request: InitializeRegistrationRequest
   ): Promise<InitializeRegistrationResponse> {
     const { deviceType, deviceUuid } = request;
+    const deviceName = (request.deviceName || '').trim().slice(0, MAX_NAME_LENGTH);
 
-    // Validate device type
     if (!VALID_DEVICE_TYPES.includes(deviceType)) {
-      throw new Error(`Invalid device type. Must be one of: ${VALID_DEVICE_TYPES.join(', ')}`);
+      throw new DeviceValidationError(`Invalid device type. Must be one of: ${VALID_DEVICE_TYPES.join(', ')}`);
+    }
+    if (!deviceUuid || !deviceName) {
+      throw new DeviceValidationError('deviceName and deviceUuid are required');
     }
 
-    // Check if device UUID already registered
-    const existingDevice = await this.db.query(
+    const existingDevice = await this.db.queryOne(
       'SELECT id FROM devices WHERE device_uuid = $1 AND deleted_at IS NULL',
       [deviceUuid]
     );
@@ -73,202 +78,134 @@ export class DeviceRegistrationService {
       throw new DeviceAlreadyRegisteredError();
     }
 
-    // Generate 6-digit registration code (no vowels)
-    const registrationCode = this.generateRegistrationCode();
+    const pairingId = randomUUID();
+    const registrationCode = this.generateUniqueCode();
 
-    // Generate temporary device ID (will be replaced with permanent UUID on confirmation)
-    const tempDeviceId = uuidv4();
-
-    // Store registration code in Redis with 1 hour expiry
-    // Key: device:registration:{code}
-    // Value: { deviceId, userId, deviceName, deviceType, deviceUuid, timestamp }
-    // In production: await redisClient.setex(
-    //   `device:registration:${registrationCode}`,
-    //   REGISTRATION_EXPIRY_SECONDS,
-    //   JSON.stringify({
-    //     tempDeviceId,
-    //     userId,
-    //     deviceName,
-    //     deviceType,
-    //     deviceUuid,
-    //     timestamp: new Date().toISOString(),
-    //   })
-    // );
-
-    // Generate registration token (JWT valid for 1 hour)
-    const registrationToken = await this.generateRegistrationToken(tempDeviceId);
+    this.pairings.add({
+      pairingId,
+      code: registrationCode,
+      deviceName,
+      deviceType,
+      deviceUuid,
+      expiresAt: Date.now() + REGISTRATION_EXPIRY_SECONDS * 1000,
+    });
 
     return {
       registrationCode,
-      registrationToken,
+      registrationToken: signToken(
+        { sub: pairingId, type: 'registration' },
+        REGISTRATION_EXPIRY_SECONDS
+      ),
       expiresIn: REGISTRATION_EXPIRY_SECONDS,
     };
   }
 
   /**
-   * Confirm device registration
+   * Confirm device registration (called by the owner, user auth required)
    * SPEC: SPECS.md → Module 2 → Spec 2.2
    *
-   * Validates registration code
-   * Creates device record in database
-   * Hashes device password if provided
-   * Creates tunnel configuration entry
-   *
-   * @throws InvalidRegistrationCodeError if code doesn't match
-   * @throws RegistrationExpiredError if code older than 1 hour
+   * @throws InvalidRegistrationCodeError if code unknown, expired or already used
    */
   async confirmRegistration(
     userId: string,
     request: ConfirmRegistrationRequest
   ): Promise<ConfirmRegistrationResponse> {
-    const { registrationCode, devicePassword } = request;
-
-    // Validate registration code format
-    if (!registrationCode || registrationCode.length !== REGISTRATION_CODE_LENGTH) {
+    const code = (request.registrationCode || '').trim().toUpperCase();
+    if (code.length !== REGISTRATION_CODE_LENGTH) {
       throw new InvalidRegistrationCodeError();
     }
 
-    // Look up registration in Redis
-    // In production: const registrationDataJson = await redisClient.get(
-    //   `device:registration:${registrationCode}`
-    // );
-
-    // For now, mock the lookup (in tests, this would be stubbed)
-    // In production: this would throw if code not found or expired
-    const registrationDataJson = null; // Would come from Redis
-
-    if (!registrationDataJson) {
+    const pairing = this.pairings.getByCode(code);
+    if (!pairing || pairing.confirmedDeviceId) {
       throw new InvalidRegistrationCodeError();
     }
 
-    // Parse registration data
-    let registrationData;
-    try {
-      registrationData = JSON.parse(registrationDataJson);
-    } catch {
-      throw new InvalidRegistrationCodeError();
-    }
-
-    // Verify user matches
-    if (registrationData.userId !== userId) {
-      throw new InvalidRegistrationCodeError();
-    }
-
-    // Hash device password if provided
     let passwordHash: string | null = null;
-    let isPasswordProtected = false;
-
-    if (devicePassword) {
-      passwordHash = await bcrypt.hash(devicePassword, BCRYPT_COST);
-      isPasswordProtected = true;
+    if (request.devicePassword) {
+      passwordHash = await bcrypt.hash(request.devicePassword, BCRYPT_COST);
     }
 
-    // Create permanent device ID (UUID)
-    const deviceId = uuidv4();
-    const now = new Date();
+    const deviceName =
+      (request.deviceName || '').trim().slice(0, MAX_NAME_LENGTH) || pairing.deviceName;
 
-    // Insert device record into database
-    // SPEC: is_registered=true, is_active=false (waits for first heartbeat)
-    await this.db.query(
+    // SPEC: is_registered=true, is_active=false (becomes true when the agent connects)
+    const device = await this.db.queryOne(
       `INSERT INTO devices (
-        id, user_id, device_name, device_type, device_uuid,
-        is_registered, is_active, is_password_protected,
-        device_password_hash, created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-       RETURNING id, device_name`,
+        user_id, device_name, device_type, device_uuid,
+        is_registered, is_active, is_password_protected, device_password_hash
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      RETURNING id, device_name`,
       [
-        deviceId,
         userId,
-        registrationData.deviceName,
-        registrationData.deviceType,
-        registrationData.deviceUuid,
-        true, // is_registered = true
-        false, // is_active = false (awaits heartbeat)
-        isPasswordProtected,
+        deviceName,
+        pairing.deviceType,
+        pairing.deviceUuid,
+        true,
+        false,
+        passwordHash !== null,
         passwordHash,
-        now,
-        now,
       ]
     );
 
-    // Create tunnel configuration entry
-    // SPEC: tunnel_type="SISH", tunnel_status="INACTIVE"
-    const tunnelId = uuidv4();
-    await this.db.query(
-      `INSERT INTO tunnel_configurations (
-        id, device_id, tunnel_type, tunnel_status, created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6)`,
-      [
-        tunnelId,
-        deviceId,
-        'SISH', // Default tunnel type
-        'INACTIVE', // Initial status
-        now,
-        now,
-      ]
-    );
-
-    // Delete registration code from Redis
-    // In production: await redisClient.del(
-    //   `device:registration:${registrationCode}`
-    // );
+    pairing.confirmedDeviceId = device.id;
 
     return {
-      deviceId,
+      deviceId: device.id,
+      deviceName: device.device_name,
       registrationSuccess: true,
-      tunnelUrl: undefined, // Will be set when tunnel becomes active
     };
   }
 
   /**
-   * Generate 6-digit registration code
-   * No vowels (A, E, I, O, U) for clarity in voice communication
-   * Format: consonants and numbers only
+   * Agent polls this until the owner confirms.
+   * The device token is returned exactly once; the pairing is then discarded.
    *
-   * Example: X7K9M2
+   * @throws InvalidRegistrationCodeError if the token is invalid
+   * @throws RegistrationExpiredError if the pairing expired or was already collected
    */
-  private generateRegistrationCode(): string {
-    let code = '';
-    for (let i = 0; i < REGISTRATION_CODE_LENGTH; i++) {
-      const randomIndex = Math.floor(Math.random() * REGISTRATION_CODE_ALPHABET.length);
-      code += REGISTRATION_CODE_ALPHABET[randomIndex];
-    }
-    return code;
-  }
-
-  /**
-   * Generate registration token (JWT)
-   * Valid for 1 hour
-   * Used to confirm registration within 1 hour window
-   */
-  private async generateRegistrationToken(tempDeviceId: string): Promise<string> {
-    const payload = {
-      sub: tempDeviceId,
-      type: 'registration',
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + REGISTRATION_EXPIRY_SECONDS,
-    };
-
-    return jwt.sign(payload, JWT_SECRET, { algorithm: JWT_ALGORITHM });
-  }
-
-  /**
-   * Verify registration token
-   */
-  async verifyRegistrationToken(token: string): Promise<any> {
+  async getRegistrationStatus(registrationToken: string): Promise<RegistrationStatusResponse> {
+    let pairingId: string;
     try {
-      const decoded = jwt.verify(token, JWT_SECRET, { algorithms: [JWT_ALGORITHM] });
-
-      if ((decoded as any).type !== 'registration') {
-        throw new Error('Invalid token type');
-      }
-
-      return decoded;
+      pairingId = verifyToken(registrationToken, 'registration').sub;
     } catch (error) {
-      if ((error as any).name === 'TokenExpiredError') {
+      if ((error as Error).name === 'TokenExpiredError') {
         throw new RegistrationExpiredError();
       }
       throw new InvalidRegistrationCodeError();
     }
+
+    const pairing = this.pairings.getById(pairingId);
+    if (!pairing) {
+      throw new RegistrationExpiredError();
+    }
+
+    if (!pairing.confirmedDeviceId) {
+      return { status: 'pending' };
+    }
+
+    this.pairings.remove(pairing);
+    return {
+      status: 'confirmed',
+      deviceId: pairing.confirmedDeviceId,
+      deviceToken: signToken(
+        { sub: pairing.confirmedDeviceId, type: 'device' },
+        DEVICE_TOKEN_EXPIRY_SECONDS
+      ),
+    };
+  }
+
+  /**
+   * Generate a 6-character code (no vowels) that is not currently in use.
+   * Uses crypto.randomInt: codes gate device ownership, so they must be unguessable.
+   */
+  private generateUniqueCode(): string {
+    let code: string;
+    do {
+      code = '';
+      for (let i = 0; i < REGISTRATION_CODE_LENGTH; i++) {
+        code += REGISTRATION_CODE_ALPHABET[randomInt(REGISTRATION_CODE_ALPHABET.length)];
+      }
+    } while (this.pairings.hasCode(code));
+    return code;
   }
 }

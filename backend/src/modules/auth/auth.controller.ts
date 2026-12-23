@@ -26,7 +26,8 @@ import {
 } from '@nestjs/common';
 import { RateLimit, RATE_LIMITS } from '../../common/decorators/rate-limit.decorator';
 import { RateLimitInterceptor } from '../../common/interceptors/rate-limit.interceptor';
-import { AuthService, RegisterRequest, LoginRequest, ValidationError, DuplicateEmailError, DuplicateUsernameError, InvalidCredentialsError, TokenExpiredError } from './auth.service';
+import { AuthService, RegisterRequest, LoginRequest, ValidationError, DuplicateEmailError, DuplicateUsernameError, InvalidCredentialsError, TokenExpiredError, JWT_EXPIRY_SECONDS } from './auth.service';
+import { JwtAuthGuard } from './jwt-auth.guard';
 
 // DTO: Refresh token request
 export interface RefreshTokenRequest {
@@ -68,14 +69,7 @@ export interface LoginResponse {
   expiresIn: number;
 }
 
-// Simple JWT guard (will be replaced with @nestjs/jwt in production)
-export class JwtGuard {
-  canActivate(): boolean {
-    return true; // Simplified for integration tests
-  }
-}
-
-@Controller('/api/v1/auth')
+@Controller('v1/auth')
 @UseInterceptors(RateLimitInterceptor)
 export class AuthController {
   constructor(private authService: AuthService) {}
@@ -212,7 +206,7 @@ export class AuthController {
       }
 
       // Verify refresh token
-      const payload = await this.authService.verifyToken(refreshRequest.refreshToken);
+      const payload = await this.authService.verifyToken(refreshRequest.refreshToken, 'refresh');
 
       if (!payload.sub) {
         throw new UnauthorizedException('Invalid token payload');
@@ -223,7 +217,7 @@ export class AuthController {
 
       return {
         token,
-        expiresIn: 86400, // 24 hours
+        expiresIn: JWT_EXPIRY_SECONDS,
       };
     } catch (error) {
       // Handle token errors (401)
@@ -257,41 +251,11 @@ export class AuthController {
    */
   @Post('logout')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(JwtGuard)
-  async logout(@Request() req: any): Promise<LogoutResponse> {
-    // Extract token from Authorization header
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      throw new UnauthorizedException('Missing or invalid Authorization header');
-    }
-
-    const token = authHeader.substring('Bearer '.length);
-
-    try {
-      // Verify token is valid
-      const payload = await this.authService.verifyToken(token);
-
-      if (!payload.sub) {
-        throw new UnauthorizedException('Invalid token payload');
-      }
-
-      // In production: DELETE from Redis sessions
-      // For now, just verify token was valid
-
-      return { success: true };
-    } catch (error) {
-      if (error instanceof TokenExpiredError) {
-        throw new UnauthorizedException({
-          error: error.message,
-          code: error.code,
-        });
-      }
-
-      throw new UnauthorizedException({
-        error: 'Invalid token',
-        code: 'INVALID_TOKEN',
-      });
-    }
+  @UseGuards(JwtAuthGuard)
+  async logout(): Promise<LogoutResponse> {
+    // Tokens are stateless; the client discards them. Server-side revocation
+    // (session table / denylist) is tracked as follow-up work.
+    return { success: true };
   }
 
   /**
@@ -301,48 +265,19 @@ export class AuthController {
    * Get current authenticated user's information
    * Requires valid JWT in Authorization header
    *
-   * @throws UnauthorizedException (401) - No valid token provided
+   * @throws UnauthorizedException (401) - No valid token provided, or user deleted
    */
   @Get('me')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(JwtGuard)
+  @UseGuards(JwtAuthGuard)
   async getCurrentUser(@Request() req: any): Promise<UserInfoResponse> {
-    // Extract token from Authorization header
-    const authHeader = req.headers?.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      throw new UnauthorizedException('Missing or invalid Authorization header');
-    }
-
-    const token = authHeader.substring('Bearer '.length);
-
     try {
-      // Verify token
-      const payload = await this.authService.verifyToken(token);
-
-      if (!payload.sub) {
-        throw new UnauthorizedException('Invalid token payload');
-      }
-
-      // In production: FETCH from database using payload.sub
-      // For now, return mock data for testing
-      return {
-        userId: payload.sub,
-        email: payload.email || 'user@example.com',
-        username: 'testuser',
-        createdAt: new Date('2026-09-07'),
-      };
+      return await this.authService.getUser(req.user.userId);
     } catch (error) {
-      if (error instanceof TokenExpiredError) {
-        throw new UnauthorizedException({
-          error: error.message,
-          code: error.code,
-        });
+      if (error instanceof InvalidCredentialsError) {
+        throw new UnauthorizedException({ error: 'User not found', code: 'INVALID_TOKEN' });
       }
-
-      throw new UnauthorizedException({
-        error: 'Invalid token',
-        code: 'INVALID_TOKEN',
-      });
+      throw error;
     }
   }
 }

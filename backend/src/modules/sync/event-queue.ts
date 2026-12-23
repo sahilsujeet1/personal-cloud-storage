@@ -4,7 +4,6 @@
  */
 
 import * as sqlite3 from 'sqlite3';
-import { promisify } from 'util';
 
 export interface QueuedEvent {
   id?: number;
@@ -22,10 +21,8 @@ export interface QueuedEvent {
 
 export class EventQueueDB {
   private db: sqlite3.Database;
-  private dbPath: string;
 
   constructor(dbPath: string = ':memory:') {
-    this.dbPath = dbPath;
     this.db = new sqlite3.Database(dbPath);
     this.initializeSchema();
   }

@@ -9,7 +9,7 @@
  * - Batch ZIP downloads (Spec 6.4)
  * - Full-text file search (Spec 6.5)
  *
- * All endpoints require JWT authentication via @UseGuards(JwtGuard)
+ * All endpoints require JWT authentication via @UseGuards(JwtAuthGuard)
  */
 
 import {
@@ -27,7 +27,7 @@ import {
 } from '@nestjs/common';
 import { Response } from 'express';
 import { FileAccessService } from './file-access.service';
-import { JwtGuard } from '../auth/auth.controller';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ListFoldersRequest, ListFilesRequest, SearchRequest } from './storage.types';
 
 // DTO: ZIP download request
@@ -36,7 +36,7 @@ export interface DownloadZipRequest {
 }
 
 @Controller('/api/v1/storage')
-@UseGuards(JwtGuard)
+@UseGuards(JwtAuthGuard)
 export class StorageController {
   constructor(private fileAccessService: FileAccessService) {}
 

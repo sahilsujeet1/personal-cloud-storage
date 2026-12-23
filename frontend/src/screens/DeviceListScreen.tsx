@@ -9,10 +9,11 @@ import {
   RefreshControl,
   Alert,
   SafeAreaView,
-  useColorScheme,
 } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { deviceService, Device } from '../services/device.service';
+import { authService } from '../services/auth.service';
+import { errorMessage } from '../services/api';
 import DeviceCard from '../components/DeviceCard';
 
 const DeviceListScreen: React.FC = () => {
@@ -21,7 +22,6 @@ const DeviceListScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const navigation = useNavigation<any>();
-  const colorScheme = useColorScheme();
 
   const loadDevices = useCallback(async (): Promise<void> => {
     try {
@@ -29,9 +29,7 @@ const DeviceListScreen: React.FC = () => {
       const data = await deviceService.getDevices();
       setDevices(data);
     } catch (err: any) {
-      const errorMessage = err?.response?.data?.message || err?.message || 'Failed to load devices';
-      setError(errorMessage);
-      console.error('Error loading devices:', err);
+      setError(errorMessage(err, 'Failed to load devices'));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -42,6 +40,16 @@ const DeviceListScreen: React.FC = () => {
   useEffect(() => {
     loadDevices();
   }, [loadDevices]);
+
+  useEffect(() => {
+    navigation.setOptions?.({
+      headerRight: () => (
+        <TouchableOpacity onPress={() => authService.logout()} style={styles.headerAction} testID="logout-button">
+          <Text style={styles.headerActionText}>Sign out</Text>
+        </TouchableOpacity>
+      ),
+    });
+  }, [navigation]);
 
   // Refresh devices when screen comes into focus
   useFocusEffect(
@@ -55,12 +63,35 @@ const DeviceListScreen: React.FC = () => {
     await loadDevices();
   }, [loadDevices]);
 
-  const handleDeviceTap = (deviceId: string): void => {
-    navigation.navigate('FileBrowser', { deviceId });
+  const handleDeviceTap = (device: Device): void => {
+    navigation.navigate('FileBrowser', {
+      deviceId: device.id,
+      deviceName: device.name,
+      isPasswordProtected: device.isPasswordProtected,
+    });
   };
 
   const handleAddDevice = (): void => {
-    navigation.navigate('DeviceRegistration');
+    navigation.navigate('AddDevice');
+  };
+
+  const handleRemoveDevice = (device: Device): void => {
+    const remove = async () => {
+      try {
+        await deviceService.deleteDevice(device.id);
+        await loadDevices();
+      } catch (err: any) {
+        Alert.alert('Could not remove device', errorMessage(err, 'Please try again.'));
+      }
+    };
+    Alert.alert(
+      'Remove device?',
+      `${device.name} will no longer be reachable online. Its agent will need to be paired again.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: remove },
+      ]
+    );
   };
 
   const handleRetry = (): void => {
@@ -71,7 +102,9 @@ const DeviceListScreen: React.FC = () => {
   const renderEmptyState = (): React.ReactElement => (
     <View style={styles.emptyContainer}>
       <Text style={styles.emptyTitle}>No Devices Found</Text>
-      <Text style={styles.emptyMessage}>Add your first device to get started</Text>
+      <Text style={styles.emptyMessage}>
+        Run the PCS agent on a computer, then add it here with the code it shows
+      </Text>
       <TouchableOpacity
         style={styles.emptyButton}
         onPress={handleAddDevice}
@@ -140,7 +173,8 @@ const DeviceListScreen: React.FC = () => {
         renderItem={({ item }) => (
           <TouchableOpacity
             style={styles.deviceCardContainer}
-            onPress={() => handleDeviceTap(item.id)}
+            onPress={() => handleDeviceTap(item)}
+            onLongPress={() => handleRemoveDevice(item)}
             testID={`device-button-${item.id}`}
           >
             <DeviceCard device={item} />
@@ -161,6 +195,14 @@ const DeviceListScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  headerAction: {
+    paddingHorizontal: 16,
+  },
+  headerActionText: {
+    color: '#1976d2',
+    fontSize: 15,
+    fontWeight: '600',
+  },
   container: {
     flex: 1,
     backgroundColor: '#f5f5f5',

@@ -1,19 +1,22 @@
 /**
  * Device Module
- * NestJS module configuration for device registration and management
+ * Device pairing, management, and remote file access through the relay.
  *
- * Exports: DeviceRegistrationService, DeviceService, DeviceController
+ * Exports: DeviceRegistrationService, DeviceService
  */
 
 import { Module } from '@nestjs/common';
+import { RelayModule } from '../relay/relay.module';
 import { DeviceRegistrationService } from './device-registration.service';
 import { DeviceService } from './device.service';
 import { DeviceController } from './device.controller';
+import { RemoteFsController } from './remote-fs.controller';
+import { PairingStore } from './pairing.store';
 
 @Module({
-  imports: [],
-  providers: [DeviceRegistrationService, DeviceService],
-  controllers: [DeviceController],
+  imports: [RelayModule],
+  providers: [DeviceRegistrationService, DeviceService, PairingStore],
+  controllers: [DeviceController, RemoteFsController],
   exports: [DeviceRegistrationService, DeviceService],
 })
 export class DeviceModule {}
