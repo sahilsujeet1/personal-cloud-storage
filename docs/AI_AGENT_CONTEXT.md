@@ -200,7 +200,7 @@ npm workspaces: `backend`, `client-service`, `frontend`. Dependencies are hoiste
 |---|---|
 | `5b90078` | Runs locally on Windows 11 without Docker or admin rights (`npm run db`); fixed the blank web page (duplicate React; npm `overrides` + dedupe); LAN access (API host derived from the page host) |
 | `0529896` | Open any file in the app: signed stream links (`POST files/link`, `GET files/stream/:token/:name`), Range streaming for video/audio, per-platform viewers, native download + share sheet; fixed EXPO_PUBLIC_* being ignored on web |
-| (this commit) | UI/UX redesign with a design system and Ionicons; viewer previous/next (buttons, swipe, keys) and zoom (pinch, double-tap, wheel, +/−); Android back goes up a folder; device removal via a visible ⋮ menu |
+| `e28be6b` | UI/UX redesign with a design system and Ionicons; viewer previous/next (buttons, swipe, keys) and zoom (pinch, double-tap, wheel, +/−); Android back goes up a folder; device removal via a visible ⋮ menu |
 
 ## 6. Test status and how to run
 
