@@ -150,6 +150,14 @@ export class RelayAgent extends EventEmitter {
           });
         case 'read':
           return await this.startRead(id, message.root, message.path, message.range);
+        case 'detect':
+          return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.detect() });
+        case 'localList':
+          return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.localList(message.path) });
+        case 'addShare':
+          return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.addShare(message.path, message.name) });
+        case 'removeShare':
+          return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.removeShare(message.shareId) });
         default:
           return this.send({ t: 'res', id, ok: false, error: { code: 'BAD_REQUEST', message: 'Unknown operation' } });
       }

@@ -7,8 +7,8 @@
  *
  * Environment:
  *   PCS_SERVER_URL        backend base URL (default http://localhost:3001)
- *   SHARE_PATHS           comma-separated folders to share (default: attached non-system drives)
- *   INCLUDE_SYSTEM_DRIVE  "true" to also share C:\ or /
+ *   SHARE_PATHS           comma-separated folders that are always shared (optional; more can be
+ *                         shared from the app: computer → Manage shared folders)
  *   PCS_AGENT_CONFIG      config file path (default ~/.pcs-agent/config.json)
  */
 
@@ -30,21 +30,29 @@ async function main(): Promise<void> {
   console.log('========================================\n');
   console.log(`Server: ${SERVER_URL}`);
 
+  let config = loadConfig();
+
+  // Folders shared from the app are saved in the agent config file
   const shares = new ShareResolver({
     sharePaths: (process.env.SHARE_PATHS || '').split(','),
-    includeSystemDrive: process.env.INCLUDE_SYSTEM_DRIVE === 'true',
+    store: {
+      load: () => loadConfig().shares || [],
+      save: (list) => {
+        config = { ...loadConfig(), shares: list };
+        saveConfig(config);
+        console.log(`Shared folders updated: ${list.map((s) => s.name).join(', ') || 'none'}`);
+      },
+    },
   });
   const shared = await shares.list();
   if (shared.length === 0) {
-    console.warn('⚠ No drives to share. Attach a drive or set SHARE_PATHS=/path/one,/path/two');
+    console.log('No folders shared yet. Open the PCS app → this computer → Manage shared folders.');
   } else {
-    console.log(`Sharing (read-only): ${shared.map((s) => `${s.name} → ${s.path}`).join(', ')}`);
+    console.log(`Sharing: ${shared.map((s) => `${s.name} → ${s.path}`).join(', ')}`);
   }
-
-  let config = loadConfig();
   if (config.serverUrl && config.serverUrl !== SERVER_URL) {
-    // Token belongs to another server — pair again
-    config = { deviceUuid: config.deviceUuid };
+    // Token belongs to another server — pair again (keep the shared-folder choices)
+    config = { deviceUuid: config.deviceUuid, shares: config.shares };
   }
 
   if (!config.deviceToken) {
@@ -68,7 +76,7 @@ async function main(): Promise<void> {
   agent.on('error', (error: Error) => console.warn(`Relay error: ${error.message}`));
   agent.on('unauthorized', () => {
     console.error('✗ This device was removed from your account or its token is invalid.');
-    saveConfig({ deviceUuid: config.deviceUuid });
+    saveConfig({ deviceUuid: config.deviceUuid, shares: config.shares });
     console.error('  Restart the agent to pair again.');
     process.exit(2);
   });

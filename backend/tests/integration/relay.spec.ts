@@ -92,6 +92,24 @@ describe('Relay (integration)', () => {
             data: [{ id: 'root-d', name: 'Data (D:)', totalBytes: 100, freeBytes: 40 }],
           });
         }
+        if (msg.op === 'detect') {
+          return reply({ t: 'res', id: msg.id, ok: true, data: [
+            { path: 'C:\\', name: 'C:', kind: 'drive', isSystem: true, shared: false, totalBytes: 100, freeBytes: 50 },
+            { path: 'C:\\Users\\me\\Pictures', name: 'Pictures', kind: 'folder', isSystem: false, shared: true, totalBytes: 0, freeBytes: 0 },
+          ] });
+        }
+        if (msg.op === 'localList') {
+          return reply({ t: 'res', id: msg.id, ok: true, data: { path: msg.path, parent: '', folders: [{ name: 'Holiday', path: `${msg.path}\\Holiday` }], truncated: false } });
+        }
+        if (msg.op === 'addShare') {
+          if (msg.path === 'C:\\nope') {
+            return reply({ t: 'res', id: msg.id, ok: false, error: { code: 'NOT_FOUND', message: 'That folder no longer exists' } });
+          }
+          return reply({ t: 'res', id: msg.id, ok: true, data: [{ id: 'new-root', name: msg.name || 'Holiday', path: msg.path, source: 'ui', totalBytes: 1, freeBytes: 1 }] });
+        }
+        if (msg.op === 'removeShare') {
+          return reply({ t: 'res', id: msg.id, ok: true, data: [] });
+        }
         if (msg.op === 'list') {
           if (msg.path === '../etc') {
             return reply({ t: 'res', id: msg.id, ok: false, error: { code: 'FORBIDDEN_PATH', message: 'Path escapes the shared root' } });
@@ -307,6 +325,57 @@ describe('Relay (integration)', () => {
         await new Promise((r) => setTimeout(r, 10));
       }
       expect(cancelled.length).toBeGreaterThan(before);
+    });
+  });
+
+  describe('shared-folder management', () => {
+    beforeEach(async () => {
+      agent = await startAgent();
+      await waitForOnline(true);
+    });
+
+    it('returns current shares and detected drives/folders', async () => {
+      const res = await api().get(`/api/v1/devices/${DEVICE_ID}/shared-folders`).set(auth);
+      expect(res.status).toBe(200);
+      expect(res.body.shared[0]).toMatchObject({ id: 'root-d', name: 'Data (D:)' });
+      expect(res.body.detected.map((d: any) => d.name)).toEqual(['C:', 'Pictures']);
+    });
+
+    it('lists folders on the PC for the folder picker', async () => {
+      const res = await api()
+        .get(`/api/v1/devices/${DEVICE_ID}/local-folders`)
+        .query({ path: 'C:\\Users' })
+        .set(auth);
+      expect(res.status).toBe(200);
+      expect(res.body.folders[0].name).toBe('Holiday');
+    });
+
+    it('adds and removes a shared folder', async () => {
+      const added = await api()
+        .post(`/api/v1/devices/${DEVICE_ID}/shared-folders`)
+        .set(auth)
+        .send({ path: 'C:\\Users\\me\\Holiday', name: 'Trips' });
+      expect(added.status).toBe(201);
+      expect(added.body.shared[0]).toMatchObject({ name: 'Trips', source: 'ui' });
+
+      const removed = await api().delete(`/api/v1/devices/${DEVICE_ID}/shared-folders/new-root`).set(auth);
+      expect(removed.status).toBe(200);
+      expect(removed.body.shared).toEqual([]);
+    });
+
+    it('maps agent errors and validates input', async () => {
+      const missing = await api().post(`/api/v1/devices/${DEVICE_ID}/shared-folders`).set(auth).send({ path: 'C:\\nope' });
+      expect(missing.status).toBe(404);
+      const empty = await api().post(`/api/v1/devices/${DEVICE_ID}/shared-folders`).set(auth).send({ path: '' });
+      expect(empty.status).toBe(400);
+    });
+
+    it("refuses another user's device", async () => {
+      const other = signToken({ sub: OTHER_USER_ID, type: 'access' }, 60);
+      const res = await api()
+        .get(`/api/v1/devices/${DEVICE_ID}/shared-folders`)
+        .set({ Authorization: `Bearer ${other}` });
+      expect(res.status).toBe(403);
     });
   });
 

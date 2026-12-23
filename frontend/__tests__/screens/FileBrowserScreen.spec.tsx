@@ -180,4 +180,22 @@ describe('FileBrowserScreen', () => {
       await waitFor(() => expect(fileService.list).toHaveBeenLastCalledWith('dev-1', 'root-d', 'Trips'));
     });
   });
+
+  describe('shared folder management entry points', () => {
+    it('offers to choose folders when nothing is shared', async () => {
+      jest.spyOn(fileService, 'getDrives').mockResolvedValue([]);
+      render(<FileBrowserScreen navigation={navigation} route={route()} />);
+
+      fireEvent.press(await screen.findByTestId('empty-manage-shares'));
+      expect(navigation.navigate).toHaveBeenCalledWith('ManageShares', { deviceId: 'dev-1', deviceName: 'Office PC' });
+    });
+
+    it('has a Manage button above the drives', async () => {
+      jest.spyOn(fileService, 'getDrives').mockResolvedValue([drive]);
+      render(<FileBrowserScreen navigation={navigation} route={route()} />);
+
+      fireEvent.press(await screen.findByTestId('manage-shares-button'));
+      expect(navigation.navigate).toHaveBeenCalledWith('ManageShares', { deviceId: 'dev-1', deviceName: 'Office PC' });
+    });
+  });
 });

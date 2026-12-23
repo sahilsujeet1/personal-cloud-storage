@@ -11,6 +11,8 @@
 
 **File viewer (2026-12-23):** tapping a file opens it in the app. Video and audio stream with seeking (HTTP Range through signed links, like Google Drive), and images, PDFs, Word (.docx), and text/code are previewed. Anything else can be opened in another app or downloaded. Verified in real Chrome against the full stack (see `docs/AI_AGENT_CONTEXT.md` → "File viewing and streaming").
 
+**File layouts and sharing folders from the app (2026-12-24):** choose List, Icons or Thumbnails once for the whole app. Choose which drives and folders a computer shares from the app (computer → **Manage**): it lists the drives and common folders found on the PC, and **Choose another folder…** browses the PC. Choices are saved on the PC; `SHARE_PATHS` is optional now. **Note:** drives are no longer shared automatically; share them from the app.
+
 **Viewer navigation, zoom and UI redesign (2026-12-23):** in the viewer, move to the previous/next file with the side arrow buttons, by swiping, or with ←/→ on web. Zoom images by pinch, double-tap, mouse wheel or the +/− control (text and Word documents zoom too). Every screen was redesigned on a shared design system (colours, spacing, Ionicons) for web, Android and iOS: sign-in card, device cards with OS logo and status badge, numbered add-device steps, drive cards with usage bars, a card-style file list with coloured type icons, and a full-screen dark viewer.
 
 **First working end-to-end slice is done.** A user can sign up, pair a PC by entering the code its agent shows, see the PC online, browse its drives, and download files (with Range support) over the internet. The PC needs no port forwarding.
@@ -66,10 +68,10 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 
 | Package | Result |
 |---|---|
-| backend | 138 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
-| client-service | 147 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
-| frontend | 50 pass |
-| end-to-end | `npm run e2e:smoke` passes (10/10); real-browser UI check passes (see `docs/AI_AGENT_CONTEXT.md` §6) |
+| backend | 143 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
+| client-service | 158 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
+| frontend | 61 pass |
+| end-to-end | `npm run e2e:smoke` passes (12/12); real-browser UI check passes (see `docs/AI_AGENT_CONTEXT.md` §6) |
 
 ## Legacy code no longer used (candidates for removal)
 
@@ -100,10 +102,10 @@ export DATABASE_URL=postgresql://pcs_user:pcs_password@localhost:5432/pcs_dev
 export JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 npm run migrate
 npm run dev:backend                        # API + relay on :3001
-SHARE_PATHS=/path/to/share npm run agent   # on the PC; prints a pairing code
+npm run agent                              # on the PC; prints a pairing code (then share folders from the app, or set SHARE_PATHS)
 npm run dev:frontend                       # Expo web; sign up, then "+" to add the device
 ```
 
 **Other devices on the same Wi-Fi:** open `http://<PC-IP>:19006`. The app then calls the backend at `http://<PC-IP>:3001` automatically. Add that origin to `CORS_ORIGIN` in `backend/.env`, e.g. `CORS_ORIGIN=http://localhost:19006,http://192.168.2.184:19006`, and restart the backend. Windows Firewall must allow inbound TCP 3001/19006; on a "Public" network profile that needs admin rights.
 
-Agent settings: `PCS_SERVER_URL` (default `http://localhost:3001`), `SHARE_PATHS` (default: attached non-system drives), `INCLUDE_SYSTEM_DRIVE=true` to also share `C:\` or `/`. The app reads `EXPO_PUBLIC_API_URL` (default `http://localhost:3001/api`).
+Agent settings: `PCS_SERVER_URL` (default `http://localhost:3001`), `SHARE_PATHS` (optional; folders that are always shared). Everything else is chosen in the app under computer → **Manage**. The app reads `EXPO_PUBLIC_API_URL` (default `http://localhost:3001/api`).
