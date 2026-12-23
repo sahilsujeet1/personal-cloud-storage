@@ -11,8 +11,8 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
 import { authService } from '../services/auth.service';
+import { errorMessage } from '../services/api';
 
 interface LoginScreenProps {
   // Empty for now
@@ -21,9 +21,10 @@ interface LoginScreenProps {
 const LoginScreen: React.FC<LoginScreenProps> = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [username, setUsername] = useState('');
+  const [isSignUp, setIsSignUp] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const navigation = useNavigation<any>();
 
   const validateEmail = (emailStr: string): boolean => {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -51,17 +52,23 @@ const LoginScreen: React.FC<LoginScreenProps> = () => {
       return;
     }
 
+    if (isSignUp && !username.trim()) {
+      setError('Username required');
+      return;
+    }
+
+    // On success App switches to the signed-in screens via authService.onSessionChange
     try {
       setLoading(true);
-      const response = await authService.login(email, password);
-
-      if (response.token) {
-        navigation.navigate('DeviceList');
+      if (isSignUp) {
+        await authService.register(email.trim(), password, username.trim());
+      } else {
+        await authService.login(email.trim(), password);
       }
     } catch (err: any) {
-      const errorMessage = err?.response?.data?.message || err?.message || 'Invalid credentials';
-      setError(errorMessage);
-      Alert.alert('Login Failed', errorMessage);
+      const message = errorMessage(err, isSignUp ? 'Could not create account' : 'Invalid credentials');
+      setError(message);
+      Alert.alert(isSignUp ? 'Sign Up Failed' : 'Login Failed', message);
     } finally {
       setLoading(false);
     }
@@ -94,6 +101,19 @@ const LoginScreen: React.FC<LoginScreenProps> = () => {
             autoCorrect={false}
           />
 
+          {isSignUp && (
+            <TextInput
+              style={styles.input}
+              placeholder="Username"
+              placeholderTextColor="#999"
+              value={username}
+              onChangeText={setUsername}
+              editable={!loading}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+          )}
+
           <TextInput
             style={styles.input}
             placeholder="Password"
@@ -118,17 +138,26 @@ const LoginScreen: React.FC<LoginScreenProps> = () => {
                   color="#fff"
                   testID="login-loading-indicator"
                 />
-                <Text style={styles.buttonText}>Signing in...</Text>
+                <Text style={styles.buttonText}>{isSignUp ? 'Creating account...' : 'Signing in...'}</Text>
               </>
             ) : (
-              <Text style={styles.buttonText}>Sign In</Text>
+              <Text style={styles.buttonText}>{isSignUp ? 'Create Account' : 'Sign In'}</Text>
             )}
           </TouchableOpacity>
 
           <View style={styles.footer}>
-            <Text style={styles.footerText}>Don't have an account? </Text>
-            <TouchableOpacity disabled={loading}>
-              <Text style={styles.linkText}>Sign Up</Text>
+            <Text style={styles.footerText}>
+              {isSignUp ? 'Already have an account? ' : "Don't have an account? "}
+            </Text>
+            <TouchableOpacity
+              disabled={loading}
+              onPress={() => {
+                setIsSignUp(!isSignUp);
+                setError('');
+              }}
+              testID="toggle-signup"
+            >
+              <Text style={styles.linkText}>{isSignUp ? 'Sign In' : 'Sign Up'}</Text>
             </TouchableOpacity>
           </View>
         </View>

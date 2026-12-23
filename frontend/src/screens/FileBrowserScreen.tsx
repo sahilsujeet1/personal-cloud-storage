@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,454 +10,274 @@ import {
   SafeAreaView,
   Alert,
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
-import { fileService, Drive, Folder, File, FolderContents } from '../services/file.service';
-import { websocketService } from '../services/websocket.service';
+import { fileService, Drive, Entry, joinPath } from '../services/file.service';
+import { deviceService } from '../services/device.service';
+import { errorCode, errorMessage } from '../services/api';
 import { BreadcrumbNav, BreadcrumbItem } from '../components/BreadcrumbNav';
 import { FileListItem } from '../components/FileListItem';
 import { FolderItem } from '../components/FolderItem';
 import { DownloadProgress } from '../components/DownloadProgress';
 import { PasswordModal } from '../components/PasswordModal';
-
-type ContentItem = Drive | Folder | File;
-
-interface FileBrowserState {
-  drives: Drive[];
-  folders: Folder[];
-  files: File[];
-  breadcrumb: BreadcrumbItem[];
-  loading: boolean;
-  refreshing: boolean;
-  error: string | null;
-  currentFolderId: string | null;
-  deviceOnline: boolean;
-}
+import { formatFileSize } from '../utils/format';
 
 interface DownloadingFile {
-  id: string;
   name: string;
   percent: number;
   bytesDownloaded: number;
   totalBytes: number;
 }
 
-interface PasswordPrompt {
-  fileId: string;
-  fileName: string;
-  visible: boolean;
-}
-
+/**
+ * Browse a device's drives live through the relay.
+ * Location = selected drive + path segments inside it.
+ */
 const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
-  const { deviceId, deviceName } = route.params;
+  const { deviceId, deviceName, isPasswordProtected } = route.params;
 
-  const [state, setState] = useState<FileBrowserState>({
-    drives: [],
-    folders: [],
-    files: [],
-    breadcrumb: [],
-    loading: false,
-    refreshing: false,
-    error: null,
-    currentFolderId: null,
-    deviceOnline: true,
-  });
+  const [drives, setDrives] = useState<Drive[]>([]);
+  const [drive, setDrive] = useState<Drive | null>(null);
+  const [segments, setSegments] = useState<string[]>([]);
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [truncated, setTruncated] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
 
+  const [locked, setLocked] = useState<boolean>(!!isPasswordProtected);
+  const [unlockError, setUnlockError] = useState('');
+  const [unlocking, setUnlocking] = useState(false);
   const [downloading, setDownloading] = useState<DownloadingFile | null>(null);
-  const [passwordPrompt, setPasswordPrompt] = useState<PasswordPrompt>({
-    fileId: '',
-    fileName: '',
-    visible: false,
-  });
-  const [passwordError, setPasswordError] = useState<string>('');
-  const [passwordLoading, setPasswordLoading] = useState(false);
+  const downloadAbort = useRef<AbortController | null>(null);
 
-  // Load drives on mount
-  const loadDrives = useCallback(async () => {
-    setState((prev) => ({ ...prev, loading: true, error: null }));
-    try {
-      const drives = await fileService.getDrives(deviceId);
-      setState((prev) => ({
-        ...prev,
-        drives,
-        folders: [],
-        files: [],
-        breadcrumb: [],
-        currentFolderId: null,
-        loading: false,
-      }));
-    } catch (err) {
-      setState((prev) => ({
-        ...prev,
-        error: 'Failed to load drives. Please try again.',
-        loading: false,
-      }));
+  const handleError = useCallback((err: any, fallback: string) => {
+    const code = errorCode(err);
+    if (code === 'INVALID_PASSWORD') {
+      deviceService.forgetUnlock(deviceId);
+      setLocked(true);
+      return;
     }
+    setOffline(code === 'DEVICE_OFFLINE');
+    setError(
+      code === 'DEVICE_OFFLINE'
+        ? 'This computer is offline. Make sure it is on and the PCS agent is running.'
+        : errorMessage(err, fallback)
+    );
   }, [deviceId]);
 
-  // Load folder contents
-  const loadFolder = useCallback(async (folderId: string) => {
-    setState((prev) => ({ ...prev, loading: true, error: null }));
-    try {
-      const contents = await fileService.getFolders(folderId);
-      setState((prev) => {
-        const newBreadcrumb = [...prev.breadcrumb];
-        if (!prev.breadcrumb.find((b) => b.id === folderId)) {
-          newBreadcrumb.push({
-            id: folderId,
-            name: prev.folders.find((f) => f.id === folderId)?.name || 'Folder',
-            level: prev.breadcrumb.length,
-          });
-        }
-
-        return {
-          ...prev,
-          folders: contents.folders,
-          files: contents.files,
-          currentFolderId: folderId,
-          breadcrumb: newBreadcrumb,
-          loading: false,
-        };
-      });
-    } catch (err) {
-      setState((prev) => ({
-        ...prev,
-        error: 'Failed to load folder. Please try again.',
-        loading: false,
-      }));
-    }
-  }, []);
-
-  // Navigate to folder
-  const handleNavigateToFolder = useCallback(
-    (folderId: string) => {
-      if (folderId === 'home') {
-        loadDrives();
-      } else {
-        loadFolder(folderId);
-      }
-    },
-    [loadDrives, loadFolder]
-  );
-
-  // Handle breadcrumb navigation
-  const handleBreadcrumbNavigate = useCallback(
-    (folderId: string) => {
-      if (folderId === 'home') {
-        setState((prev) => ({
-          ...prev,
-          drives: prev.drives,
-          folders: [],
-          files: [],
-          breadcrumb: [],
-          currentFolderId: null,
-        }));
-      } else {
-        const targetIndex = state.breadcrumb.findIndex((b) => b.id === folderId);
-        if (targetIndex !== -1) {
-          const targetBreadcrumb = state.breadcrumb.slice(0, targetIndex + 1);
-          setState((prev) => ({
-            ...prev,
-            breadcrumb: targetBreadcrumb,
-          }));
-          loadFolder(folderId);
-        }
-      }
-    },
-    [state.breadcrumb, loadFolder]
-  );
-
-  // Handle file download
-  const handleDownloadFile = useCallback(
-    (fileId: string) => {
-      const file = state.files.find((f) => f.id === fileId);
-      if (!file) return;
-
-      if (file.isProtected) {
-        setPasswordPrompt({
-          fileId,
-          fileName: file.name,
-          visible: true,
-        });
-      } else {
-        startDownload(fileId, undefined);
-      }
-    },
-    [state.files]
-  );
-
-  // Verify password and start download
-  const handleVerifyPassword = useCallback(
-    async (password: string) => {
-      setPasswordLoading(true);
-      setPasswordError('');
-
+  const load = useCallback(
+    async (targetDrive: Drive | null, targetSegments: string[]) => {
+      setLoading(true);
+      setError(null);
       try {
-        const response = await fileService.verifyPassword(
-          passwordPrompt.fileId,
-          password
-        );
-
-        if (response.verified && response.token) {
-          setPasswordPrompt((prev) => ({ ...prev, visible: false }));
-          startDownload(passwordPrompt.fileId, response.token);
+        if (!targetDrive) {
+          setDrives(await fileService.getDrives(deviceId));
+          setEntries([]);
+          setTruncated(false);
         } else {
-          setPasswordError('Invalid password. Please try again.');
+          const listing = await fileService.list(deviceId, targetDrive.id, joinPath(targetSegments));
+          setEntries(listing.entries);
+          setTruncated(listing.truncated);
         }
+        setDrive(targetDrive);
+        setSegments(targetSegments);
+        setOffline(false);
       } catch (err) {
-        setPasswordError('Failed to verify password. Please try again.');
+        handleError(err, 'Failed to load. Please try again.');
       } finally {
-        setPasswordLoading(false);
+        setLoading(false);
+        setRefreshing(false);
       }
     },
-    [passwordPrompt.fileId]
+    [deviceId, handleError]
   );
 
-  // Start file download
-  const startDownload = useCallback(
-    (fileId: string, token?: string) => {
-      const file = state.files.find((f) => f.id === fileId);
-      if (!file) return;
-
-      setDownloading({
-        id: fileId,
-        name: file.name,
-        percent: 0,
-        bytesDownloaded: 0,
-        totalBytes: file.size,
-      });
-
-      fileService
-        .downloadFile(fileId, token, (progress) => {
-          setDownloading((prev) =>
-            prev ? { ...prev, ...progress } : null
-          );
-        })
-        .then(() => {
-          Alert.alert('Success', `Downloaded ${file.name}`);
-          setDownloading(null);
-        })
-        .catch((err) => {
-          Alert.alert('Error', 'Download failed. Please try again.');
-          setDownloading(null);
-        });
-    },
-    [state.files]
-  );
-
-  // Setup WebSocket subscriptions
-  useFocusEffect(
-    useCallback(() => {
-      const unsubscribeChanges = websocketService.subscribeToDeviceChanges(
-        deviceId,
-        (event: any) => {
-          setState((prev) => {
-            const newState = { ...prev };
-
-            if (
-              event.type === 'file:created' ||
-              event.type === 'file:modified'
-            ) {
-              const index = newState.files.findIndex((f) => f.id === event.data.id);
-              if (index !== -1) {
-                newState.files[index] = event.data;
-              } else {
-                newState.files.push(event.data);
-              }
-            } else if (event.type === 'file:deleted') {
-              newState.files = newState.files.filter(
-                (f) => f.id !== event.data.id
-              );
-            } else if (
-              event.type === 'folder:created' ||
-              event.type === 'folder:modified'
-            ) {
-              const index = newState.folders.findIndex(
-                (f) => f.id === event.data.id
-              );
-              if (index !== -1) {
-                newState.folders[index] = event.data;
-              } else {
-                newState.folders.push(event.data);
-              }
-            } else if (event.type === 'folder:deleted') {
-              newState.folders = newState.folders.filter(
-                (f) => f.id !== event.data.id
-              );
-            }
-
-            return newState;
-          });
-        }
-      );
-
-      const unsubscribeStatus = websocketService.subscribeToDeviceStatus(
-        deviceId,
-        (status: any) => {
-          setState((prev) => ({
-            ...prev,
-            deviceOnline: status.online,
-          }));
-        }
-      );
-
-      return () => {
-        unsubscribeChanges?.();
-        unsubscribeStatus?.();
-      };
-    }, [deviceId])
-  );
-
-  // Initial load on mount
   useEffect(() => {
-    loadDrives();
-  }, [loadDrives]);
-
-  // Set navigation options
-  useEffect(() => {
-    navigation.setOptions({
-      title: deviceName,
-      headerRight: () => (
-        <TouchableOpacity onPress={loadDrives} style={{ paddingRight: 16 }}>
-          <Text style={{ fontSize: 18 }}>🔄</Text>
-        </TouchableOpacity>
-      ),
-    });
-  }, [navigation, deviceName, loadDrives]);
-
-  // Render item
-  const renderItem = useCallback(
-    ({ item }: { item: ContentItem }) => {
-      if ('freeSpace' in item) {
-        // It's a Drive
-        return (
-          <FolderItem
-            folder={{
-              id: item.id,
-              name: item.name,
-              parentId: null,
-              createdAt: '',
-              modifiedAt: '',
-              isProtected: false,
-            }}
-            itemCount={0}
-            onPress={() => handleNavigateToFolder(item.id)}
-          />
-        );
-      } else if ('parentId' in item && !('size' in item)) {
-        // It's a Folder
-        return (
-          <FolderItem
-            folder={item as Folder}
-            onPress={() => handleNavigateToFolder(item.id)}
-          />
-        );
-      } else {
-        // It's a File
-        return (
-          <FileListItem
-            file={item as File}
-            onDownload={handleDownloadFile}
-          />
-        );
-      }
-    },
-    [handleNavigateToFolder, handleDownloadFile]
-  );
-
-  // Get display items
-  const displayItems: ContentItem[] = [
-    ...state.drives,
-    ...state.folders,
-    ...state.files,
-  ];
-
-  const handleRetry = useCallback(() => {
-    if (state.currentFolderId) {
-      loadFolder(state.currentFolderId);
-    } else {
-      loadDrives();
+    if (!locked) {
+      load(null, []);
     }
-  }, [state.currentFolderId, loadDrives, loadFolder]);
+  }, [locked, load]);
+
+  useEffect(() => {
+    navigation.setOptions({ title: deviceName });
+  }, [navigation, deviceName]);
+
+  const handleUnlock = useCallback(
+    async (password: string) => {
+      setUnlocking(true);
+      setUnlockError('');
+      try {
+        await deviceService.unlock(deviceId, password);
+        setLocked(false);
+      } catch (err) {
+        setUnlockError(errorMessage(err, 'Incorrect password'));
+      } finally {
+        setUnlocking(false);
+      }
+    },
+    [deviceId]
+  );
+
+  const openDrive = (target: Drive) => load(target, []);
+  const openFolder = (name: string) => load(drive, [...segments, name]);
+
+  const handleBreadcrumb = (id: string) => {
+    if (id === 'home') return load(null, []);
+    const depth = Number(id); // breadcrumb ids are depth indexes
+    return load(drive, depth < 0 ? [] : segments.slice(0, depth + 1));
+  };
+
+  const breadcrumb: BreadcrumbItem[] = drive
+    ? [
+        { id: '-1', name: drive.name, level: 0 },
+        ...segments.map((name, index) => ({ id: String(index), name, level: index + 1 })),
+      ]
+    : [];
+
+  const handleDownload = useCallback(
+    async (fileName: string) => {
+      if (!drive) return;
+      const entry = entries.find((e) => e.name === fileName);
+      setDownloading({ name: fileName, percent: 0, bytesDownloaded: 0, totalBytes: entry?.size || 0 });
+      const abort = new AbortController();
+      downloadAbort.current = abort;
+      try {
+        await fileService.downloadFile(
+          deviceId,
+          drive.id,
+          joinPath([...segments, fileName]),
+          (progress) => setDownloading((prev) => (prev ? { ...prev, ...progress } : null)),
+          abort.signal
+        );
+      } catch (err) {
+        if (!abort.signal.aborted) {
+          Alert.alert('Download failed', errorMessage(err, 'Please try again.'));
+        }
+      } finally {
+        downloadAbort.current = null;
+        setDownloading(null);
+      }
+    },
+    [deviceId, drive, segments, entries]
+  );
+
+  const handleRefresh = () => {
+    setRefreshing(true);
+    load(drive, segments);
+  };
+
+  if (locked) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.centered}>
+          <Text style={styles.emptyText}>🔒</Text>
+          <Text style={styles.emptyMessage}>This computer is password protected</Text>
+        </View>
+        <PasswordModal
+          visible
+          fileName={deviceName}
+          onVerify={handleUnlock}
+          onCancel={() => navigation.goBack()}
+          loading={unlocking}
+          error={unlockError}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  const renderDrive = ({ item }: { item: Drive }) => (
+    <TouchableOpacity
+      style={styles.driveRow}
+      onPress={() => openDrive(item)}
+      testID={`drive-button-${item.id}`}
+    >
+      <Text style={styles.driveIcon}>💽</Text>
+      <View style={styles.driveInfo}>
+        <Text style={styles.driveName}>{item.name}</Text>
+        {item.totalBytes > 0 && (
+          <Text style={styles.driveMeta}>
+            {formatFileSize(item.freeBytes)} free of {formatFileSize(item.totalBytes)}
+          </Text>
+        )}
+      </View>
+      <Text style={styles.arrow}>›</Text>
+    </TouchableOpacity>
+  );
+
+  const renderEntry = ({ item }: { item: Entry }) =>
+    item.type === 'dir' ? (
+      <FolderItem folder={item} onPress={openFolder} />
+    ) : (
+      <FileListItem file={item} onDownload={handleDownload} />
+    );
+
+  const isEmpty = drive ? entries.length === 0 : drives.length === 0;
 
   return (
     <SafeAreaView style={styles.container}>
-      {!state.deviceOnline && (
+      {offline && (
         <View style={styles.offlineBar}>
-          <Text style={styles.offlineText}>⚠️ Device Offline</Text>
+          <Text style={styles.offlineText}>⚠️ Device offline</Text>
         </View>
       )}
 
-      {state.breadcrumb.length > 0 && (
-        <BreadcrumbNav
-          items={state.breadcrumb}
-          onNavigate={handleBreadcrumbNavigate}
-        />
-      )}
+      {drive && <BreadcrumbNav items={breadcrumb} onNavigate={handleBreadcrumb} />}
 
-      {state.loading && !state.refreshing && (
-        <View style={styles.loadingContainer} testID="loading-indicator">
-          <ActivityIndicator size="large" color="#0066cc" />
-          <Text style={styles.loadingText}>Loading...</Text>
+      {loading && !refreshing && (
+        <View style={styles.centered} testID="loading-indicator">
+          <ActivityIndicator size="large" color="#1976d2" />
         </View>
       )}
 
-      {state.error && !state.loading && (
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>{state.error}</Text>
-          <TouchableOpacity
-            testID="retry-button"
-            onPress={handleRetry}
-            style={styles.retryButton}
-          >
+      {error && !loading && (
+        <View style={styles.centered}>
+          <Text style={styles.errorText}>{error}</Text>
+          <TouchableOpacity testID="retry-button" onPress={() => load(drive, segments)} style={styles.retryButton}>
             <Text style={styles.retryButtonText}>Retry</Text>
           </TouchableOpacity>
         </View>
       )}
 
-      {!state.loading && !state.error && displayItems.length === 0 && (
-        <View style={styles.emptyContainer}>
+      {!loading && !error && isEmpty && (
+        <View style={styles.centered}>
           <Text style={styles.emptyText}>📁</Text>
-          <Text style={styles.emptyMessage}>No files or folders</Text>
+          <Text style={styles.emptyMessage}>
+            {drive ? 'This folder is empty' : 'No drives are shared from this computer'}
+          </Text>
         </View>
       )}
 
-      {!state.loading && !state.error && displayItems.length > 0 && (
-        <FlatList
-          data={displayItems}
-          renderItem={renderItem}
-          keyExtractor={(item) => item.id}
-          refreshControl={
-            <RefreshControl
-              refreshing={state.refreshing}
-              onRefresh={() => {
-                setState((prev) => ({ ...prev, refreshing: true }));
-                loadDrives().finally(() =>
-                  setState((prev) => ({ ...prev, refreshing: false }))
-                );
-              }}
-            />
-          }
-          scrollEnabled={true}
-        />
+      {!loading && !error && !isEmpty && (
+        drive ? (
+          <FlatList
+            data={entries}
+            keyExtractor={(item) => `${item.type}:${item.name}`}
+            renderItem={renderEntry}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
+            ListFooterComponent={
+              truncated ? <Text style={styles.truncated}>Showing the first 5,000 items</Text> : null
+            }
+          />
+        ) : (
+          <FlatList
+            data={drives}
+            keyExtractor={(item) => item.id}
+            renderItem={renderDrive}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
+          />
+        )
       )}
 
-      <DownloadProgress
-        visible={!!downloading}
-        fileName={downloading?.name || ''}
-        percent={downloading?.percent || 0}
-        bytesDownloaded={downloading?.bytesDownloaded || 0}
-        totalBytes={downloading?.totalBytes || 0}
-        onCancel={() => setDownloading(null)}
-      />
-
-      <PasswordModal
-        visible={passwordPrompt.visible}
-        fileName={passwordPrompt.fileName}
-        onVerify={handleVerifyPassword}
-        onCancel={() => setPasswordPrompt((prev) => ({ ...prev, visible: false }))}
-        loading={passwordLoading}
-        error={passwordError}
-      />
+      {downloading && (
+        <DownloadProgress
+          visible
+          fileName={downloading.name}
+          percent={downloading.percent}
+          bytesDownloaded={downloading.bytesDownloaded}
+          totalBytes={downloading.totalBytes}
+          onCancel={() => downloadAbort.current?.abort()}
+        />
+      )}
     </SafeAreaView>
   );
 };
@@ -465,64 +285,82 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#f5f5f5',
+  },
+  centered: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
   },
   offlineBar: {
     backgroundColor: '#fff3cd',
-    paddingVertical: 8,
-    paddingHorizontal: 16,
+    padding: 8,
     alignItems: 'center',
   },
   offlineText: {
-    fontSize: 14,
     color: '#856404',
-    fontWeight: '500',
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingText: {
-    marginTop: 12,
-    fontSize: 16,
-    color: '#666',
-  },
-  errorContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 32,
+    fontWeight: '600',
   },
   errorText: {
-    fontSize: 16,
     color: '#d32f2f',
-    marginBottom: 16,
+    fontSize: 15,
     textAlign: 'center',
+    marginBottom: 16,
   },
   retryButton: {
-    paddingVertical: 12,
-    paddingHorizontal: 32,
-    backgroundColor: '#0066cc',
-    borderRadius: 6,
+    backgroundColor: '#1976d2',
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 8,
   },
   retryButtonText: {
-    fontSize: 14,
+    color: '#fff',
     fontWeight: '600',
-    color: 'white',
-  },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   emptyText: {
     fontSize: 48,
-    marginBottom: 12,
+    marginBottom: 8,
   },
   emptyMessage: {
-    fontSize: 16,
+    fontSize: 15,
     color: '#666',
+    textAlign: 'center',
+  },
+  driveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#fff',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#eee',
+  },
+  driveIcon: {
+    fontSize: 28,
+    marginRight: 12,
+  },
+  driveInfo: {
+    flex: 1,
+  },
+  driveName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#333',
+  },
+  driveMeta: {
+    fontSize: 12,
+    color: '#888',
+    marginTop: 2,
+  },
+  arrow: {
+    fontSize: 24,
+    color: '#bbb',
+  },
+  truncated: {
+    textAlign: 'center',
+    color: '#888',
+    padding: 12,
   },
 });
 

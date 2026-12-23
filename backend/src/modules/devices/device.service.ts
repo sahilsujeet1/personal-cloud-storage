@@ -1,266 +1,200 @@
 /**
  * Device Service
- * TDD Implementation: SPECS.md → Module 2 → Device Management & Heartbeat
+ * TDD Implementation: SPECS.md → Module 2 → Device Management
  *
  * Handles:
- * - List devices for user
- * - Get device details
- * - Update device
- * - Delete device (soft delete)
- * - Record heartbeat
- * - Track device online/offline status
+ * - List / get / rename / delete (soft) the user's devices
+ * - Online status (agent connected to the relay)
+ * - Device password unlock and access checks for remote file access
  */
 
+import * as bcrypt from 'bcrypt';
 import { Injectable } from '@nestjs/common';
+import { DatabaseService } from '../../database/database.service';
+import { signToken, verifyToken } from '../auth/tokens';
+import { RelayRegistry } from '../relay/relay.registry';
 import {
   GetDeviceResponse,
   UpdateDeviceRequest,
   UpdateDeviceResponse,
   DeleteDeviceResponse,
-  RecordHeartbeatRequest,
-  RecordHeartbeatResponse,
+  UnlockDeviceResponse,
   DeviceNotFoundError,
+  DevicePasswordError,
   ForbiddenError,
 } from './device.types';
 
-// Constants
-const HEARTBEAT_TIMEOUT_MINUTES = 5; // Device considered offline after 5 minutes no heartbeat
+const UNLOCK_EXPIRY_SECONDS = 60 * 60; // 1 hour
+const MAX_NAME_LENGTH = 255;
+
+const DEVICE_COLUMNS = `id, user_id, device_name, device_type, is_password_protected,
+  device_password_hash, last_seen_at, created_at`;
+
+interface DeviceRow {
+  id: string;
+  user_id: string;
+  device_name: string;
+  device_type: GetDeviceResponse['type'];
+  is_password_protected: boolean;
+  device_password_hash: string | null;
+  last_seen_at: Date | null;
+  created_at: Date;
+}
 
 @Injectable()
 export class DeviceService {
-  constructor(private db: any) {}
+  constructor(
+    private db: DatabaseService,
+    private relay: RelayRegistry
+  ) {}
 
   /**
    * List all devices for authenticated user
    * SPEC: SPECS.md → Module 2 → Spec 2.3
    *
-   * Returns devices sorted by lastSeenAt (newest first)
-   * Includes online/offline status based on heartbeat
-   * Only returns user's own devices (no cross-user access)
+   * Online devices first, then by lastSeenAt (newest first)
    */
   async getDevices(userId: string): Promise<GetDeviceResponse[]> {
-    // Query devices for user, sorted by last_seen_at DESC
-    const devices = await this.db.query(
-      `SELECT
-        id, device_name as name, device_type as type, last_seen_at, created_at
+    const devices = await this.db.query<DeviceRow>(
+      `SELECT ${DEVICE_COLUMNS}
        FROM devices
        WHERE user_id = $1 AND deleted_at IS NULL
        ORDER BY last_seen_at DESC NULLS LAST`,
       [userId]
     );
 
-    if (!devices || devices.length === 0) {
-      return [];
-    }
-
-    // Map to response format and calculate isActive status
-    return devices.map((device: any) => ({
-      id: device.id,
-      name: device.name,
-      type: device.type,
-      isActive: this.isDeviceActive(device.last_seen_at),
-      lastSeenAt: device.last_seen_at,
-      createdAt: device.created_at,
-    }));
+    return devices
+      .map((device) => this.toResponse(device))
+      .sort((a, b) => Number(b.isActive) - Number(a.isActive));
   }
 
   /**
    * Get single device details
-   * SPEC: SPECS.md → Module 2 → Spec 5.2 (endpoint)
    *
    * @throws DeviceNotFoundError if device doesn't exist
    * @throws ForbiddenError if device not owned by user
    */
   async getDevice(userId: string, deviceId: string): Promise<GetDeviceResponse> {
-    const device = await this.db.query(
-      `SELECT id, device_name as name, device_type as type, last_seen_at, created_at, user_id
-       FROM devices
-       WHERE id = $1 AND deleted_at IS NULL`,
-      [deviceId]
-    );
-
-    if (!device) {
-      throw new DeviceNotFoundError();
-    }
-
-    // Verify ownership
-    if (device.user_id !== userId) {
-      throw new ForbiddenError('Not authorized to access this device');
-    }
-
-    return {
-      id: device.id,
-      name: device.name,
-      type: device.type,
-      isActive: this.isDeviceActive(device.last_seen_at),
-      lastSeenAt: device.last_seen_at,
-      createdAt: device.created_at,
-    };
+    return this.toResponse(await this.findOwned(userId, deviceId));
   }
 
   /**
-   * Update device (rename)
-   * SPEC: SPECS.md → Module 2 → Spec 2.3
-   *
-   * Allows user to rename their device
-   * @throws DeviceNotFoundError if device doesn't exist
-   * @throws ForbiddenError if not device owner
+   * Rename device
+   * @throws DeviceNotFoundError | ForbiddenError
    */
   async updateDevice(
     userId: string,
     deviceId: string,
     request: UpdateDeviceRequest
   ): Promise<UpdateDeviceResponse> {
-    // Verify device exists and user owns it
-    const device = await this.db.query(
-      `SELECT id, user_id, device_type as type FROM devices
-       WHERE id = $1 AND deleted_at IS NULL`,
-      [deviceId]
-    );
+    const device = await this.findOwned(userId, deviceId);
+    const name = (request.name || '').trim().slice(0, MAX_NAME_LENGTH) || device.device_name;
 
-    if (!device) {
-      throw new DeviceNotFoundError();
-    }
-
-    if (device.user_id !== userId) {
-      throw new ForbiddenError('Not authorized to update this device');
-    }
-
-    // Update device name
-    const now = new Date();
-    const updatedDevice = await this.db.query(
-      `UPDATE devices
-       SET device_name = $1, updated_at = $2
-       WHERE id = $3
-       RETURNING id, device_name as name, device_type as type, updated_at`,
-      [request.name || device.name, now, deviceId]
+    const updated = await this.db.queryOne(
+      `UPDATE devices SET device_name = $1, updated_at = NOW()
+       WHERE id = $2
+       RETURNING id, device_name, device_type, updated_at`,
+      [name, deviceId]
     );
 
     return {
-      id: updatedDevice.id,
-      name: updatedDevice.name,
-      type: updatedDevice.type,
-      isActive: false, // isActive not included in update response per spec
-      updatedAt: updatedDevice.updated_at,
+      id: updated.id,
+      name: updated.device_name,
+      type: updated.device_type,
+      isActive: this.relay.isOnline(deviceId),
+      updatedAt: updated.updated_at,
     };
   }
 
   /**
-   * Delete device (soft delete)
-   * SPEC: SPECS.md → Module 2 → Spec 2.3
+   * Soft-delete device and disconnect its agent.
+   * The agent's device token stops working because the relay checks deleted_at.
    *
-   * Performs soft delete (keeps audit trail):
-   * - UPDATE devices SET deleted_at = NOW()
-   * - DELETE from tunnel_configurations
-   * - DELETE device folders and files metadata
-   *
-   * @throws DeviceNotFoundError if device doesn't exist
-   * @throws ForbiddenError if not device owner
+   * @throws DeviceNotFoundError | ForbiddenError
    */
   async deleteDevice(userId: string, deviceId: string): Promise<DeleteDeviceResponse> {
-    // Verify device exists and user owns it
-    const device = await this.db.query(
-      `SELECT id, user_id FROM devices WHERE id = $1 AND deleted_at IS NULL`,
+    await this.findOwned(userId, deviceId);
+
+    await this.db.query(
+      'UPDATE devices SET deleted_at = NOW(), updated_at = NOW(), is_active = FALSE WHERE id = $1',
+      [deviceId]
+    );
+    this.relay.disconnect(deviceId);
+
+    return { success: true, message: 'Device deleted successfully' };
+  }
+
+  /**
+   * Exchange the device password for a short-lived unlock token.
+   *
+   * @throws DevicePasswordError if the password is wrong
+   * @throws DeviceNotFoundError | ForbiddenError
+   */
+  async unlock(userId: string, deviceId: string, password: string): Promise<UnlockDeviceResponse> {
+    const device = await this.findOwned(userId, deviceId);
+
+    if (device.is_password_protected) {
+      const valid =
+        !!password &&
+        !!device.device_password_hash &&
+        (await bcrypt.compare(password, device.device_password_hash));
+      if (!valid) {
+        throw new DevicePasswordError();
+      }
+    }
+
+    return {
+      unlockToken: signToken(
+        { sub: userId, type: 'device-unlock', deviceId },
+        UNLOCK_EXPIRY_SECONDS
+      ),
+      expiresIn: UNLOCK_EXPIRY_SECONDS,
+    };
+  }
+
+  /**
+   * Gate for remote file access: owner only, plus a valid unlock token when
+   * the device is password protected.
+   *
+   * @throws DeviceNotFoundError | ForbiddenError | DevicePasswordError
+   */
+  async assertCanAccess(userId: string, deviceId: string, unlockToken?: string): Promise<void> {
+    const device = await this.findOwned(userId, deviceId);
+    if (!device.is_password_protected) return;
+
+    try {
+      const claims = verifyToken(unlockToken || '', 'device-unlock');
+      if (claims.sub === userId && claims.deviceId === deviceId) return;
+    } catch {
+      // fall through
+    }
+    throw new DevicePasswordError('Device is locked. Unlock it with the device password.');
+  }
+
+  private async findOwned(userId: string, deviceId: string): Promise<DeviceRow> {
+    const device = await this.db.queryOne<DeviceRow>(
+      `SELECT ${DEVICE_COLUMNS} FROM devices WHERE id = $1 AND deleted_at IS NULL`,
       [deviceId]
     );
 
     if (!device) {
       throw new DeviceNotFoundError();
     }
-
     if (device.user_id !== userId) {
-      throw new ForbiddenError('Not authorized to delete this device');
+      throw new ForbiddenError('Not authorized to access this device');
     }
-
-    const now = new Date();
-
-    // Soft delete device
-    await this.db.query(
-      `UPDATE devices SET deleted_at = $1, updated_at = $2 WHERE id = $3`,
-      [now, now, deviceId]
-    );
-
-    // Delete tunnel configuration
-    await this.db.query(
-      `UPDATE tunnel_configurations SET deleted_at = $1, updated_at = $2 WHERE device_id = $3`,
-      [now, now, deviceId]
-    );
-
-    // TODO: DELETE folders and files metadata for this device
-    // await this.db.query(
-    //   'DELETE FROM files WHERE drive_id IN (SELECT id FROM drives WHERE device_id = $1)',
-    //   [deviceId]
-    // );
-    // await this.db.query(
-    //   'DELETE FROM drives WHERE device_id = $1',
-    //   [deviceId]
-    // );
-
-    return {
-      success: true,
-      message: 'Device deleted successfully',
-    };
+    return device;
   }
 
-  /**
-   * Record device heartbeat
-   * SPEC: SPECS.md → Module 2 → Spec 2.4
-   *
-   * Updates last_seen_at timestamp
-   * Marks device ACTIVE if heartbeat recent (<5 minutes)
-   *
-   * @throws DeviceNotFoundError if device doesn't exist
-   */
-  async recordHeartbeat(
-    deviceId: string,
-    request: RecordHeartbeatRequest
-  ): Promise<RecordHeartbeatResponse> {
-    // Verify device exists
-    const device = await this.db.query(
-      `SELECT id, deleted_at FROM devices WHERE id = $1`,
-      [deviceId]
-    );
-
-    if (!device || device.deleted_at) {
-      throw new DeviceNotFoundError();
-    }
-
-    const now = new Date();
-    const isActive = request.status === 'online';
-
-    // Update last_seen_at and is_active
-    const updated = await this.db.query(
-      `UPDATE devices
-       SET last_seen_at = $1, is_active = $2, updated_at = $3
-       WHERE id = $4
-       RETURNING last_seen_at`,
-      [now, isActive, now, deviceId]
-    );
-
+  private toResponse(device: DeviceRow): GetDeviceResponse {
     return {
-      success: true,
-      lastSeenAt: updated.last_seen_at,
+      id: device.id,
+      name: device.device_name,
+      type: device.device_type,
+      isActive: this.relay.isOnline(device.id),
+      isPasswordProtected: device.is_password_protected,
+      lastSeenAt: device.last_seen_at ?? undefined,
+      createdAt: device.created_at,
     };
-  }
-
-  /**
-   * Check if device is currently active
-   * Device is ACTIVE if heartbeat received within 5 minutes
-   * Device is INACTIVE if:
-   * - No heartbeat yet (last_seen_at is null)
-   * - Heartbeat older than 5 minutes
-   *
-   * @private
-   */
-  private isDeviceActive(lastSeenAt: Date | null): boolean {
-    if (!lastSeenAt) {
-      return false; // No heartbeat yet
-    }
-
-    const now = new Date();
-    const timeDiffMs = now.getTime() - new Date(lastSeenAt).getTime();
-    const timeDiffMinutes = timeDiffMs / (1000 * 60);
-
-    return timeDiffMinutes < HEARTBEAT_TIMEOUT_MINUTES;
   }
 }

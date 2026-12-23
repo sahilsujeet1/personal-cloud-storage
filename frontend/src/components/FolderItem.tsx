@@ -1,25 +1,24 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { Folder } from '../services/file.service';
+import { Entry } from '../services/file.service';
+import { formatDate } from '../utils/format';
 
 interface FolderItemProps {
-  folder: Folder;
-  itemCount?: number;
-  onPress: (folderId: string) => void;
+  folder: Entry;
+  onPress: (folderName: string) => void;
 }
 
 export const FolderItem: React.FC<FolderItemProps> = ({
   folder,
-  itemCount = 0,
   onPress,
 }) => {
   const handlePress = () => {
-    onPress(folder.id);
+    onPress(folder.name);
   };
 
   return (
     <TouchableOpacity
-      testID={`folder-button-${folder.id}`}
+      testID={`folder-button-${folder.name}`}
       onPress={handlePress}
       style={styles.container}
       activeOpacity={0.7}
@@ -29,11 +28,8 @@ export const FolderItem: React.FC<FolderItemProps> = ({
         <View style={styles.info}>
           <Text style={styles.name} numberOfLines={1}>
             {folder.name}
-            {folder.isProtected && ' 🔒'}
           </Text>
-          <Text style={styles.count}>
-            {itemCount} {itemCount === 1 ? 'item' : 'items'}
-          </Text>
+          <Text style={styles.count}>{formatDate(folder.modifiedAt)}</Text>
         </View>
       </View>
 

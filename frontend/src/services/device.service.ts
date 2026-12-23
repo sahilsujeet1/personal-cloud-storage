@@ -1,96 +1,84 @@
-import axios, { AxiosInstance } from 'axios';
-
-export interface Drive {
-  id: string;
-  name: string;
-  size: number;
-  freeSpace: number;
-}
+import { api } from './api';
 
 export interface Device {
   id: string;
   name: string;
+  type: 'WINDOWS' | 'MACOS' | 'LINUX';
   status: 'online' | 'offline';
-  lastSeenAt: string; // ISO-8601 timestamp
-  drives: Drive[];
-  userId: string;
+  isPasswordProtected: boolean;
+  lastSeenAt?: string; // ISO-8601 timestamp
 }
 
-export interface DeviceRegistrationResponse {
+interface DeviceResponse {
   id: string;
-  registrationCode: string;
-  expiresAt: string;
+  name: string;
+  type: Device['type'];
+  isActive: boolean;
+  isPasswordProtected: boolean;
+  lastSeenAt?: string;
+}
+
+export interface PairingResult {
+  deviceId: string;
+  deviceName: string;
+}
+
+function toDevice(device: DeviceResponse): Device {
+  return {
+    id: device.id,
+    name: device.name,
+    type: device.type,
+    status: device.isActive ? 'online' : 'offline',
+    isPasswordProtected: device.isPasswordProtected,
+    lastSeenAt: device.lastSeenAt,
+  };
 }
 
 export class DeviceService {
-  private api: AxiosInstance;
-  private baseURL = process.env.REACT_APP_API_URL || 'http://localhost:3000';
-
-  constructor() {
-    this.api = axios.create({
-      baseURL: this.baseURL,
-      timeout: 10000,
-    });
-  }
-
-  /**
-   * Determine if device is online based on lastSeenAt timestamp
-   * Online if last seen within 5 minutes (300 seconds)
-   */
-  private isOnline(lastSeenAt: string): boolean {
-    const lastSeen = new Date(lastSeenAt).getTime();
-    const now = Date.now();
-    const fiveMinutesAgo = 5 * 60 * 1000;
-    return now - lastSeen < fiveMinutesAgo;
-  }
+  // Unlock tokens for password-protected devices, kept in memory only
+  private unlockTokens = new Map<string, string>();
 
   async getDevices(): Promise<Device[]> {
-    try {
-      const response = await this.api.get<Device[]>('/api/v1/devices');
-      return response.data.map(device => ({
-        ...device,
-        status: this.isOnline(device.lastSeenAt) ? 'online' : 'offline',
-      }));
-    } catch (error) {
-      console.error('Failed to fetch devices:', error);
-      throw error;
-    }
+    const response = await api.get<DeviceResponse[]>('/v1/devices');
+    return response.data.map(toDevice);
   }
 
   async getDevice(id: string): Promise<Device> {
-    try {
-      const response = await this.api.get<Device>(`/api/v1/devices/${id}`);
-      const device = response.data;
-      return {
-        ...device,
-        status: this.isOnline(device.lastSeenAt) ? 'online' : 'offline',
-      };
-    } catch (error) {
-      console.error(`Failed to fetch device ${id}:`, error);
-      throw error;
-    }
+    const response = await api.get<DeviceResponse>(`/v1/devices/${id}`);
+    return toDevice(response.data);
   }
 
-  async registerDevice(name: string): Promise<DeviceRegistrationResponse> {
-    try {
-      const response = await this.api.post<DeviceRegistrationResponse>(
-        '/api/v1/devices',
-        { name }
-      );
-      return response.data;
-    } catch (error) {
-      console.error('Failed to register device:', error);
-      throw error;
-    }
+  /** Claim a PC using the pairing code shown by its agent. */
+  async confirmPairing(code: string, deviceName?: string, devicePassword?: string): Promise<PairingResult> {
+    const response = await api.post<PairingResult>('/v1/devices/register-confirm', {
+      registrationCode: code.trim().toUpperCase(),
+      deviceName: deviceName?.trim() || undefined,
+      devicePassword: devicePassword || undefined,
+    });
+    return response.data;
+  }
+
+  async renameDevice(id: string, name: string): Promise<void> {
+    await api.put(`/v1/devices/${id}`, { name });
   }
 
   async deleteDevice(id: string): Promise<void> {
-    try {
-      await this.api.delete(`/api/v1/devices/${id}`);
-    } catch (error) {
-      console.error(`Failed to delete device ${id}:`, error);
-      throw error;
-    }
+    await api.delete(`/v1/devices/${id}`);
+    this.unlockTokens.delete(id);
+  }
+
+  async unlock(id: string, password: string): Promise<void> {
+    const response = await api.post<{ unlockToken: string }>(`/v1/devices/${id}/unlock`, { password });
+    this.unlockTokens.set(id, response.data.unlockToken);
+  }
+
+  unlockHeaders(id: string): Record<string, string> {
+    const token = this.unlockTokens.get(id);
+    return token ? { 'X-Device-Unlock': token } : {};
+  }
+
+  forgetUnlock(id: string): void {
+    this.unlockTokens.delete(id);
   }
 }
 

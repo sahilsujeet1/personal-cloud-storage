@@ -1,0 +1,181 @@
+/**
+ * End-to-end smoke test of the whole system, with nothing mocked:
+ *
+ *   embedded Postgres → migrations → backend (NestJS) → PC agent (pairs via code)
+ *   → user lists drives / folders and downloads a file through the relay
+ *
+ * Usage (from repo root):  node scripts/e2e-smoke.mjs
+ * Requires: npm install (backend devDependency embedded-postgres)
+ */
+
+import { spawn } from 'child_process';
+import { createHash, randomBytes } from 'crypto';
+import { createRequire } from 'module';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const EmbeddedPostgres = require(require.resolve('embedded-postgres', { paths: [path.join(ROOT, 'backend')] })).default;
+const { migrate } = require(path.join(ROOT, 'backend', 'scripts', 'migrate.js'));
+
+const PG_PORT = 54331;
+const API_PORT = 3901;
+const API = `http://127.0.0.1:${API_PORT}/api`;
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pcs-e2e-'));
+const share = path.join(work, 'share');
+const children = [];
+let pg;
+
+const sha = (buf) => createHash('sha256').update(buf).digest('hex');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let step = 0;
+const ok = (msg) => console.log(`  ✓ ${++step}. ${msg}`);
+
+function assert(condition, message) {
+  if (!condition) throw new Error(`Assertion failed: ${message}`);
+}
+
+function start(name, cwd, args, env) {
+  const child = spawn(process.execPath, args, { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.output = '';
+  const collect = (d) => { child.output += d.toString(); };
+  child.stdout.on('data', collect);
+  child.stderr.on('data', collect);
+  children.push(child);
+  return child;
+}
+
+async function waitFor(predicate, label, timeoutMs = 90_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await sleep(250);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+async function api(method, route, { token, body, headers = {} } = {}) {
+  const res = await fetch(`${API}${route}`, {
+    method,
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const isJson = (res.headers.get('content-type') || '').includes('json');
+  return { status: res.status, headers: res.headers, data: isJson ? await res.json() : Buffer.from(await res.arrayBuffer()) };
+}
+
+async function main() {
+  console.log(`\nPCS end-to-end smoke test (workdir ${work})\n`);
+
+  // Files on the "PC"
+  fs.mkdirSync(path.join(share, 'Videos'), { recursive: true });
+  const video = randomBytes(5 * 1024 * 1024 + 777);
+  fs.writeFileSync(path.join(share, 'Videos', 'holiday.mp4'), video);
+  fs.writeFileSync(path.join(share, 'readme.txt'), 'hello from my PC');
+  fs.writeFileSync(path.join(work, 'outside-secret.txt'), 'must not leak');
+
+  // Database
+  pg = new EmbeddedPostgres({ databaseDir: path.join(work, 'pg'), user: 'pcs', password: 'pcs', port: PG_PORT, persistent: false, initdbFlags: ['--encoding=UTF8', '--locale=C'], onLog: () => {} });
+  await pg.initialise();
+  await pg.start();
+  await pg.createDatabase('pcs_e2e');
+  const DATABASE_URL = `postgresql://pcs:pcs@127.0.0.1:${PG_PORT}/pcs_e2e`;
+  await migrate(DATABASE_URL);
+  ok('Postgres started and all migrations applied');
+
+  // Backend
+  const tsNode = require.resolve('ts-node/dist/bin.js', { paths: [ROOT] });
+  const backend = start('backend', path.join(ROOT, 'backend'), [tsNode, '--transpile-only', 'src/main.ts'], {
+    DATABASE_URL, PORT: String(API_PORT), JWT_SECRET: randomBytes(32).toString('hex'), NODE_ENV: 'development',
+  });
+  await waitFor(() => backend.output.includes('Backend API running'), 'backend start');
+  ok('Backend started');
+
+  // User signs up
+  const email = `e2e-${Date.now()}@example.com`;
+  const reg = await api('POST', '/v1/auth/register', { body: { email, password: 'Str0ng!Passw0rd', username: `e2e${Date.now()}` } });
+  assert(reg.status === 201, `register → ${reg.status} ${JSON.stringify(reg.data)}`);
+  const login = await api('POST', '/v1/auth/login', { body: { email, password: 'Str0ng!Passw0rd' } });
+  assert(login.status === 200, `login → ${login.status}`);
+  const token = login.data.token;
+  const me = await api('GET', '/v1/auth/me', { token });
+  assert(me.status === 200 && me.data.email === email, 'me returns the real user');
+  assert((await api('GET', '/v1/devices')).status === 401, 'devices require auth');
+  assert((await api('GET', '/v1/devices', { token: login.data.refreshToken })).status === 401, 'refresh token is not an access token');
+  ok('User registered, logged in; unauthenticated and refresh-token access rejected');
+
+  // Agent pairs
+  const agent = start('agent', path.join(ROOT, 'client-service'), [tsNode, '--transpile-only', 'src/index.ts'], {
+    PCS_SERVER_URL: `http://127.0.0.1:${API_PORT}`, SHARE_PATHS: share, PCS_AGENT_CONFIG: path.join(work, 'agent.json'),
+  });
+  let code;
+  await waitFor(() => (code = /Pairing code:\s+([A-Z0-9]{6})/.exec(agent.output)?.[1]), 'pairing code');
+  ok(`Agent showed pairing code ${code}`);
+
+  const confirm = await api('POST', '/v1/devices/register-confirm', { token, body: { registrationCode: code, deviceName: 'E2E PC' } });
+  assert(confirm.status === 200, `confirm → ${confirm.status} ${JSON.stringify(confirm.data)}`);
+  const deviceId = confirm.data.deviceId;
+  await waitFor(() => agent.output.includes('Connected to relay'), 'agent relay connection');
+  ok('User confirmed code; agent received device token and connected to relay');
+
+  const devices = await api('GET', '/v1/devices', { token });
+  assert(devices.data.length === 1 && devices.data[0].isActive === true, 'device listed as online');
+  ok('Device shows online in the device list');
+
+  // Browse
+  const drives = await api('GET', `/v1/devices/${deviceId}/drives`, { token });
+  assert(drives.status === 200 && drives.data.drives.length === 1, `drives → ${drives.status}`);
+  const root = drives.data.drives[0].id;
+  const listing = await api('GET', `/v1/devices/${deviceId}/files?root=${root}&path=`, { token });
+  assert(JSON.stringify(listing.data.entries.map((e) => e.name)) === '["Videos","readme.txt"]', 'root listing');
+  const videos = await api('GET', `/v1/devices/${deviceId}/files?root=${root}&path=Videos`, { token });
+  assert(videos.data.entries[0].size === video.length, 'video size listed');
+  ok('Listed drives and folders on the PC');
+
+  // Download
+  const whole = await api('GET', `/v1/devices/${deviceId}/files/content?root=${root}&path=Videos/holiday.mp4`, { token });
+  assert(whole.status === 200 && sha(whole.data) === sha(video), 'downloaded file is byte-identical');
+  const part = await api('GET', `/v1/devices/${deviceId}/files/content?root=${root}&path=Videos/holiday.mp4`, { token, headers: { Range: 'bytes=1000-1999' } });
+  assert(part.status === 206 && part.data.equals(video.subarray(1000, 2000)), 'range request');
+  ok(`Downloaded ${(video.length / 1048576).toFixed(1)} MB byte-identical; Range request returned 206`);
+
+  // Security
+  const escape = await api('GET', `/v1/devices/${deviceId}/files/content?root=${root}&path=../outside-secret.txt`, { token });
+  assert(escape.status === 403, `traversal → ${escape.status}`);
+  const otherReg = await api('POST', '/v1/auth/register', { body: { email: `x${email}`, password: 'Str0ng!Passw0rd', username: `x${Date.now()}` } });
+  const other = await api('GET', `/v1/devices/${deviceId}/drives`, { token: otherReg.data.token });
+  assert(other.status === 403, `other user → ${other.status}`);
+  ok("Path traversal blocked (403); another user can't access the device (403)");
+
+  // Revocation
+  const del = await api('DELETE', `/v1/devices/${deviceId}`, { token });
+  assert(del.status === 200, 'delete device');
+  await waitFor(() => agent.exitCode !== null, 'agent exit after revocation', 15_000);
+  const after = await api('GET', `/v1/devices/${deviceId}/drives`, { token });
+  assert(after.status === 404, `deleted device → ${after.status}`);
+  ok('Deleting the device disconnected the agent and revoked access');
+
+  console.log('\nALL CHECKS PASSED\n');
+}
+
+async function cleanup() {
+  for (const child of children) if (child.exitCode === null) child.kill();
+  if (pg) await pg.stop().catch(() => {});
+  fs.rmSync(work, { recursive: true, force: true });
+}
+
+main()
+  .then(cleanup)
+  .catch(async (error) => {
+    console.error(`\n✗ ${error.message}`);
+    for (const child of children) console.error(`\n--- ${child.spawnargs.slice(-1)} output ---\n${child.output.slice(-3000)}`);
+    await cleanup();
+    process.exit(1);
+  });

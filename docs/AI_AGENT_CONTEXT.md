@@ -1,0 +1,205 @@
+# PCS: Context for AI Agents
+
+**Last verified:** 2026-12-23, against running code (`npm run e2e:smoke` passes).
+**Read this first.** It overrides older docs in the repo root (`PHASE_*`, `SESSION_*`, `*_COMPLETE*`, `SECURITY_AUDIT_REPORT.md`, `PERFORMANCE_OPTIMIZATION_REPORT.md`, `DEPLOYMENT_GUIDE.md`), the body of `.claude/CLAUDE.md`, and `.claude/SPECS.md` where they disagree. Those were written from mocked tests and claimed "100% complete / production ready". That was false.
+
+---
+
+## 1. Product requirements
+
+**Goal:** make storage attached to a user's own PC (Windows, macOS, Linux) reachable securely over the internet from a web or mobile app, without port forwarding or router changes.
+
+| # | Requirement | Status |
+|---|---|---|
+| R1 | User accounts (sign up, log in, JWT sessions) | ✅ Done |
+| R2 | Pair a PC to an account securely | ✅ Done (6-character device code) |
+| R3 | Works behind NAT/firewalls, no inbound ports on the PC | ✅ Done (agent dials out over WebSocket) |
+| R4 | Detect drives attached to the PC (any OS) and expose them | ✅ Done (auto-detect + `SHARE_PATHS`) |
+| R5 | Browse folders remotely | ✅ Done |
+| R6 | Download / stream files, resumable (HTTP Range) | ✅ Done (backend); web download in app |
+| R7 | Only the owner can access their device | ✅ Done |
+| R8 | Optional device password | ✅ Done (unlock token, 1 h) |
+| R9 | Revoke a device | ✅ Done (delete → agent disconnected and token rejected) |
+| R10 | Media preview/streaming in app | ❌ Not started (backend ready) |
+| R11 | Native (iOS/Android) file saving | ❌ Not started (needs `expo-file-system`) |
+| R12 | Write ops (upload/rename/delete) | ❌ Out of scope for now; relay is read-only by design |
+| R13 | Per-file/folder passwords, share links | ❌ Not started (were in the original spec) |
+| R14 | Real-time change sync | ❌ Not wired (legacy code exists, unused) |
+| R15 | Scale to many backend instances | ❌ Single instance only (in-memory state) |
+
+**Security requirements (all enforced):** HTTPS/WSS in production; typed JWTs; the owner check on every device/file call; the agent confines paths to shared roots (symlink/junction-safe); the system drive is not shared unless `INCLUDE_SYSTEM_DRIVE=true`; user files are served with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; error messages from the agent never include local absolute paths; rate limits on auth and pairing endpoints.
+
+---
+
+## 2. Architecture
+
+```
+ App (Expo: web/iOS/Android)                 PC agent (client-service, Node)
+        │  HTTPS  REST /api/v1/...                    │  outbound WSS
+        ▼                                             ▼
+ ┌───────────────────── Backend (NestJS, one port, default 3001) ─────────────────────┐
+ │ AuthModule  DeviceModule (+RemoteFsController)  RelayModule (/api/v1/relay)       │
+ │ DatabaseModule (pg Pool) ── Postgres: users, devices (+ unused legacy tables)      │
+ └────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Request flow for a file download
+1. The app calls `GET /api/v1/devices/:id/files/content?root=&path=` with a Bearer access token (and `X-Device-Unlock` if the device is protected).
+2. `RemoteFsController` → `DeviceService.assertCanAccess` (owner + unlock) → `RelayRegistry.get(id).openRead()`.
+3. `AgentConnection` sends `{t:'req', op:'read', ...}` over the agent's WebSocket.
+4. The agent (`RelayAgent` → `FsHandler` → `resolveInsideRoot`) replies `res` (metadata), then binary frames, then `end`.
+5. The backend pipes the bytes to the HTTP response. Flow control: the backend sends `pause`/`resume` when the HTTP client is slow, and the agent also pauses on its own socket buffer. If the client disconnects, the backend sends `cancel`.
+
+### Relay protocol
+Source of truth: `backend/src/modules/relay/relay.protocol.ts`. An identical copy lives at `client-service/src/relay/relay.protocol.ts`, so **edit both**.
+- Text frames: JSON. Server→agent: `req` (op `drives` | `list` | `read`), `cancel`, `pause`, `resume`. Agent→server: `res` (ok/data or error), `end`, `err`.
+- Binary frames: the 36-byte ASCII request id (a UUID) followed by the payload.
+- Error codes: `NOT_FOUND`, `FORBIDDEN_PATH`, `NOT_A_DIRECTORY`, `NOT_A_FILE`, `UNKNOWN_ROOT`, `RANGE_NOT_SATISFIABLE`, `BAD_REQUEST`, `INTERNAL`. The backend adds `DEVICE_OFFLINE` and `TIMEOUT`. HTTP mapping is in `devices/device-errors.ts`.
+- Agent auth: header `Authorization: Bearer <device token>` on the upgrade request. The gateway also checks that `devices.deleted_at IS NULL`. Close code 4000 = replaced by a newer connection; 4001 = device removed (the agent stops and clears its token).
+- Liveness: the server pings every 30 s. The agent reconnects with exponential backoff (1 s to 60 s, with jitter).
+
+### Pairing flow (device-code style)
+1. Agent → `POST /api/v1/devices/register-init` `{deviceName, deviceType, deviceUuid}` (no auth) → `{registrationCode, registrationToken, expiresIn: 3600}`.
+2. User → `POST /api/v1/devices/register-confirm` `{registrationCode, deviceName?, devicePassword?}` (JWT) → inserts the `devices` row.
+3. Agent polls `POST /api/v1/devices/register-status` `{registrationToken}` every 3 s → `{status:'pending'}`, then `{status:'confirmed', deviceId, deviceToken}` **once**. Expired or already collected → 410.
+4. Pending pairings are held in memory (`PairingStore`). Codes come from `crypto.randomInt` over the vowel-free alphabet `BCDFGHJKMNPQRSTVWXYZ23456789`.
+
+### Tokens (`backend/src/modules/auth/tokens.ts`)
+HS256 with `JWT_SECRET` (required when `NODE_ENV=production`; `main.ts` fails fast without it). Each token has a `type` claim, and `verifyToken(token, expectedType)` rejects any other type.
+
+| type | sub | lifetime | used for |
+|---|---|---|---|
+| access | userId | 24 h | API Bearer |
+| refresh | userId | 7 d | `/auth/refresh` only |
+| registration | pairingId | 1 h | agent polling |
+| device | deviceId | 365 d | relay connection (revoked by deleting the device) |
+| device-unlock | userId (+`deviceId` claim) | 1 h | `X-Device-Unlock` header |
+
+---
+
+## 3. API reference (all under `/api`)
+
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| POST | `/v1/auth/register` | – | 201 `{userId,email,username,token,refreshToken}`; limit 3/min |
+| POST | `/v1/auth/login` | – | `{token,refreshToken,expiresIn}`; limit 5/min |
+| POST | `/v1/auth/refresh` | refresh token in body | `{token,expiresIn}` |
+| POST | `/v1/auth/logout` | access | client-side only (no server revocation) |
+| GET | `/v1/auth/me` | access | user from DB |
+| POST | `/v1/devices/register-init` | – | agent; limit 10/min |
+| POST | `/v1/devices/register-status` | – | agent; limit 60/min |
+| POST | `/v1/devices/register-confirm` | access | limit 10/min |
+| GET | `/v1/devices` | access | `[{id,name,type,isActive,isPasswordProtected,lastSeenAt,createdAt}]`; `isActive` = agent connected now |
+| GET/PUT/DELETE | `/v1/devices/:id` | access | UUID validated; 404 missing / 403 not owner |
+| POST | `/v1/devices/:id/unlock` | access | `{password}` → `{unlockToken,expiresIn}`; 403 wrong; limit 10/min |
+| GET | `/v1/devices/:id/drives` | access (+unlock) | `{drives:[{id,name,totalBytes,freeBytes}]}` |
+| GET | `/v1/devices/:id/files?root=&path=` | access (+unlock) | `{path,entries:[{name,type,size,modifiedAt}],truncated}`; max 5000 entries, folders first |
+| GET | `/v1/devices/:id/files/content?root=&path=&download=1` | access (+unlock) | bytes; `Range` → 206; 416 if unsatisfiable |
+| WS | `/v1/relay` | device token | agent only |
+
+`root` is an opaque drive id (base64url of the absolute path on the PC). `path` is relative to it and always uses `/`. Offline device → 503 `DEVICE_OFFLINE`; agent timeout (30 s) → 504.
+
+---
+
+## 4. Codebase map
+
+npm workspaces: `backend`, `client-service`, `frontend`. Dependencies are hoisted to the root `node_modules` (see the gotchas in §7).
+
+### backend/ (NestJS 10, TypeScript, Postgres via `pg`)
+- `src/main.ts`: loads dotenv, asserts the JWT secret, global prefix `api`, CORS from `CORS_ORIGIN` (comma list), shutdown hooks.
+- `src/app.module.ts`: DatabaseModule, AuthModule, RelayModule, DeviceModule. **StorageModule is intentionally not mounted.**
+- `src/database/`: `DatabaseService.query()` → rows, `queryOne()` → row|null. A global module.
+- `src/modules/auth/`: `auth.service.ts` (bcrypt cost 12, password policy), `auth.controller.ts`, `jwt-auth.guard.ts` (sets `req.user = {userId}`), `tokens.ts`.
+- `src/modules/devices/`: `device-registration.service.ts` (pairing), `pairing.store.ts`, `device.service.ts` (CRUD, unlock, `assertCanAccess`), `device.controller.ts`, `remote-fs.controller.ts`, `device-errors.ts`, `http-range.ts`, `mime.ts`, `device.types.ts`.
+- `src/modules/relay/`: `relay.protocol.ts`, `agent-connection.ts` (request multiplexing, streams, backpressure), `relay.registry.ts` (deviceId → connection), `relay.gateway.ts` (upgrade handling, auth, ping, `devices.is_active` / `last_seen_at` updates).
+- `src/common/`: `@RateLimit` decorator plus an in-memory `RateLimitInterceptor` (key = controller.handler:ip).
+- `migrations/*.sql` + `scripts/migrate.js` (records applied files in `schema_migrations`; each file runs in its own transaction). Used: `001_users`, `003_devices`. The rest (tunnel_configurations, drives, folders, files, sessions) are legacy and unused.
+- Tests: `tests/unit/*`, `tests/integration/*` (Jest + ts-jest + supertest). `relay.spec.ts` runs a real HTTP server and real WebSocket with a fake agent and a mocked DB.
+
+### client-service/ (the PC agent, Node ≥ 20)
+- `src/index.ts`: entry point. Lists shares, pairs on first run (prints the code), then starts `RelayAgent`. On 401 or 4001 it clears its config and exits with code 2.
+- `src/agent-config.ts`: `~/.pcs-agent/config.json` (mode 600): `{deviceUuid, serverUrl, deviceId, deviceToken}`.
+- `src/pairing.ts`: register-init and polling, using global `fetch`.
+- `src/relay/relay-agent.ts`: WebSocket client, reconnection, request handling, flow control.
+- `src/relay/fs-handler.ts`: `drives()`, `list()`, `read(range)`.
+- `src/relay/safe-path.ts`: `resolveInsideRoot`, which rejects `..`, drive letters, and NUL, and re-checks after `realpath`.
+- `src/relay/shares.ts`: `ShareResolver`. Uses `SHARE_PATHS`, or auto-detects (Windows D:–Z: minus the system drive; macOS `/Volumes/*` minus the root volume; Linux `/media`, `/run/media`, `/mnt`). Re-evaluated on every request, so hot-plugged drives appear. Capacity comes from `fs.statfs`.
+- Env: `PCS_SERVER_URL` (default `http://localhost:3001`), `SHARE_PATHS`, `INCLUDE_SYSTEM_DRIVE`, `PCS_AGENT_CONFIG`.
+- Tests: `__tests__/*.spec.ts` (`testMatch` only covers `__tests__`; `tests/` is NOT run).
+
+### frontend/ (Expo SDK 49, React Native 0.72, react-navigation stack)
+- `src/App.tsx`: auth gate driven by `authService.onSessionChange`. Screens: Login | DeviceList, FileBrowser, AddDevice.
+- `src/services/api.ts`: axios instance. Base URL from `EXPO_PUBLIC_API_URL` (default `http://localhost:3001/api`). Bearer interceptor; a 401 on a non-auth call logs out. Exports `errorMessage()` and `errorCode()`.
+- `src/services/auth.service.ts`, `device.service.ts` (keeps unlock tokens in memory), `file.service.ts` (`getDrives`, `list`, `downloadFile` with progress and AbortSignal; on web it saves through an `<a download>`).
+- `src/screens/`: `LoginScreen` (sign in / sign up toggle), `DeviceListScreen` (long-press to remove, Sign out in the header), `AddDeviceScreen` (pairing code), `FileBrowserScreen` (drive → path segments, breadcrumb ids are depth indexes, lock screen, offline banner).
+- `src/components/`: `DeviceCard`, `FolderItem`, `FileListItem` (take relay `Entry` objects), `BreadcrumbNav`, `PasswordModal`, `DownloadProgress`.
+- Tests: `__tests__/screens/*.spec.tsx` (jest-expo + @testing-library/react-native).
+
+### Root
+- `scripts/e2e-smoke.mjs`: the full-system test (embedded Postgres with UTF-8 initdb, migrations, backend and agent via ts-node, 10 checks).
+- `CURRENT_PROJECT_STATUS.md`: a human-readable status summary.
+- Root scripts: `dev:backend`, `dev:frontend` (Expo web), `agent`, `migrate`, `e2e:smoke`.
+
+---
+
+## 5. Change log: 2026-12-23 session (branch `feature/websocket-relay`)
+
+**Audit findings that were fixed**
+1. Services used `private db: any = {}` → `DatabaseService` injected.
+2. `JwtGuard` always returned `true` (in both auth and device controllers) → `JwtAuthGuard`.
+3. Refresh tokens were accepted as access tokens → typed tokens.
+4. Routes were double-prefixed (`/api/api/v1`) → controllers use `v1/...`.
+5. No tunnel; the backend served files from its own disk → relay (RelayModule, RemoteFsController, agent `src/relay/*`).
+6. Registration needed a nonexistent Redis store, so confirmation always failed → `PairingStore` plus the device-code flow. The unauthenticated heartbeat endpoint was removed; the relay connection is the heartbeat.
+7. `Math.random()` pairing codes → `crypto.randomInt`.
+8. Migrations: 002 (sessions) referenced `devices` before it existed → renamed to 008. Its partial index on `CURRENT_TIMESTAMP` was invalid → removed. `DROP TABLE` lines removed from 001 and 008.
+9. The rate limiter shared one budget per IP across all endpoints, and its timer kept processes alive → per-endpoint key, `unref()`.
+10. `tsconfig` `ignoreDeprecations: "6.0"` broke TypeScript 5.9 → removed (backend, client-service).
+11. The agent entry watched `/` recursively and never connected → rewritten.
+12. Frontend: login navigated to a route that doesn't exist while signed out; the base URL used port 3000; there was no sign-up; it called endpoints that don't exist; the status badge text was invisible → fixed.
+13. Frontend tests had never run → added `babel.config.js`, the jest-expo preset, `react-test-renderer@18.2.0`, and moduleNameMapper pins for react/react-native.
+14. `main.ts` didn't load `.env` → `import 'dotenv/config'`.
+
+**Dependencies added:** backend `ws`; dev `@types/pg`, `@types/ws`, `embedded-postgres`. Frontend dev: `jest-expo@~49`, `react-test-renderer@18.2.0`.
+
+**Deliberately left alone (legacy, unused):** `backend/src/modules/storage/*` (its `file-access.service.ts` also has an **uncommitted pre-session edit that was not committed**, so its test fails), `backend/src/modules/sync/*`, `client-service/src/services/{tunnel-client,file-system-monitor,event-queue,device-discovery.service}.ts` (device-discovery is excluded from the agent's tsconfig because it never compiled), and `frontend/src/services/websocket.service.ts`. Removing them is pending the owner's decision.
+
+---
+
+## 6. Test status and how to run
+
+| Command | Result (2026-12-23) |
+|---|---|
+| `cd backend && npx jest` | 130 pass. `file-access.spec` fails (legacy, see §5). One `sync.spec` debounce test is flaky under parallel load (34/34 when run alone with `--forceExit`) |
+| `cd client-service && npx jest` | 147 pass. 4 fail in `tunnel-client.spec` (legacy) |
+| `cd frontend && npx jest` | 18/18 pass |
+| `npx tsc --noEmit -p backend` / `client-service` / `frontend` | clean |
+| `npm run e2e:smoke` | all 10 checks pass (about 1–2 min) |
+
+Local run: see "Running it locally" in `CURRENT_PROJECT_STATUS.md` (Postgres → `npm run migrate` → `npm run dev:backend` → `SHARE_PATHS=... npm run agent` → `npm run dev:frontend`).
+
+---
+
+## 7. Gotchas for agents
+
+- **Hoisted duplicates:** the root `node_modules` has React 18.3.1 and RN 0.72.17, while `frontend/node_modules` has React 18.2.0 and RN 0.72.10. `frontend/jest.config.js` maps `react` to the frontend copy and `react-native` to the root copy, because jest-expo's mocks target the root copy. Don't remove these mappings.
+- **npm 11 blocks install scripts.** bcrypt and sqlite3 prebuilt binaries are already present. New native deps may need `npm install-scripts approve`.
+- **Windows paths:** use `fs.realpathSync.native` in tests (8.3 short names such as `SAHILK~1`). The agent compares paths case-insensitively on win32 and darwin.
+- **Embedded Postgres on Windows** defaults to WIN1252. Always pass `initdbFlags: ['--encoding=UTF8', '--locale=C']`.
+- **Nest testing:** override `@UseInterceptors(RateLimitInterceptor)` with `.overrideInterceptor(...)`, not `.overrideProvider`. Test modules that use DeviceModule must import `DatabaseModule` before overriding `DatabaseService`. Integration tests must call `app.setGlobalPrefix('api')`.
+- **Single-instance state:** `PairingStore` and `RelayRegistry` are in memory. Don't run several backend replicas without Redis and sticky routing.
+- **Keep the protocol files in sync** between backend and client-service.
+- **Project conventions:** TDD (write tests first, GIVEN/WHEN/THEN comments in older specs), file header doc comments, custom domain error classes mapped to HTTP in one place, strict TypeScript (`noUnusedLocals` etc.).
+
+---
+
+## 8. Next work (priority order)
+
+1. Deploy the backend over TLS (reverse proxy for HTTPS and WSS upgrades); set `JWT_SECRET`, `DATABASE_URL`, `CORS_ORIGIN`, `DATABASE_SSL`.
+2. Native downloads (`expo-file-system` + sharing) in `file.service.ts`.
+3. In-app media preview (video/image/PDF) using Range streaming. Browsers can't add a Bearer header to `<video src>`, so this needs short-lived signed URLs or a cookie.
+4. Package the agent as an OS service with an installer (Windows service / launchd / systemd).
+5. Redis-backed pairing store and relay routing for horizontal scaling.
+6. Server-side session revocation (the `sessions` table exists but is unused).
+7. Remove the legacy modules (§5) and their tests.
+8. Optional: write operations, share links, per-folder passwords.

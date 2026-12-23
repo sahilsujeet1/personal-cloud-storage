@@ -14,7 +14,7 @@ describe('AuthService', () => {
 
   // Mock database (would be replaced with real test database in integration tests)
   const mockDb = {
-    query: jest.fn(),
+    queryOne: jest.fn(),
     cleanup: jest.fn(),
   };
 
@@ -44,9 +44,9 @@ describe('AuthService', () => {
         username: 'john_doe',
       };
 
-      mockDb.query.mockResolvedValueOnce(null); // No duplicate email
-      mockDb.query.mockResolvedValueOnce(null); // No duplicate username
-      mockDb.query.mockResolvedValueOnce({
+      mockDb.queryOne.mockResolvedValueOnce(null); // No duplicate email
+      mockDb.queryOne.mockResolvedValueOnce(null); // No duplicate username
+      mockDb.queryOne.mockResolvedValueOnce({
         id: expect.any(String),
         email: 'user@example.com',
         username: 'john_doe',
@@ -63,7 +63,7 @@ describe('AuthService', () => {
       expect(result).not.toHaveProperty('password'); // NO plaintext password
 
       // Verify password was hashed in DB call
-      const insertCall = mockDb.query.mock.calls[2];
+      const insertCall = mockDb.queryOne.mock.calls[2];
       expect(insertCall[0]).toContain('INSERT INTO users');
       const passwordHashArg = insertCall[1][2]; // password_hash is 3rd argument
       expect(passwordHashArg).not.toBe('SecurePass123!'); // NOT plaintext
@@ -85,7 +85,7 @@ describe('AuthService', () => {
         username: 'user1',
       };
 
-      mockDb.query.mockResolvedValueOnce({ id: 'existing-id' }); // User exists
+      mockDb.queryOne.mockResolvedValueOnce({ id: 'existing-id' }); // User exists
 
       // WHEN & THEN
       await expect(authService.register(registerData)).rejects.toThrow(
@@ -207,8 +207,8 @@ describe('AuthService', () => {
         username: 'taken_username',
       };
 
-      mockDb.query.mockResolvedValueOnce(null); // Email doesn't exist
-      mockDb.query.mockResolvedValueOnce({ id: 'existing-id' }); // Username exists
+      mockDb.queryOne.mockResolvedValueOnce(null); // Email doesn't exist
+      mockDb.queryOne.mockResolvedValueOnce({ id: 'existing-id' }); // Username exists
 
       // WHEN & THEN
       await expect(authService.register(registerData)).rejects.toThrow(
@@ -232,7 +232,7 @@ describe('AuthService', () => {
       const password = 'Password123!';
       const passwordHash = await bcrypt.hash(password, 12);
 
-      mockDb.query.mockResolvedValueOnce({
+      mockDb.queryOne.mockResolvedValueOnce({
         id: 'user-123',
         email,
         password_hash: passwordHash,
@@ -259,7 +259,7 @@ describe('AuthService', () => {
      */
     it('should reject invalid email', async () => {
       // GIVEN
-      mockDb.query.mockResolvedValueOnce(null); // User not found
+      mockDb.queryOne.mockResolvedValueOnce(null); // User not found
 
       // WHEN & THEN
       await expect(authService.login('notfound@example.com', 'Password123!')).rejects.toThrow(
@@ -280,7 +280,7 @@ describe('AuthService', () => {
       const correctPassword = 'CorrectPass123!';
       const passwordHash = await bcrypt.hash(correctPassword, 12);
 
-      mockDb.query.mockResolvedValueOnce({
+      mockDb.queryOne.mockResolvedValueOnce({
         id: 'user-123',
         email: 'user@example.com',
         password_hash: passwordHash,

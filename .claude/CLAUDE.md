@@ -1,5 +1,10 @@
 # CLAUDE.md: PCS Project Context for AI Agents
 
+> **⚠️ READ FIRST: [docs/AI_AGENT_CONTEXT.md](../docs/AI_AGENT_CONTEXT.md)** (verified 2026-12-23).
+> The rest of this file is the original September 2026 plan and is partly outdated. Notably, the tunnel is a
+> **built-in WebSocket relay** (not Sish). Earlier "100% complete" status claims elsewhere in the repo
+> are false. Current status: `CURRENT_PROJECT_STATUS.md`.
+
 This file provides complete context for Claude and other AI agents working on the PCS (Personal Cloud Storage) project.
 
 ## 🎯 Project Overview

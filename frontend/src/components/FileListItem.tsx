@@ -6,12 +6,12 @@ import {
   StyleSheet,
   Alert,
 } from 'react-native';
-import { formatFileSize, formatDate, getFileIcon } from '../utils/format';
-import { File } from '../services/file.service';
+import { formatFileSize, formatDate, getFileIcon, mimeTypeFor } from '../utils/format';
+import { Entry } from '../services/file.service';
 
 interface FileListItemProps {
-  file: File;
-  onDownload: (fileId: string) => void;
+  file: Entry;
+  onDownload: (fileName: string) => void;
 }
 
 export const FileListItem: React.FC<FileListItemProps> = ({
@@ -19,13 +19,7 @@ export const FileListItem: React.FC<FileListItemProps> = ({
   onDownload,
 }) => {
   const handleDownload = () => {
-    if (file.isProtected) {
-      Alert.alert(
-        'Password Protected',
-        'This file requires a password to download.'
-      );
-    }
-    onDownload(file.id);
+    onDownload(file.name);
   };
 
   const handleMore = () => {
@@ -35,11 +29,10 @@ export const FileListItem: React.FC<FileListItemProps> = ({
   return (
     <View style={styles.container}>
       <View style={styles.content}>
-        <Text style={styles.icon}>{getFileIcon(file.mimeType)}</Text>
+        <Text style={styles.icon}>{getFileIcon(mimeTypeFor(file.name))}</Text>
         <View style={styles.info}>
           <Text style={styles.name} numberOfLines={1}>
             {file.name}
-            {file.isProtected && ' 🔒'}
           </Text>
           <View style={styles.meta}>
             <Text style={styles.size}>{formatFileSize(file.size)}</Text>
@@ -50,7 +43,7 @@ export const FileListItem: React.FC<FileListItemProps> = ({
 
       <View style={styles.actions}>
         <TouchableOpacity
-          testID={`download-button-${file.id}`}
+          testID={`download-button-${file.name}`}
           onPress={handleDownload}
           style={styles.actionButton}
         >
@@ -58,7 +51,7 @@ export const FileListItem: React.FC<FileListItemProps> = ({
         </TouchableOpacity>
 
         <TouchableOpacity
-          testID={`more-button-${file.id}`}
+          testID={`more-button-${file.name}`}
           onPress={handleMore}
           style={styles.actionButton}
         >

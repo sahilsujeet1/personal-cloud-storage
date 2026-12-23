@@ -2,380 +2,151 @@
  * Device Controller
  * TDD Implementation: SPECS.md → Module 5 → Spec 5.2: Device Endpoints
  *
- * REST API endpoints for:
- * - Device registration initialization
- * - Device registration confirmation
- * - List devices
- * - Get device details
- * - Update device
- * - Delete device
- * - Record heartbeat
+ * Agent-facing (no user auth, rate limited):
+ * - POST /api/v1/devices/register-init     start pairing, returns code
+ * - POST /api/v1/devices/register-status   poll; returns device token once confirmed
+ *
+ * User-facing (JWT):
+ * - POST   /api/v1/devices/register-confirm   claim a device by its code
+ * - GET    /api/v1/devices
+ * - GET    /api/v1/devices/:deviceId
+ * - PUT    /api/v1/devices/:deviceId           rename
+ * - DELETE /api/v1/devices/:deviceId           soft delete + disconnect agent
+ * - POST   /api/v1/devices/:deviceId/unlock    device password → unlock token
  */
 
 import {
-  Controller,
-  Post,
-  Get,
-  Put,
-  Delete,
   Body,
-  Param,
+  Controller,
+  Delete,
+  Get,
   HttpCode,
   HttpStatus,
-  UseGuards,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
   Request,
-  BadRequestException,
-  ForbiddenException,
-  NotFoundException,
-  ConflictException,
+  UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { RateLimit } from '../../common/decorators/rate-limit.decorator';
+import { RateLimitInterceptor } from '../../common/interceptors/rate-limit.interceptor';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { DeviceRegistrationService } from './device-registration.service';
 import { DeviceService } from './device.service';
+import { toHttpException } from './device-errors';
 import {
-  InitializeRegistrationRequest,
-  InitializeRegistrationResponse,
   ConfirmRegistrationRequest,
   ConfirmRegistrationResponse,
+  DeleteDeviceResponse,
   GetDeviceResponse,
+  InitializeRegistrationRequest,
+  InitializeRegistrationResponse,
+  RegistrationStatusResponse,
+  UnlockDeviceResponse,
   UpdateDeviceRequest,
   UpdateDeviceResponse,
-  DeleteDeviceResponse,
-  RecordHeartbeatRequest,
-  RecordHeartbeatResponse,
-  DeviceNotFoundError,
-  ForbiddenError,
-  InvalidRegistrationCodeError,
-  RegistrationExpiredError,
-  DeviceAlreadyRegisteredError,
 } from './device.types';
 
-// Simple JWT guard (will be replaced with @nestjs/jwt in production)
-export class JwtGuard {
-  canActivate(): boolean {
-    return true;
-  }
-}
+const MINUTE = 60_000;
 
-@Controller('/api/v1/devices')
+@Controller('v1/devices')
+@UseInterceptors(RateLimitInterceptor)
 export class DeviceController {
   constructor(
     private deviceRegistrationService: DeviceRegistrationService,
     private deviceService: DeviceService
   ) {}
 
-  /**
-   * POST /api/v1/devices/register-init
-   * SPEC: SPECS.md → Module 5 → Spec 5.2
-   *
-   * Initialize device registration
-   * Returns 6-digit code and registration token
-   * Status: 200 OK
-   *
-   * @throws ValidationError (400) - Invalid device type or missing fields
-   * @throws DeviceAlreadyRegisteredError (409) - Device UUID already registered
-   */
   @Post('register-init')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(JwtGuard)
-  async initializeRegistration(
-    @Body() request: InitializeRegistrationRequest,
-    @Request() req: any
+  @RateLimit(10, MINUTE)
+  async registerInit(
+    @Body() request: InitializeRegistrationRequest
   ): Promise<InitializeRegistrationResponse> {
-    try {
-      // Validate request
-      if (!request.deviceName || !request.deviceType || !request.deviceUuid) {
-        throw new BadRequestException(
-          'deviceName, deviceType, and deviceUuid are required'
-        );
-      }
-
-      // Extract user ID from JWT (in production: from auth guard)
-      const userId = req.user?.id || 'test-user-id';
-
-      // Call registration service
-      const result = await this.deviceRegistrationService.initializeRegistration(
-        userId,
-        request
-      );
-
-      return result;
-    } catch (error) {
-      // Handle device already registered (409)
-      if (error instanceof DeviceAlreadyRegisteredError) {
-        throw new ConflictException({
-          error: error.message,
-          code: error.code,
-        });
-      }
-
-      // Handle validation errors (400)
-      if (error instanceof Error && error.message.includes('Invalid device type')) {
-        throw new BadRequestException({
-          error: error.message,
-          code: 'INVALID_DEVICE_TYPE',
-        });
-      }
-
-      throw error;
-    }
+    return this.handle(() => this.deviceRegistrationService.initializeRegistration(request ?? {}));
   }
 
-  /**
-   * POST /api/v1/devices/register-confirm
-   * SPEC: SPECS.md → Module 5 → Spec 5.2
-   *
-   * Confirm device registration with code
-   * Creates device record and tunnel configuration
-   * Status: 200 OK
-   *
-   * @throws InvalidRegistrationCodeError (400) - Invalid or expired code
-   * @throws RegistrationExpiredError (400) - Code older than 1 hour
-   */
+  @Post('register-status')
+  @HttpCode(HttpStatus.OK)
+  @RateLimit(60, MINUTE)
+  async registerStatus(
+    @Body() body: { registrationToken?: string }
+  ): Promise<RegistrationStatusResponse> {
+    return this.handle(() =>
+      this.deviceRegistrationService.getRegistrationStatus(body?.registrationToken || '')
+    );
+  }
+
   @Post('register-confirm')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(JwtGuard)
-  async confirmRegistration(
-    @Body() request: ConfirmRegistrationRequest,
-    @Request() req: any
+  @UseGuards(JwtAuthGuard)
+  @RateLimit(10, MINUTE)
+  async registerConfirm(
+    @Request() req: any,
+    @Body() request: ConfirmRegistrationRequest
   ): Promise<ConfirmRegistrationResponse> {
-    try {
-      // Validate request
-      if (!request.registrationCode) {
-        throw new BadRequestException('registrationCode is required');
-      }
-
-      // Extract user ID from JWT
-      const userId = req.user?.id || 'test-user-id';
-
-      // Call registration service
-      const result = await this.deviceRegistrationService.confirmRegistration(
-        userId,
-        request
-      );
-
-      return result;
-    } catch (error) {
-      // Handle invalid code (400)
-      if (error instanceof InvalidRegistrationCodeError) {
-        throw new BadRequestException({
-          error: error.message,
-          code: error.code,
-        });
-      }
-
-      // Handle expired code (400)
-      if (error instanceof RegistrationExpiredError) {
-        throw new BadRequestException({
-          error: error.message,
-          code: error.code,
-        });
-      }
-
-      throw error;
-    }
+    return this.handle(() =>
+      this.deviceRegistrationService.confirmRegistration(req.user.userId, request ?? {})
+    );
   }
 
-  /**
-   * GET /api/v1/devices
-   * SPEC: SPECS.md → Module 5 → Spec 5.2
-   *
-   * List all devices for authenticated user
-   * Returns devices sorted by lastSeenAt (newest first)
-   * Status: 200 OK
-   */
   @Get()
-  @HttpCode(HttpStatus.OK)
-  @UseGuards(JwtGuard)
-  async getDevices(@Request() req: any): Promise<{ devices: GetDeviceResponse[] }> {
-    try {
-      // Extract user ID from JWT
-      const userId = req.user?.id || 'test-user-id';
-
-      // Call device service
-      const devices = await this.deviceService.getDevices(userId);
-
-      return { devices };
-    } catch (error) {
-      throw error;
-    }
+  @UseGuards(JwtAuthGuard)
+  async getDevices(@Request() req: any): Promise<GetDeviceResponse[]> {
+    return this.handle(() => this.deviceService.getDevices(req.user.userId));
   }
 
-  /**
-   * GET /api/v1/devices/{deviceId}
-   * SPEC: SPECS.md → Module 5 → Spec 5.2
-   *
-   * Get single device details with drives
-   * Status: 200 OK
-   * Status: 403 Forbidden if device not owned by user
-   * Status: 404 Not Found if device doesn't exist
-   */
   @Get(':deviceId')
-  @HttpCode(HttpStatus.OK)
-  @UseGuards(JwtGuard)
+  @UseGuards(JwtAuthGuard)
   async getDevice(
-    @Param('deviceId') deviceId: string,
-    @Request() req: any
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string
   ): Promise<GetDeviceResponse> {
-    try {
-      // Extract user ID from JWT
-      const userId = req.user?.id || 'test-user-id';
-
-      // Call device service
-      const device = await this.deviceService.getDevice(userId, deviceId);
-
-      return device;
-    } catch (error) {
-      // Handle device not found (404)
-      if (error instanceof DeviceNotFoundError) {
-        throw new NotFoundException({
-          error: error.message,
-          code: error.code,
-        });
-      }
-
-      // Handle forbidden (403)
-      if (error instanceof ForbiddenError) {
-        throw new ForbiddenException({
-          error: error.message,
-          code: error.code,
-        });
-      }
-
-      throw error;
-    }
+    return this.handle(() => this.deviceService.getDevice(req.user.userId, deviceId));
   }
 
-  /**
-   * PUT /api/v1/devices/{deviceId}
-   * SPEC: SPECS.md → Module 5 → Spec 5.2 (implied)
-   *
-   * Update device (rename)
-   * Status: 200 OK
-   * Status: 403 Forbidden if not device owner
-   * Status: 404 Not Found if device doesn't exist
-   */
   @Put(':deviceId')
-  @HttpCode(HttpStatus.OK)
-  @UseGuards(JwtGuard)
+  @UseGuards(JwtAuthGuard)
   async updateDevice(
-    @Param('deviceId') deviceId: string,
-    @Body() request: UpdateDeviceRequest,
-    @Request() req: any
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() request: UpdateDeviceRequest
   ): Promise<UpdateDeviceResponse> {
-    try {
-      // Validate request
-      if (!request.name) {
-        throw new BadRequestException('name is required');
-      }
-
-      // Extract user ID from JWT
-      const userId = req.user?.id || 'test-user-id';
-
-      // Call device service
-      const device = await this.deviceService.updateDevice(userId, deviceId, request);
-
-      return device;
-    } catch (error) {
-      // Handle device not found (404)
-      if (error instanceof DeviceNotFoundError) {
-        throw new NotFoundException({
-          error: error.message,
-          code: error.code,
-        });
-      }
-
-      // Handle forbidden (403)
-      if (error instanceof ForbiddenError) {
-        throw new ForbiddenException({
-          error: error.message,
-          code: error.code,
-        });
-      }
-
-      throw error;
-    }
+    return this.handle(() =>
+      this.deviceService.updateDevice(req.user.userId, deviceId, request ?? {})
+    );
   }
 
-  /**
-   * DELETE /api/v1/devices/{deviceId}
-   * SPEC: SPECS.md → Module 5 → Spec 5.2 (implied)
-   *
-   * Delete device (soft delete)
-   * Status: 200 OK
-   * Status: 403 Forbidden if not device owner
-   * Status: 404 Not Found if device doesn't exist
-   */
   @Delete(':deviceId')
-  @HttpCode(HttpStatus.OK)
-  @UseGuards(JwtGuard)
+  @UseGuards(JwtAuthGuard)
   async deleteDevice(
-    @Param('deviceId') deviceId: string,
-    @Request() req: any
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string
   ): Promise<DeleteDeviceResponse> {
-    try {
-      // Extract user ID from JWT
-      const userId = req.user?.id || 'test-user-id';
-
-      // Call device service
-      const result = await this.deviceService.deleteDevice(userId, deviceId);
-
-      return result;
-    } catch (error) {
-      // Handle device not found (404)
-      if (error instanceof DeviceNotFoundError) {
-        throw new NotFoundException({
-          error: error.message,
-          code: error.code,
-        });
-      }
-
-      // Handle forbidden (403)
-      if (error instanceof ForbiddenError) {
-        throw new ForbiddenException({
-          error: error.message,
-          code: error.code,
-        });
-      }
-
-      throw error;
-    }
+    return this.handle(() => this.deviceService.deleteDevice(req.user.userId, deviceId));
   }
 
-  /**
-   * POST /api/v1/devices/{deviceId}/heartbeat
-   * SPEC: SPECS.md → Module 5 → Spec 5.2
-   *
-   * Record device heartbeat
-   * Updates device online/offline status
-   * Status: 200 OK
-   * Status: 404 Not Found if device doesn't exist
-   */
-  @Post(':deviceId/heartbeat')
+  @Post(':deviceId/unlock')
   @HttpCode(HttpStatus.OK)
-  async recordHeartbeat(
-    @Param('deviceId') deviceId: string,
-    @Body() request: RecordHeartbeatRequest
-  ): Promise<RecordHeartbeatResponse> {
+  @UseGuards(JwtAuthGuard)
+  @RateLimit(10, MINUTE)
+  async unlock(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() body: { password?: string }
+  ): Promise<UnlockDeviceResponse> {
+    return this.handle(() =>
+      this.deviceService.unlock(req.user.userId, deviceId, body?.password || '')
+    );
+  }
+
+  private async handle<T>(action: () => Promise<T>): Promise<T> {
     try {
-      // Validate request
-      if (!request.status || !['online', 'offline'].includes(request.status)) {
-        throw new BadRequestException('status must be "online" or "offline"');
-      }
-
-      // Call device service (no auth required for heartbeat from device)
-      const result = await this.deviceService.recordHeartbeat(deviceId, request);
-
-      return result;
+      return await action();
     } catch (error) {
-      // Handle device not found (404)
-      if (error instanceof DeviceNotFoundError) {
-        throw new NotFoundException({
-          error: error.message,
-          code: error.code,
-        });
-      }
-
-      throw error;
+      throw toHttpException(error);
     }
   }
 }

@@ -9,7 +9,8 @@ import {
   NestInterceptor,
   ExecutionContext,
   CallHandler,
-  TooManyRequestsException,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { Reflector } from '@nestjs/core';
@@ -34,7 +35,7 @@ export class RateLimitInterceptor implements NestInterceptor {
           this.requestCounts.delete(key);
         }
       }
-    }, 60000);
+    }, 60000).unref();
   }
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
@@ -60,7 +61,9 @@ export class RateLimitInterceptor implements NestInterceptor {
 
     // Get or create rate limit entry for this client
     const now = Date.now();
-    let entry = this.requestCounts.get(clientIp);
+    // Each endpoint has its own budget per client
+    const key = `${context.getClass().name}.${context.getHandler().name}:${clientIp}`;
+    let entry = this.requestCounts.get(key);
 
     // Reset if window has expired
     if (!entry || entry.resetTime < now) {
@@ -68,14 +71,15 @@ export class RateLimitInterceptor implements NestInterceptor {
         count: 0,
         resetTime: now + rateLimitConfig.windowMs,
       };
-      this.requestCounts.set(clientIp, entry);
+      this.requestCounts.set(key, entry);
     }
 
     // Check if limit exceeded
     if (entry.count >= rateLimitConfig.limit) {
       const resetIn = Math.ceil((entry.resetTime - now) / 1000);
-      throw new TooManyRequestsException(
-        `Too many requests. Please try again in ${resetIn} seconds.`
+      throw new HttpException(
+        `Too many requests. Please try again in ${resetIn} seconds.`,
+        HttpStatus.TOO_MANY_REQUESTS
       );
     }
 

@@ -1,0 +1,228 @@
+/**
+ * RelayAgent — keeps an outbound WebSocket to the backend relay open and
+ * answers file requests from it. Outbound-only, so it works behind NAT
+ * without port forwarding.
+ *
+ * Events: 'connected', 'disconnected', 'unauthorized' (token revoked), 'error'
+ */
+
+import { EventEmitter } from 'events';
+import { Readable } from 'stream';
+import WebSocket from 'ws';
+import { FsHandler } from './fs-handler';
+import { PathError } from './safe-path';
+import { AgentMessage, ByteRange, RelayError, ServerMessage } from './relay.protocol';
+
+const MIN_BACKOFF_MS = 1_000;
+const MAX_BACKOFF_MS = 60_000;
+const SOCKET_HIGH_WATER = 8 * 1024 * 1024; // pause disk reads above this
+const SOCKET_LOW_WATER = 1 * 1024 * 1024;
+const DRAIN_POLL_MS = 20;
+
+interface ActiveRead {
+  stream: Readable;
+  serverPaused: boolean; // server asked us to wait (slow HTTP client)
+  socketPaused: boolean; // our own send buffer is full
+}
+
+export class RelayAgent extends EventEmitter {
+  private ws?: WebSocket;
+  private reads = new Map<string, ActiveRead>();
+  private backoffMs = MIN_BACKOFF_MS;
+  private reconnectTimer?: NodeJS.Timeout;
+  private drainTimer?: NodeJS.Timeout;
+  private stopped = false;
+
+  constructor(
+    private readonly relayUrl: string,
+    private readonly deviceToken: string,
+    private readonly fsHandler: FsHandler
+  ) {
+    super();
+  }
+
+  start(): void {
+    this.stopped = false;
+    this.connect();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    clearTimeout(this.reconnectTimer);
+    clearInterval(this.drainTimer);
+    this.abortAllReads();
+    this.ws?.close(1000, 'Agent shutting down');
+  }
+
+  get connected(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  private connect(): void {
+    const ws = new WebSocket(this.relayUrl, {
+      headers: { Authorization: `Bearer ${this.deviceToken}` },
+      perMessageDeflate: false, // most media is already compressed
+    });
+    this.ws = ws;
+
+    ws.on('open', () => {
+      this.backoffMs = MIN_BACKOFF_MS;
+      this.emit('connected');
+    });
+
+    ws.on('message', (data, isBinary) => {
+      if (!isBinary) this.onControl(data.toString());
+    });
+
+    ws.on('unexpected-response', (_req, res) => {
+      if (res.statusCode === 401) {
+        this.stopped = true; // device deleted or token invalid — retrying won't help
+        this.emit('unauthorized');
+      } else {
+        this.emit('error', new Error(`Relay refused connection: HTTP ${res.statusCode}`));
+      }
+      ws.terminate();
+    });
+
+    ws.on('error', (error) => this.emit('error', error));
+
+    ws.on('close', (code) => {
+      this.abortAllReads();
+      if (this.ws === ws) this.ws = undefined;
+      this.emit('disconnected', code);
+      if (code === 4001) {
+        this.stopped = true; // device removed by its owner
+        this.emit('unauthorized');
+      }
+      this.scheduleReconnect();
+    });
+  }
+
+  private scheduleReconnect(): void {
+    if (this.stopped) return;
+    const jitter = Math.random() * 0.3 * this.backoffMs;
+    this.reconnectTimer = setTimeout(() => this.connect(), this.backoffMs + jitter);
+    this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
+  }
+
+  private onControl(raw: string): void {
+    let message: ServerMessage;
+    try {
+      message = JSON.parse(raw);
+    } catch {
+      return;
+    }
+
+    switch (message.t) {
+      case 'req':
+        void this.handleRequest(message);
+        return;
+      case 'cancel': {
+        const read = this.reads.get(message.id);
+        if (read) {
+          this.reads.delete(message.id);
+          read.stream.destroy();
+        }
+        return;
+      }
+      case 'pause':
+      case 'resume': {
+        const read = this.reads.get(message.id);
+        if (read) {
+          read.serverPaused = message.t === 'pause';
+          this.applyFlow(read);
+        }
+        return;
+      }
+    }
+  }
+
+  private async handleRequest(message: Extract<ServerMessage, { t: 'req' }>): Promise<void> {
+    const { id } = message;
+    try {
+      switch (message.op) {
+        case 'drives':
+          return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.drives() });
+        case 'list':
+          return this.send({
+            t: 'res', id, ok: true,
+            data: await this.fsHandler.list(message.root, message.path),
+          });
+        case 'read':
+          return await this.startRead(id, message.root, message.path, message.range);
+        default:
+          return this.send({ t: 'res', id, ok: false, error: { code: 'BAD_REQUEST', message: 'Unknown operation' } });
+      }
+    } catch (error) {
+      this.send({ t: 'res', id, ok: false, error: toRelayError(error) });
+    }
+  }
+
+  private async startRead(id: string, root: string, path: string, range?: ByteRange): Promise<void> {
+    const { meta, stream } = await this.fsHandler.read(root, path, range);
+    const read: ActiveRead = { stream, serverPaused: false, socketPaused: false };
+    this.reads.set(id, read);
+    this.send({ t: 'res', id, ok: true, data: meta });
+
+    const prefix = Buffer.from(id, 'ascii');
+    stream.on('data', (chunk) => {
+      if (!this.connected) return;
+      this.ws!.send(Buffer.concat([prefix, chunk as Buffer]));
+      if (this.ws!.bufferedAmount > SOCKET_HIGH_WATER) {
+        read.socketPaused = true;
+        this.applyFlow(read);
+        this.watchDrain();
+      }
+    });
+    stream.on('end', () => {
+      if (this.reads.delete(id)) this.send({ t: 'end', id });
+    });
+    stream.on('error', (error) => {
+      if (this.reads.delete(id)) this.send({ t: 'err', id, error: toRelayError(error) });
+    });
+  }
+
+  private applyFlow(read: ActiveRead): void {
+    if (read.serverPaused || read.socketPaused) read.stream.pause();
+    else read.stream.resume();
+  }
+
+  /** Resume socket-paused reads once the send buffer drains. */
+  private watchDrain(): void {
+    if (this.drainTimer) return;
+    this.drainTimer = setInterval(() => {
+      if (!this.connected || this.ws!.bufferedAmount < SOCKET_LOW_WATER) {
+        clearInterval(this.drainTimer);
+        this.drainTimer = undefined;
+        for (const read of this.reads.values()) {
+          if (read.socketPaused) {
+            read.socketPaused = false;
+            this.applyFlow(read);
+          }
+        }
+      }
+    }, DRAIN_POLL_MS);
+  }
+
+  private abortAllReads(): void {
+    for (const read of this.reads.values()) read.stream.destroy();
+    this.reads.clear();
+  }
+
+  private send(message: AgentMessage): void {
+    if (this.connected) this.ws!.send(JSON.stringify(message));
+  }
+}
+
+function toRelayError(error: unknown): RelayError {
+  if (error instanceof PathError) {
+    return { code: error.code, message: error.message };
+  }
+  const code = (error as NodeJS.ErrnoException)?.code;
+  if (code === 'ENOENT') return { code: 'NOT_FOUND', message: 'File or folder not found' };
+  if (code === 'EACCES' || code === 'EPERM') return { code: 'FORBIDDEN_PATH', message: 'Permission denied on this computer' };
+  if (code === 'ENOTDIR') return { code: 'NOT_A_DIRECTORY', message: 'Not a folder' };
+  if (code === 'EISDIR') return { code: 'NOT_A_FILE', message: 'Not a file' };
+  // Don't leak local paths or stack traces to the network
+  return { code: 'INTERNAL', message: 'The device could not complete the request' };
+}
