@@ -15,6 +15,8 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import request from 'supertest';
 import { AuthController } from '../../src/modules/auth/auth.controller';
 import { AuthService, RegisterRequest, LoginRequest } from '../../src/modules/auth/auth.service';
+import { signToken } from '../../src/modules/auth/tokens';
+import { RateLimitInterceptor } from '../../src/common/interceptors/rate-limit.interceptor';
 
 describe('AuthController (Integration Tests)', () => {
   let app: INestApplication;
@@ -38,6 +40,7 @@ describe('AuthController (Integration Tests)', () => {
       logout: jest.fn(),
       refreshAccessToken: jest.fn(),
       verifyToken: jest.fn(),
+      getUser: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -48,9 +51,14 @@ describe('AuthController (Integration Tests)', () => {
           useValue: mockAuthService,
         },
       ],
-    }).compile();
+    })
+      // Functional tests send more requests than the limits allow; limits are tested separately
+      .overrideInterceptor(RateLimitInterceptor)
+      .useValue({ intercept: (_ctx: unknown, next: { handle: () => unknown }) => next.handle() })
+      .compile();
 
     app = module.createNestApplication();
+    app.setGlobalPrefix('api');
     app.useGlobalPipes(new ValidationPipe());
     await app.init();
 
@@ -296,6 +304,8 @@ describe('AuthController (Integration Tests)', () => {
       expect(response.status).toBe(200);
       expect(response.body).toHaveProperty('token');
       expect(response.body).toHaveProperty('expiresIn');
+      // Only refresh-type tokens are accepted here
+      expect(authService.verifyToken).toHaveBeenLastCalledWith('valid-refresh-token', 'refresh');
     });
 
     it('should return 401 with invalid refresh token', async () => {
@@ -320,10 +330,7 @@ describe('AuthController (Integration Tests)', () => {
   describe('POST /api/v1/auth/logout', () => {
     it('should return success response (SPEC 5.1)', async () => {
       // GIVEN: a logout request with valid token
-      const token = 'valid-jwt-token';
-
-      // Mock service response
-      authService.verifyToken.mockResolvedValueOnce({ sub: 'uuid-123' });
+      const token = signToken({ sub: 'uuid-123', type: 'access' }, 60);
 
       // WHEN: POST /api/v1/auth/logout called with authorization header
       const response = await request(app.getHttpServer())
@@ -346,14 +353,24 @@ describe('AuthController (Integration Tests)', () => {
       expect(response.status).toBeGreaterThanOrEqual(400);
     });
 
+    it('should return 401 for a forged token', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/api/v1/auth/me')
+        .set('Authorization', 'Bearer valid-jwt-token');
+
+      expect(response.status).toBe(401);
+    });
+
     it('should return current user with valid token', async () => {
       // GIVEN: valid JWT token
-      const token = 'valid-jwt-token';
+      const token = signToken({ sub: 'uuid-123', type: 'access' }, 60);
 
       // Mock service response
-      authService.verifyToken.mockResolvedValueOnce({
-        sub: 'uuid-123',
+      authService.getUser.mockResolvedValueOnce({
+        userId: 'uuid-123',
         email: validUser.email,
+        username: validUser.username,
+        createdAt: new Date(),
       });
 
       // WHEN: GET /api/v1/auth/me called with valid token
@@ -363,6 +380,8 @@ describe('AuthController (Integration Tests)', () => {
 
       // THEN: Status 200 OK with user info
       expect(response.status).toBe(200);
+      expect(response.body.email).toBe(validUser.email);
+      expect(authService.getUser).toHaveBeenCalledWith('uuid-123');
     });
   });
 });

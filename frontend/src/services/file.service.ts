@@ -1,39 +1,28 @@
-import axios, { AxiosInstance } from 'axios';
+import { Platform } from 'react-native';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import { api, API_URL } from './api';
+import { deviceService } from './device.service';
+import { mimeTypeFor } from '../utils/format';
 
 export interface Drive {
   id: string;
   name: string;
-  size: number;
-  freeSpace: number;
+  totalBytes: number;
+  freeBytes: number;
 }
 
-export interface Folder {
-  id: string;
+export interface Entry {
   name: string;
-  parentId: string | null;
-  createdAt: string;
-  modifiedAt: string;
-  isProtected: boolean;
-}
-
-export interface File {
-  id: string;
-  name: string;
+  type: 'file' | 'dir';
   size: number;
-  mimeType: string;
   modifiedAt: string;
-  isProtected: boolean;
-  parentId: string;
 }
 
-export interface FolderContents {
-  folders: Folder[];
-  files: File[];
-}
-
-export interface VerifyPasswordResponse {
-  verified: boolean;
-  token?: string;
+export interface Listing {
+  path: string;
+  entries: Entry[];
+  truncated: boolean;
 }
 
 export interface DownloadProgress {
@@ -42,72 +31,141 @@ export interface DownloadProgress {
   totalBytes: number;
 }
 
-class FileService {
-  private api: AxiosInstance;
+interface CachedLink {
+  url: string;
+  expiresAt: number;
+}
 
-  constructor(api: AxiosInstance) {
-    this.api = api;
-  }
+// Reuse a signed link until it is this close to expiring
+const LINK_REUSE_MARGIN_MS = 10 * 60 * 1000;
+
+/** Join remote path segments ("Photos", "2026") into "Photos/2026". */
+export function joinPath(segments: string[]): string {
+  return segments.join('/');
+}
+
+function fileNameOf(path: string): string {
+  return path.split('/').filter(Boolean).pop() || 'file';
+}
+
+class FileService {
+  private links = new Map<string, CachedLink>();
 
   async getDrives(deviceId: string): Promise<Drive[]> {
-    const response = await this.api.get<{ drives: Drive[] }>(
-      `/api/v1/devices/${deviceId}/drives`
-    );
+    const response = await api.get<{ drives: Drive[] }>(`/v1/devices/${deviceId}/drives`, {
+      headers: deviceService.unlockHeaders(deviceId),
+    });
     return response.data.drives;
   }
 
-  async getFolders(folderId: string): Promise<FolderContents> {
-    const response = await this.api.get<FolderContents>(
-      `/api/v1/folders/${folderId}/folders`
-    );
+  async list(deviceId: string, root: string, path: string): Promise<Listing> {
+    const response = await api.get<Listing>(`/v1/devices/${deviceId}/files`, {
+      params: { root, path },
+      headers: deviceService.unlockHeaders(deviceId),
+    });
     return response.data;
   }
 
-  async verifyPassword(
-    fileId: string,
-    password: string
-  ): Promise<VerifyPasswordResponse> {
-    const response = await this.api.post<VerifyPasswordResponse>(
-      `/api/v1/files/${fileId}/verify-password`,
-      { password }
-    );
-    return response.data;
-  }
-
-  async downloadFile(
-    fileId: string,
-    token?: string,
-    onProgress?: (progress: DownloadProgress) => void
-  ): Promise<void> {
-    const params = new URLSearchParams();
-    if (token) {
-      params.append('token', token);
+  /**
+   * Signed, time-limited URL for one file. Works without auth headers, so it
+   * can be handed to video/audio players, <Image>, PDF viewers and downloads.
+   * Supports HTTP Range, which makes media seekable (streaming).
+   */
+  async getStreamUrl(deviceId: string, root: string, path: string): Promise<string> {
+    const key = `${deviceId}\n${root}\n${path}`;
+    const cached = this.links.get(key);
+    if (cached && cached.expiresAt - Date.now() > LINK_REUSE_MARGIN_MS) {
+      return cached.url;
     }
 
-    const response = await this.api.get(
-      `/api/v1/files/${fileId}/download${params.toString() ? `?${params.toString()}` : ''}`,
-      {
-        responseType: 'blob',
-        onDownloadProgress: (progressEvent) => {
-          if (onProgress && progressEvent.total) {
-            const percent = Math.round(
-              (progressEvent.loaded / progressEvent.total) * 100
-            );
-            onProgress({
-              percent,
-              bytesDownloaded: progressEvent.loaded,
-              totalBytes: progressEvent.total,
-            });
-          }
-        },
-      }
+    const response = await api.post<{ url: string; expiresIn: number }>(
+      `/v1/devices/${deviceId}/files/link`,
+      { root, path },
+      { headers: deviceService.unlockHeaders(deviceId) }
     );
+    const url = `${API_URL}${response.data.url}`;
+    this.links.set(key, { url, expiresAt: Date.now() + response.data.expiresIn * 1000 });
+    return url;
+  }
 
-    // Save file (platform-specific - handled by caller)
-    return response.data;
+  /**
+   * Save a file to the user's device.
+   * - Web: the browser's own downloader (streams to disk, shows its own progress)
+   * - Android/iOS: downloads to app storage, then opens the share sheet so the
+   *   user can save it to Files or open it in any installed app
+   */
+  async download(
+    deviceId: string,
+    root: string,
+    path: string,
+    onProgress?: (progress: DownloadProgress) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const url = `${await this.getStreamUrl(deviceId, root, path)}?download=1`;
+
+    if (Platform.OS === 'web') {
+      const link = document.createElement('a');
+      link.href = url;
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      return;
+    }
+
+    await this.saveAndShare(url, fileNameOf(path), onProgress, signal);
+  }
+
+  /**
+   * Open a file in another app (formats the app can't preview).
+   * - Web: a new browser tab (the browser displays or downloads it)
+   * - Android/iOS: share sheet with "Open in…" / "Save to Files"
+   */
+  async openExternally(
+    deviceId: string,
+    root: string,
+    path: string,
+    onProgress?: (progress: DownloadProgress) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const url = await this.getStreamUrl(deviceId, root, path);
+    if (Platform.OS === 'web') {
+      window.open(url, '_blank', 'noopener');
+      return;
+    }
+    await this.saveAndShare(url, fileNameOf(path), onProgress, signal);
+  }
+
+  private async saveAndShare(
+    url: string,
+    name: string,
+    onProgress?: (progress: DownloadProgress) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const target = `${FileSystem.cacheDirectory}${name.replace(/[\\/:*?"<>|]/g, '_')}`;
+    const task = FileSystem.createDownloadResumable(url, target, {}, (p) => {
+      if (onProgress && p.totalBytesExpectedToWrite > 0) {
+        onProgress({
+          percent: Math.round((p.totalBytesWritten / p.totalBytesExpectedToWrite) * 100),
+          bytesDownloaded: p.totalBytesWritten,
+          totalBytes: p.totalBytesExpectedToWrite,
+        });
+      }
+    });
+    signal?.addEventListener('abort', () => {
+      void task.pauseAsync().catch(() => {});
+    });
+
+    const result = await task.downloadAsync();
+    if (!result || signal?.aborted) return;
+    if (result.status >= 400) {
+      throw new Error(`Download failed (HTTP ${result.status})`);
+    }
+
+    if (await Sharing.isAvailableAsync()) {
+      await Sharing.shareAsync(result.uri, { mimeType: mimeTypeFor(name), dialogTitle: name });
+    }
   }
 }
 
-export const fileService = new FileService(axios.create({
-  baseURL: process.env.REACT_APP_API_URL || 'http://localhost:3000',
-}));
+export const fileService = new FileService();

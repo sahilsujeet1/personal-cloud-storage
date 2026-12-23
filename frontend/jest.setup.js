@@ -1,14 +1,14 @@
-// require('@testing-library/jest-native/extend-expect');
-
 jest.mock('@react-navigation/native', () => ({
   useNavigation: jest.fn(() => ({
     navigate: jest.fn(),
     reset: jest.fn(),
     goBack: jest.fn(),
+    setOptions: jest.fn(),
   })),
   useRoute: jest.fn(() => ({
     params: {},
   })),
+  useFocusEffect: jest.fn(),
 }));
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -18,13 +18,40 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   clear: jest.fn(),
 }));
 
-jest.mock('socket.io-client', () => ({
-  io: jest.fn(() => ({
-    on: jest.fn(),
-    off: jest.fn(),
-    emit: jest.fn(),
-    disconnect: jest.fn(),
-  })),
+// Native modules: replaced with light stand-ins so screens render under Jest
+jest.mock('expo-av', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return {
+    Video: (props) => React.createElement(View, { testID: 'expo-av-video', ...props }),
+    ResizeMode: { CONTAIN: 'contain' },
+    Audio: { setAudioModeAsync: jest.fn(() => Promise.resolve()) },
+  };
+});
+
+jest.mock('react-native-webview', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return { WebView: (props) => React.createElement(View, props) };
+});
+
+jest.mock('expo-file-system', () => ({
+  cacheDirectory: 'file:///cache/',
+  createDownloadResumable: jest.fn(),
 }));
 
-global.fetch = jest.fn();
+jest.mock('expo-sharing', () => ({
+  isAvailableAsync: jest.fn(() => Promise.resolve(true)),
+  shareAsync: jest.fn(() => Promise.resolve()),
+}));
+
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+
+// Icon fonts can't load under Jest; render the icon name as text instead
+jest.mock('@expo/vector-icons', () => {
+  const React = require('react');
+  const { Text } = require('react-native');
+  const Icon = ({ name, ...props }) => React.createElement(Text, { ...props, accessibilityLabel: props.accessibilityLabel }, `[${name}]`);
+  Icon.glyphMap = {};
+  return { Ionicons: Icon };
+});

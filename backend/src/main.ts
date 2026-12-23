@@ -4,12 +4,17 @@
  * Security: CORS, helmet, validation, rate limiting
  */
 
+import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
+import { assertJwtSecretConfigured } from './modules/auth/tokens';
 
 async function bootstrap() {
+  assertJwtSecretConfigured(); // fail fast instead of signing with a default secret
+
   const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks();
 
   // Enable validation on all routes
   app.useGlobalPipes(
@@ -21,12 +26,16 @@ async function bootstrap() {
   );
 
   // Configure CORS with specific origins
-  const corsOrigin = process.env.FRONTEND_URL || 'http://localhost:3000';
+  const corsOrigin = (process.env.CORS_ORIGIN || process.env.FRONTEND_URL || 'http://localhost:19006')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
   app.enableCors({
     origin: corsOrigin,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'X-Device-Unlock'],
+    exposedHeaders: ['Content-Length', 'Content-Range', 'Content-Disposition', 'Accept-Ranges'],
     maxAge: 3600, // 1 hour pre-flight cache
   });
 
@@ -39,7 +48,8 @@ async function bootstrap() {
 
   await app.listen(port);
   console.log(`🚀 Backend API running on http://localhost:${port} (${nodeEnv})`);
-  console.log(`📍 CORS Origin: ${corsOrigin}`);
+  console.log(`📍 CORS Origin: ${corsOrigin.join(', ')}`);
+  console.log(`🔌 Agent relay: ws://localhost:${port}/api/v1/relay`);
 }
 
 bootstrap().catch((error) => {
