@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { fileService, Drive, Entry, joinPath } from '../services/file.service';
+import { fileService, Drive, Entry, joinPath, PropertiesResult } from '../services/file.service';
 import { deviceService } from '../services/device.service';
 import { errorCode, errorMessage } from '../services/api';
 import { BreadcrumbNav, BreadcrumbItem } from '../components/BreadcrumbNav';
@@ -29,6 +29,11 @@ import { LayoutSwitcher } from '../components/LayoutSwitcher';
 import { FileTile } from '../components/FileTile';
 import { useFileLayout } from '../state/preferences';
 import { fileKind } from '../utils/fileKind';
+import { confirmAction } from '../utils/confirm';
+import { SelectionBar, SelectionAction } from '../components/SelectionBar';
+import { TextPromptModal } from '../components/TextPromptModal';
+import { DestinationPickerModal, Destination } from '../components/DestinationPickerModal';
+import { PropertiesModal } from '../components/PropertiesModal';
 import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
 
 /**
@@ -226,6 +231,185 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     }, [])
   );
 
+  // ---- Selection & file operations ------------------------------------------
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [prompt, setPrompt] = useState<null | { kind: 'rename' | 'mkdir'; initial: string }>(null);
+  const [promptBusy, setPromptBusy] = useState(false);
+  const [promptError, setPromptError] = useState<string | null>(null);
+  const [destinationMode, setDestinationMode] = useState<null | 'copy' | 'move'>(null);
+  const [properties, setProperties] = useState<{
+    visible: boolean;
+    loading: boolean;
+    result: PropertiesResult | null;
+    error: string | null;
+  }>({ visible: false, loading: false, result: null, error: null });
+  const [status, setStatus] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(null);
+
+  const clearSelection = useCallback(() => {
+    setSelected(new Set());
+    setSelectionMode(false);
+  }, []);
+
+  // Opening another folder clears the selection
+  useEffect(() => {
+    clearSelection();
+  }, [drive, segments, clearSelection]);
+
+  // Status messages fade after a few seconds (not while an operation is running)
+  useEffect(() => {
+    if (!status || status.tone === 'info') return undefined;
+    const timer = setTimeout(() => setStatus(null), 4000);
+    return () => clearTimeout(timer);
+  }, [status]);
+
+  // Web: Esc clears the selection, Ctrl/Cmd+A selects everything
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !drive) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA'].includes(target.tagName)) return;
+      if (event.key === 'Escape' && selectionMode) {
+        clearSelection();
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && entries.length > 0) {
+        event.preventDefault();
+        setSelectionMode(true);
+        setSelected(new Set(entries.map((e) => e.name)));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drive, selectionMode, entries, clearSelection]);
+
+  const folderPrefix = segments.length ? `${joinPath(segments)}/` : '';
+  const selectedEntries = entries.filter((e) => selected.has(e.name)); // keeps folder order
+  const selectedPaths = selectedEntries.map((e) => folderPrefix + e.name);
+  const locationLabel = drive ? [drive.name, ...segments].join(' › ') : '';
+
+  const startSelection = (name?: string) => {
+    setSelectionMode(true);
+    setSelected(new Set(name ? [name] : []));
+  };
+
+  const toggle = (name: string) => {
+    const next = new Set(selected);
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    setSelected(next);
+    if (next.size === 0) setSelectionMode(false);
+  };
+
+  const runOperation = async <T,>(work: () => Promise<T>, success: (result: T) => string) => {
+    setStatus({ tone: 'info', text: 'Working on this computer…' });
+    try {
+      const result = await work();
+      setStatus({ tone: 'success', text: success(result) });
+      clearSelection();
+      setRefreshing(true);
+      await load(drive, segments);
+    } catch (err) {
+      setStatus({ tone: 'error', text: errorMessage(err, 'The operation failed') });
+    }
+  };
+
+  const plural = (n: number, word: string) => `${n} ${word}${n !== 1 ? 's' : ''}`;
+
+  const handleDownloadSelected = () => {
+    if (!drive) return;
+    const selectedFiles = selectedEntries.filter((e) => e.type === 'file');
+    if (selectedFiles.length === 0) {
+      setStatus({ tone: 'error', text: 'Folders can’t be downloaded yet. Select files instead.' });
+      return;
+    }
+    selectedFiles.forEach((f) => download(drive.id, folderPrefix + f.name, f.size));
+    const skipped = selectedEntries.length - selectedFiles.length;
+    setStatus({
+      tone: 'success',
+      text: `Downloading ${plural(selectedFiles.length, 'file')}${skipped ? ` (${plural(skipped, 'folder')} skipped)` : ''}`,
+    });
+  };
+
+  const handleDeleteSelected = () => {
+    if (!drive) return;
+    const names = selectedEntries.map((e) => e.name);
+    const preview = names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
+    confirmAction(
+      `Delete ${plural(names.length, 'item')}?`,
+      `${preview} will be permanently deleted from ${deviceName}. This can’t be undone.`,
+      'Delete',
+      () =>
+        runOperation(
+          () => fileService.deleteItems(deviceId, drive.id, selectedPaths),
+          (r) => `Deleted ${plural(r.deleted, 'item')}`
+        )
+    );
+  };
+
+  const handlePickDestination = (destination: Destination) => {
+    if (!drive || !destinationMode) return;
+    const mode = destinationMode;
+    setDestinationMode(null);
+    runOperation(
+      () =>
+        mode === 'copy'
+          ? fileService.copyItems(deviceId, drive.id, selectedPaths, destination.root, destination.path)
+          : fileService.moveItems(deviceId, drive.id, selectedPaths, destination.root, destination.path),
+      (r) => `${mode === 'copy' ? 'Copied' : 'Moved'} ${plural(r.names.length, 'item')} to ${destination.label}`
+    );
+  };
+
+  const handleProperties = async () => {
+    if (!drive) return;
+    setProperties({ visible: true, loading: true, result: null, error: null });
+    try {
+      const result = await fileService.getProperties(deviceId, drive.id, selectedPaths);
+      setProperties({ visible: true, loading: false, result, error: null });
+    } catch (err) {
+      setProperties({ visible: true, loading: false, result: null, error: errorMessage(err, 'Could not read properties') });
+    }
+  };
+
+  const handlePromptSubmit = async (value: string) => {
+    if (!drive || !prompt) return;
+    setPromptBusy(true);
+    setPromptError(null);
+    try {
+      if (prompt.kind === 'rename') {
+        const result = await fileService.rename(deviceId, drive.id, selectedPaths[0], value);
+        setStatus({ tone: 'success', text: `Renamed to ${result.name}` });
+      } else {
+        const result = await fileService.createFolder(deviceId, drive.id, joinPath(segments), value);
+        setStatus({ tone: 'success', text: `Created folder ${result.name}` });
+      }
+      setPrompt(null);
+      clearSelection();
+      setRefreshing(true);
+      await load(drive, segments);
+    } catch (err) {
+      setPromptError(errorMessage(err, 'That didn’t work. Try another name.'));
+    } finally {
+      setPromptBusy(false);
+    }
+  };
+
+  const selectionActions: SelectionAction[] = [
+    { key: 'download', label: 'Download', icon: 'download-outline', onPress: handleDownloadSelected, disabled: selected.size === 0 },
+    { key: 'copy', label: 'Copy to', icon: 'copy-outline', onPress: () => setDestinationMode('copy'), disabled: selected.size === 0 },
+    { key: 'move', label: 'Move to', icon: 'arrow-redo-outline', onPress: () => setDestinationMode('move'), disabled: selected.size === 0 },
+    {
+      key: 'rename',
+      label: 'Rename',
+      icon: 'create-outline',
+      onPress: () => {
+        setPromptError(null);
+        setPrompt({ kind: 'rename', initial: selectedEntries[0]?.name || '' });
+      },
+      disabled: selected.size !== 1,
+    },
+    { key: 'properties', label: 'Properties', icon: 'information-circle-outline', onPress: handleProperties, disabled: selected.size === 0 },
+    { key: 'delete', label: 'Delete', icon: 'trash-outline', onPress: handleDeleteSelected, disabled: selected.size === 0, danger: true },
+  ];
+
   const handleRefresh = () => {
     setRefreshing(true);
     load(drive, segments);
@@ -289,21 +473,45 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     );
   };
 
+  // In selection mode a tap toggles; a long-press starts selecting
+  const pressItem = (entry: Entry) => {
+    if (selectionMode) toggle(entry.name);
+    else if (entry.type === 'dir') openFolder(entry.name);
+    else handleOpenFile(entry.name);
+  };
+  const longPressItem = (entry: Entry) => (selectionMode ? toggle(entry.name) : startSelection(entry.name));
+
   const renderTile = ({ item }: { item: Entry }) => (
     <FileTile
       entry={item}
       variant={layout === 'thumbnails' ? 'thumbnails' : 'icons'}
       width={tileWidth}
       thumbnailUrl={thumbnails[item.name]}
-      onPress={(entry) => (entry.type === 'dir' ? openFolder(entry.name) : handleOpenFile(entry.name))}
+      onPress={pressItem}
+      onLongPress={longPressItem}
+      selectionMode={selectionMode}
+      selected={selected.has(item.name)}
     />
   );
 
   const renderEntry = ({ item }: { item: Entry }) =>
     item.type === 'dir' ? (
-      <FolderItem folder={item} onPress={openFolder} />
+      <FolderItem
+        folder={item}
+        onPress={() => pressItem(item)}
+        onLongPress={() => longPressItem(item)}
+        selectionMode={selectionMode}
+        selected={selected.has(item.name)}
+      />
     ) : (
-      <FileListItem file={item} onOpen={handleOpenFile} onDownload={handleDownload} />
+      <FileListItem
+        file={item}
+        onOpen={() => pressItem(item)}
+        onLongPress={() => longPressItem(item)}
+        onDownload={handleDownload}
+        selectionMode={selectionMode}
+        selected={selected.has(item.name)}
+      />
     );
 
   const isEmpty = drive ? entries.length === 0 : drives.length === 0;
@@ -410,21 +618,163 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         </View>
       )}
       {drive && <BreadcrumbNav items={breadcrumb} onNavigate={handleBreadcrumb} />}
-      {drive && !error && (
+      {drive && !error && selectionMode && (
+        <SelectionBar
+          count={selected.size}
+          total={entries.length}
+          onClose={clearSelection}
+          onSelectAll={() => setSelected(new Set(entries.map((e) => e.name)))}
+          actions={selectionActions}
+        />
+      )}
+      {drive && !error && !selectionMode && (
         <View style={styles.toolbar}>
           <Text style={styles.summary} numberOfLines={1}>
             {loading ? '' : summary}
           </Text>
+          <ToolbarButton
+            icon="add-circle-outline"
+            label="New folder"
+            compact={windowWidth < 640}
+            onPress={() => {
+              setPromptError(null);
+              setPrompt({ kind: 'mkdir', initial: '' });
+            }}
+            testID="new-folder-button"
+          />
+          <ToolbarButton
+            icon="checkmark-circle-outline"
+            label="Select"
+            compact={windowWidth < 640}
+            onPress={() => startSelection()}
+            disabled={entries.length === 0}
+            testID="select-button"
+          />
           <LayoutSwitcher value={layout} onChange={setLayout} />
+        </View>
+      )}
+      {status && (
+        <View
+          style={[styles.status, status.tone === 'error' ? styles.statusError : status.tone === 'info' ? styles.statusInfo : styles.statusSuccess]}
+          testID="status-banner"
+        >
+          {status.tone === 'info' ? (
+            <ActivityIndicator size="small" color={colors.primary} />
+          ) : (
+            <Ionicons
+              name={status.tone === 'error' ? 'alert-circle' : 'checkmark-circle'}
+              size={18}
+              color={status.tone === 'error' ? colors.danger : colors.success}
+            />
+          )}
+          <Text style={styles.statusText}>{status.text}</Text>
         </View>
       )}
       {renderBody()}
       {transferOverlay}
+      <TextPromptModal
+        visible={!!prompt}
+        title={prompt?.kind === 'rename' ? 'Rename' : 'New folder'}
+        label="Name"
+        initialValue={prompt?.initial || ''}
+        confirmLabel={prompt?.kind === 'rename' ? 'Rename' : 'Create'}
+        selectStem={prompt?.kind === 'rename' && selectedEntries[0]?.type === 'file'}
+        loading={promptBusy}
+        error={promptError}
+        onSubmit={handlePromptSubmit}
+        onCancel={() => setPrompt(null)}
+      />
+      <DestinationPickerModal
+        visible={!!destinationMode}
+        deviceId={deviceId}
+        mode={destinationMode || 'copy'}
+        itemCount={selected.size}
+        initialRoot={drive}
+        initialSegments={segments}
+        onPick={handlePickDestination}
+        onCancel={() => setDestinationMode(null)}
+      />
+      <PropertiesModal
+        visible={properties.visible}
+        location={locationLabel}
+        result={properties.result}
+        loading={properties.loading}
+        error={properties.error}
+        onClose={() => setProperties({ visible: false, loading: false, result: null, error: null })}
+      />
     </Screen>
   );
 };
 
+interface ToolbarButtonProps {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  onPress: () => void;
+  compact?: boolean;
+  disabled?: boolean;
+  testID?: string;
+}
+
+const ToolbarButton: React.FC<ToolbarButtonProps> = ({ icon, label, onPress, compact, disabled, testID }) => (
+  <Pressable
+    onPress={onPress}
+    disabled={disabled}
+    testID={testID}
+    accessibilityLabel={label}
+    accessibilityRole="button"
+    hitSlop={4}
+    style={({ pressed }) => [styles.toolbarButton, pressed && styles.toolbarButtonPressed, disabled && { opacity: 0.4 }]}
+  >
+    <Ionicons name={icon} size={18} color={colors.primary} />
+    {!compact && <Text style={styles.toolbarButtonText}>{label}</Text>}
+  </Pressable>
+);
+
 const styles = StyleSheet.create({
+  toolbarButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 6,
+    borderRadius: radius.sm,
+  },
+  toolbarButtonPressed: {
+    backgroundColor: colors.primarySoft,
+  },
+  toolbarButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.primary,
+  },
+  status: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+  },
+  statusSuccess: {
+    backgroundColor: colors.successSoft,
+    borderColor: '#c3ebd0',
+  },
+  statusError: {
+    backgroundColor: colors.dangerSoft,
+    borderColor: '#fbd0d0',
+  },
+  statusInfo: {
+    backgroundColor: colors.primarySoft,
+    borderColor: '#d6e2ff',
+  },
+  statusText: {
+    flex: 1,
+    fontSize: 13,
+    color: colors.text,
+  },
   centered: {
     flex: 1,
     justifyContent: 'center',

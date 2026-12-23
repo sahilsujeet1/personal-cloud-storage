@@ -34,6 +34,22 @@ export interface LocalFolderListing {
   truncated: boolean;
 }
 
+export interface ItemProperties {
+  name: string;
+  type: 'file' | 'dir';
+  size: number;
+  modifiedAt: string;
+  createdAt: string;
+}
+
+export interface PropertiesResult {
+  files: number;
+  folders: number;
+  totalBytes: number;
+  truncated: boolean;
+  items: ItemProperties[];
+}
+
 export interface Entry {
   name: string;
   type: 'file' | 'dir';
@@ -78,6 +94,45 @@ class FileService {
       headers: deviceService.unlockHeaders(deviceId),
     });
     return response.data.drives;
+  }
+
+  // ---- File operations (performed by the agent on the PC) ----
+
+  private async operation<T>(deviceId: string, op: string, body: object): Promise<T> {
+    const response = await api.post<T>(`/v1/devices/${deviceId}/files/${op}`, body, {
+      headers: deviceService.unlockHeaders(deviceId),
+      timeout: 10 * 60 * 1000, // large copies/moves take a while
+    });
+    this.links.clear(); // paths may have changed
+    return response.data;
+  }
+
+  createFolder(deviceId: string, root: string, path: string, name: string): Promise<{ name: string }> {
+    return this.operation(deviceId, 'mkdir', { root, path, name });
+  }
+
+  rename(deviceId: string, root: string, path: string, newName: string): Promise<{ name: string }> {
+    return this.operation(deviceId, 'rename', { root, path, newName });
+  }
+
+  deleteItems(deviceId: string, root: string, paths: string[]): Promise<{ deleted: number }> {
+    return this.operation(deviceId, 'delete', { root, paths });
+  }
+
+  copyItems(deviceId: string, root: string, paths: string[], destRoot: string, destPath: string): Promise<{ names: string[] }> {
+    return this.operation(deviceId, 'copy', { root, paths, destRoot, destPath });
+  }
+
+  moveItems(deviceId: string, root: string, paths: string[], destRoot: string, destPath: string): Promise<{ names: string[] }> {
+    return this.operation(deviceId, 'move', { root, paths, destRoot, destPath });
+  }
+
+  async getProperties(deviceId: string, root: string, paths: string[]): Promise<PropertiesResult> {
+    const response = await api.post<PropertiesResult>(`/v1/devices/${deviceId}/files/stat`, { root, paths }, {
+      headers: deviceService.unlockHeaders(deviceId),
+      timeout: 60 * 1000,
+    });
+    return response.data;
   }
 
   // ---- Shared folders (registered from the app) ----

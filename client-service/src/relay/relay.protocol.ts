@@ -29,7 +29,14 @@ export type RelayOperation =
   | { op: 'detect' }
   | { op: 'localList'; path: string }
   | { op: 'addShare'; path: string; name?: string }
-  | { op: 'removeShare'; shareId: string }; // not `id`: that is the request id in the envelope
+  | { op: 'removeShare'; shareId: string } // not `id`: that is the request id in the envelope
+  // File operations (owner only; the agent refuses them when PCS_READ_ONLY=true)
+  | { op: 'mkdir'; root: string; path: string; name: string }
+  | { op: 'rename'; root: string; path: string; newName: string }
+  | { op: 'delete'; root: string; paths: string[] }
+  | { op: 'copy'; root: string; paths: string[]; destRoot: string; destPath: string }
+  | { op: 'move'; root: string; paths: string[]; destRoot: string; destPath: string }
+  | { op: 'stat'; root: string; paths: string[] };
 
 export type ServerMessage =
   | ({ t: 'req'; id: string } & RelayOperation)
@@ -45,6 +52,9 @@ export type RelayErrorCode =
   | 'UNKNOWN_ROOT'
   | 'RANGE_NOT_SATISFIABLE'
   | 'BAD_REQUEST'
+  | 'ALREADY_EXISTS'
+  | 'INVALID_NAME'
+  | 'READ_ONLY'
   | 'INTERNAL';
 
 export interface RelayError {
@@ -107,4 +117,21 @@ export interface ReadMeta {
   start: number;
   end: number; // inclusive; end < start for an empty file
   modifiedAt: string;
+}
+
+/** Properties of selected items (folders measured recursively, bounded). */
+export interface ItemProperties {
+  name: string;
+  type: 'file' | 'dir';
+  size: number;
+  modifiedAt: string;
+  createdAt: string;
+}
+
+export interface PropertiesResult {
+  files: number;
+  folders: number;
+  totalBytes: number;
+  truncated: boolean; // stopped early on very large folders
+  items: ItemProperties[];
 }

@@ -11,6 +11,8 @@
 
 **File viewer (2026-12-23):** tapping a file opens it in the app. Video and audio stream with seeking (HTTP Range through signed links, like Google Drive), and images, PDFs, Word (.docx), and text/code are previewed. Anything else can be opened in another app or downloaded. Verified in real Chrome against the full stack (see `docs/AI_AGENT_CONTEXT.md` → "File viewing and streaming").
 
+**Multi-select and file operations (2026-12-24):** long-press or **Select** to pick several files/folders in any layout, then Download, Copy to, Move to, Rename, Properties (sizes, including folder contents) or Delete; **New folder** in the toolbar. Changes happen on the PC by the agent and are confined to shared folders. Clashes become "name (1)" (never overwrite). Delete is permanent after a confirmation. Set `PCS_READ_ONLY=true` on the agent to turn all changes off.
+
 **File layouts and sharing folders from the app (2026-12-24):** choose List, Icons or Thumbnails once for the whole app. Choose which drives and folders a computer shares from the app (computer → **Manage**): it lists the drives and common folders found on the PC, and **Choose another folder…** browses the PC. Choices are saved on the PC; `SHARE_PATHS` is optional now. **Note:** drives are no longer shared automatically; share them from the app.
 
 **Viewer navigation, zoom and UI redesign (2026-12-23):** in the viewer, move to the previous/next file with the side arrow buttons, by swiping, or with ←/→ on web. Zoom images by pinch, double-tap, mouse wheel or the +/− control (text and Word documents zoom too). Every screen was redesigned on a shared design system (colours, spacing, Ionicons) for web, Android and iOS: sign-in card, device cards with OS logo and status badge, numbered add-device steps, drive cards with usage bars, a card-style file list with coloured type icons, and a full-screen dark viewer.
@@ -68,10 +70,10 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 
 | Package | Result |
 |---|---|
-| backend | 143 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
-| client-service | 158 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
-| frontend | 61 pass |
-| end-to-end | `npm run e2e:smoke` passes (12/12); real-browser UI check passes (see `docs/AI_AGENT_CONTEXT.md` §6) |
+| backend | 147 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
+| client-service | 187 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
+| frontend | 69 pass |
+| end-to-end | `npm run e2e:smoke` passes (13/13); real-browser UI check passes (see `docs/AI_AGENT_CONTEXT.md` §6) |
 
 ## Legacy code no longer used (candidates for removal)
 
@@ -89,7 +91,7 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 4. **Agent packaging**: run as a background service (Windows service / launchd / systemd) with an installer, instead of `npm run agent`.
 5. **Scale-out**: pairings and relay connections live in one process's memory. Multiple backend instances need Redis plus sticky routing by device.
 6. **Session revocation**: logout is client-side only. Add a token denylist or session table.
-7. **Write access** (upload / rename / delete) is intentionally not implemented. The relay is read-only.
+7. **Uploads and a recycle bin**: copy/move/rename/delete/new folder exist; uploading from the phone/browser and a recycle bin for deletes do not yet.
 8. Remove the legacy code listed above once you're happy with the new path.
 
 ## Running it locally
