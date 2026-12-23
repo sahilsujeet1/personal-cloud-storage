@@ -1,6 +1,6 @@
 # PCS: Context for AI Agents
 
-**Last verified:** 2026-12-23, against running code (`npm run e2e:smoke` passes).
+**Last verified:** 2026-12-23, against running code (`npm run e2e:smoke` passes). Also run manually on the developer's Windows 11 machine (no admin rights, no Docker): `npm run db` + backend + Expo web + agent; the web UI works locally and over the LAN.
 **Read this first.** It overrides older docs in the repo root (`PHASE_*`, `SESSION_*`, `*_COMPLETE*`, `SECURITY_AUDIT_REPORT.md`, `PERFORMANCE_OPTIMIZATION_REPORT.md`, `DEPLOYMENT_GUIDE.md`), the body of `.claude/CLAUDE.md`, and `.claude/SPECS.md` where they disagree. Those were written from mocked tests and claimed "100% complete / production ready". That was false.
 
 ---
@@ -129,16 +129,17 @@ npm workspaces: `backend`, `client-service`, `frontend`. Dependencies are hoiste
 
 ### frontend/ (Expo SDK 49, React Native 0.72, react-navigation stack)
 - `src/App.tsx`: auth gate driven by `authService.onSessionChange`. Screens: Login | DeviceList, FileBrowser, AddDevice.
-- `src/services/api.ts`: axios instance. Base URL from `EXPO_PUBLIC_API_URL` (default `http://localhost:3001/api`). Bearer interceptor; a 401 on a non-auth call logs out. Exports `errorMessage()` and `errorCode()`.
+- `src/services/api.ts`: axios instance. Base URL from `EXPO_PUBLIC_API_URL`; otherwise, in a browser, `<page protocol>//<page hostname>:3001/api` (so LAN devices reach the PC's backend), falling back to `http://localhost:3001/api`. Bearer interceptor; a 401 on a non-auth call logs out. Exports `errorMessage()` and `errorCode()`.
 - `src/services/auth.service.ts`, `device.service.ts` (keeps unlock tokens in memory), `file.service.ts` (`getDrives`, `list`, `downloadFile` with progress and AbortSignal; on web it saves through an `<a download>`).
 - `src/screens/`: `LoginScreen` (sign in / sign up toggle), `DeviceListScreen` (long-press to remove, Sign out in the header), `AddDeviceScreen` (pairing code), `FileBrowserScreen` (drive → path segments, breadcrumb ids are depth indexes, lock screen, offline banner).
 - `src/components/`: `DeviceCard`, `FolderItem`, `FileListItem` (take relay `Entry` objects), `BreadcrumbNav`, `PasswordModal`, `DownloadProgress`.
 - Tests: `__tests__/screens/*.spec.tsx` (jest-expo + @testing-library/react-native).
 
 ### Root
+- `scripts/local-db.mjs` (`npm run db`): persistent local Postgres via embedded-postgres (no install or admin rights; data in `.local/pgdata`, gitignored). Applies migrations on start. Port via `PCS_DB_PORT`. The developer's Windows machine has no Docker engine and no admin rights, so this is the supported local database.
 - `scripts/e2e-smoke.mjs`: the full-system test (embedded Postgres with UTF-8 initdb, migrations, backend and agent via ts-node, 10 checks).
 - `CURRENT_PROJECT_STATUS.md`: a human-readable status summary.
-- Root scripts: `dev:backend`, `dev:frontend` (Expo web), `agent`, `migrate`, `e2e:smoke`.
+- Root scripts: `db`, `dev:backend`, `dev:frontend` (Expo web), `agent`, `migrate`, `e2e:smoke`.
 
 ---
 
@@ -182,11 +183,13 @@ Local run: see "Running it locally" in `CURRENT_PROJECT_STATUS.md` (Postgres →
 
 ## 7. Gotchas for agents
 
-- **Hoisted duplicates:** the root `node_modules` has React 18.3.1 and RN 0.72.17, while `frontend/node_modules` has React 18.2.0 and RN 0.72.10. `frontend/jest.config.js` maps `react` to the frontend copy and `react-native` to the root copy, because jest-expo's mocks target the root copy. Don't remove these mappings.
+- **Single React copy:** root `package.json` `overrides` pin react 18.2.0, react-dom 18.2.0 and react-native 0.72.10 (the Expo 49 versions). Without them npm auto-installs newer copies as peers and the web app goes blank ("Invalid hook call"). After changing frontend dependencies, run `npm install` and then `npm dedupe`, and check that `find node_modules -path '*node_modules/react/package.json'` finds only one. `frontend/webpack.config.js` and `frontend/jest.config.js` also pin imports to the resolved copy as a safety net.
 - **npm 11 blocks install scripts.** bcrypt and sqlite3 prebuilt binaries are already present. New native deps may need `npm install-scripts approve`.
 - **Windows paths:** use `fs.realpathSync.native` in tests (8.3 short names such as `SAHILK~1`). The agent compares paths case-insensitively on win32 and darwin.
 - **Embedded Postgres on Windows** defaults to WIN1252. Always pass `initdbFlags: ['--encoding=UTF8', '--locale=C']`.
 - **Nest testing:** override `@UseInterceptors(RateLimitInterceptor)` with `.overrideInterceptor(...)`, not `.overrideProvider`. Test modules that use DeviceModule must import `DatabaseModule` before overriding `DatabaseService`. Integration tests must call `app.setGlobalPrefix('api')`.
+- **LAN access:** the backend and Expo web listen on 0.0.0.0. `CORS_ORIGIN` must list each origin used (e.g. `http://192.168.x.y:19006`). The developer's Wi-Fi profile is "Public" and they lack admin rights, so firewall changes need IT.
+- **External services:** none besides Postgres. Redis/Sish appear only in comments and legacy files.
 - **Single-instance state:** `PairingStore` and `RelayRegistry` are in memory. Don't run several backend replicas without Redis and sticky routing.
 - **Keep the protocol files in sync** between backend and client-service.
 - **Project conventions:** TDD (write tests first, GIVEN/WHEN/THEN comments in older specs), file header doc comments, custom domain error classes mapped to HTTP in one place, strict TypeScript (`noUnusedLocals` etc.).
