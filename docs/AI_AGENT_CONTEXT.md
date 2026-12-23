@@ -22,7 +22,7 @@
 | R9 | Revoke a device | ✅ Done (delete → agent disconnected and token rejected) |
 | R10 | Open any file in the app; stream video/audio with seeking (like Google Drive) | ✅ Done (web verified in real Chrome; native code paths written and unit-tested, not yet run on a device) |
 | R11 | Native (iOS/Android) file saving | ✅ Implemented: download to app cache, then share sheet (`expo-file-system` + `expo-sharing`); not yet run on a device |
-| R12 | Write ops (upload/rename/delete) | ❌ Out of scope for now; relay is read-only by design |
+| R12 | Write ops: new folder, rename, delete, copy, move, properties (multi-select) | ✅ Done (feature/multi-select-file-ops). Upload is not implemented yet. Delete is permanent (no recycle bin). `PCS_READ_ONLY=true` on the agent disables all changes |
 | R13 | Per-file/folder passwords, share links | ❌ Not started (were in the original spec) |
 | R14 | Real-time change sync | ❌ Not wired (legacy code exists, unused) |
 | R15 | Scale to many backend instances | ❌ Single instance only (in-memory state) |
@@ -56,9 +56,9 @@
 
 ### Relay protocol
 Source of truth: `backend/src/modules/relay/relay.protocol.ts`. An identical copy lives at `client-service/src/relay/relay.protocol.ts`, so **edit both**.
-- Text frames: JSON. Server→agent: `req` (op `drives` | `list` | `read` | `detect` | `localList` | `addShare` | `removeShare`), `cancel`, `pause`, `resume`. Operation fields must never be named `id` (that is the request id in the envelope; `removeShare` uses `shareId` for this reason). Agent→server: `res` (ok/data or error), `end`, `err`.
+- Text frames: JSON. Server→agent: `req` (op `drives` | `list` | `read` | `detect` | `localList` | `addShare` | `removeShare` | `mkdir` | `rename` | `delete` | `copy` | `move` | `stat`), `cancel`, `pause`, `resume`. Operation fields must never be named `id` (that is the request id in the envelope; `removeShare` uses `shareId` for this reason). Agent→server: `res` (ok/data or error), `end`, `err`.
 - Binary frames: the 36-byte ASCII request id (a UUID) followed by the payload.
-- Error codes: `NOT_FOUND`, `FORBIDDEN_PATH`, `NOT_A_DIRECTORY`, `NOT_A_FILE`, `UNKNOWN_ROOT`, `RANGE_NOT_SATISFIABLE`, `BAD_REQUEST`, `INTERNAL`. The backend adds `DEVICE_OFFLINE` and `TIMEOUT`. HTTP mapping is in `devices/device-errors.ts`.
+- Error codes: `NOT_FOUND`, `FORBIDDEN_PATH`, `NOT_A_DIRECTORY`, `NOT_A_FILE`, `UNKNOWN_ROOT`, `RANGE_NOT_SATISFIABLE`, `BAD_REQUEST`, `ALREADY_EXISTS` (409), `INVALID_NAME` (400), `READ_ONLY` (403), `INTERNAL`. File operations use a 10-minute relay timeout (`AgentConnection.request(op, timeoutMs)`). The backend adds `DEVICE_OFFLINE` and `TIMEOUT`. HTTP mapping is in `devices/device-errors.ts`.
 - Agent auth: header `Authorization: Bearer <device token>` on the upgrade request. The gateway also checks that `devices.deleted_at IS NULL`. Close code 4000 = replaced by a newer connection; 4001 = device removed (the agent stops and clears its token).
 - Liveness: the server pings every 30 s. The agent reconnects with exponential backoff (1 s to 60 s, with jitter).
 
@@ -123,6 +123,12 @@ HS256 with `JWT_SECRET` (required when `NODE_ENV=production`; `main.ts` fails fa
 | GET | `/v1/devices/:id/shared-folders` | access (+unlock) | `{shared: Drive[], detected: [{path,name,kind:'drive'|'folder',isSystem,shared,totalBytes,freeBytes}]}` |
 | POST | `/v1/devices/:id/shared-folders` | access (+unlock) | `{path, name?}` → `{shared}`; 404 missing folder, 400 duplicate/file |
 | DELETE | `/v1/devices/:id/shared-folders/:shareId` | access (+unlock) | → `{shared}`; 400 for SHARE_PATHS shares |
+| POST | `/v1/devices/:id/files/mkdir` | access (+unlock) | `{root, path, name}` → `{name}`; 409 exists, 400 invalid name |
+| POST | `/v1/devices/:id/files/rename` | access (+unlock) | `{root, path, newName}` → `{name}`; 409 clash; share root refused |
+| POST | `/v1/devices/:id/files/delete` | access (+unlock) | `{root, paths[≤1000]}` → `{deleted}` (permanent, recursive) |
+| POST | `/v1/devices/:id/files/copy` | access (+unlock) | `{root, paths, destRoot, destPath}` → `{names}`; clashes become `name (1).ext`; folder into itself → 400 |
+| POST | `/v1/devices/:id/files/move` | access (+unlock) | same as copy; across disks = copy + delete |
+| POST | `/v1/devices/:id/files/stat` | access (+unlock) | `{root, paths}` → `{files, folders, totalBytes, truncated, items[]}` (recursive, bounded to 200k entries / 20 s) |
 | GET | `/v1/devices/:id/local-folders?path=` | access (+unlock) | folder picker: `{path, parent, folders:[{name,path}], truncated}`; `''` = drives + home |
 | GET | `/v1/devices/:id/files?root=&path=` | access (+unlock) | `{path,entries:[{name,type,size,modifiedAt}],truncated}`; max 5000 entries, folders first |
 | GET | `/v1/devices/:id/files/content?root=&path=&download=1` | access (+unlock) | bytes; `Range` → 206; 416 if unsatisfiable |
@@ -156,6 +162,7 @@ npm workspaces: `backend`, `client-service`, `frontend`. Dependencies are hoiste
 - `src/pairing.ts`: register-init and polling, using global `fetch`.
 - `src/relay/relay-agent.ts`: WebSocket client, reconnection, request handling, flow control.
 - `src/relay/fs-handler.ts`: `drives()`, `list()`, `read(range)`.
+- `src/relay/file-ops.ts`: `FileOps` (mkdir, rename, remove, copy, move, stat). Every path goes through `resolveInsideRoot`; a share's own root can't be renamed or deleted; `validateName()` rejects separators, Windows-forbidden characters and reserved names, and trailing dots/spaces; no overwrites (`uniqueTarget` adds " (1)"); refuses copying/moving a folder into itself; case-only renames are allowed; `readOnly` option (env `PCS_READ_ONLY=true`).
 - `src/relay/safe-path.ts`: `resolveInsideRoot`, which rejects `..`, drive letters, and NUL, and re-checks after `realpath`.
 - `src/relay/shares.ts`: `ShareResolver`. Shares = `SHARE_PATHS` (source `env`, fixed) + folders registered from the app (source `ui`, saved in `~/.pcs-agent/config.json` under `shares`). **Nothing is shared automatically.** `detect()` offers drives (Windows A:–Z:, macOS `/` + `/Volumes/*`, Linux `/` + `/media`, `/run/media`, `/mnt`; the system drive is flagged) and common home folders (Desktop, Documents, Downloads, Music, Pictures, Videos, Movies). `listLocalFolders()` powers the app's folder picker (folder names only). `add()` validates absolute, existing directories and rejects duplicates; `remove()` refuses `env` shares. Capacity comes from `fs.statfs`.
 - Env: `PCS_SERVER_URL` (default `http://localhost:3001`), `SHARE_PATHS` (optional fixed shares), `PCS_AGENT_CONFIG`. `INCLUDE_SYSTEM_DRIVE` was removed: the system drive is offered in the app with a warning instead.
@@ -165,6 +172,7 @@ npm workspaces: `backend`, `client-service`, `frontend`. Dependencies are hoiste
 - `src/App.tsx`: auth gate driven by `authService.onSessionChange`. Screens: Login | DeviceList, FileBrowser, AddDevice.
 - `src/services/api.ts`: axios instance. Base URL from `EXPO_PUBLIC_API_URL`; otherwise, in a browser, `<page protocol>//<page hostname>:3001/api` (so LAN devices reach the PC's backend), falling back to `http://localhost:3001/api`. Bearer interceptor; a 401 on a non-auth call logs out. Exports `errorMessage()` and `errorCode()`.
 - `src/services/auth.service.ts`, `device.service.ts` (keeps unlock tokens in memory), `file.service.ts` (`getDrives`, `list`, `downloadFile` with progress and AbortSignal; on web it saves through an `<a download>`).
+- Multi-select (FileBrowserScreen): long-press or **Select** starts selection; taps toggle; checkboxes in all layouts (`ui/Checkbox`); web Esc clears and Ctrl/Cmd+A selects all. `SelectionBar` actions: Download (files), Copy to, Move to (`DestinationPickerModal`, same computer), Rename (one item, `TextPromptModal` pre-selects the name without its extension), Properties (`PropertiesModal`), Delete (confirm). Toolbar also has **New folder**. Results show in a status banner (`status-banner`).
 - `src/screens/ManageSharesScreen.tsx` + `components/FolderPickerModal.tsx`: choose what a computer shares (shared now / on this computer / choose another folder). Opened from the drives view's **Manage** button or the empty state. `utils/confirm.ts` has cross-platform confirm/notify helpers.
 - `src/screens/`: `LoginScreen` (sign in / sign up toggle), `DeviceListScreen` (long-press to remove, Sign out in the header), `AddDeviceScreen` (pairing code), `FileBrowserScreen` (drive → path segments, breadcrumb ids are depth indexes, lock screen, offline banner; tap a file → `FileViewer`, ↓ → download), `FileViewerScreen` (picks a viewer by `fileKind`; falls back on player/preview errors).
 - `src/components/viewers/`: `MediaPlayer`, `ImageViewer`, `TextViewer`, `PdfViewer(.web)`, `DocxViewer(.web)`, `FallbackViewer`.
@@ -211,18 +219,19 @@ npm workspaces: `backend`, `client-service`, `frontend`. Dependencies are hoiste
 | `5b90078` | Runs locally on Windows 11 without Docker or admin rights (`npm run db`); fixed the blank web page (duplicate React; npm `overrides` + dedupe); LAN access (API host derived from the page host) |
 | `0529896` | Open any file in the app: signed stream links (`POST files/link`, `GET files/stream/:token/:name`), Range streaming for video/audio, per-platform viewers, native download + share sheet; fixed EXPO_PUBLIC_* being ignored on web |
 | `5e03288` (merge `dc9ac0a`) | File layouts: List / Icons / Thumbnails, app-wide; batch link endpoint for thumbnails |
-| `777f9b2` + follow-up (merge into dev) | Register drives/folders from the app; agent persists shares; folder picker |
+| `777f9b2` + `76fa371` (merge `cd526f8`) | Register drives/folders from the app; agent persists shares; folder picker |
+| feature/multi-select-file-ops (merge into dev) | Multi-select; copy, move, rename, delete, new folder, properties |
 | `e28be6b` | UI/UX redesign with a design system and Ionicons; viewer previous/next (buttons, swipe, keys) and zoom (pinch, double-tap, wheel, +/−); Android back goes up a folder; device removal via a visible ⋮ menu |
 
 ## 6. Test status and how to run
 
 | Command | Result (2026-12-23) |
 |---|---|
-| `cd backend && npx jest` | 143 pass. `file-access.spec` fails (legacy, see §5). One `sync.spec` debounce test is flaky under parallel load (34/34 when run alone with `--forceExit`) |
-| `cd client-service && npx jest` | 158 pass. 4 fail in `tunnel-client.spec` (legacy) |
-| `cd frontend && npx jest` | 61/61 pass |
+| `cd backend && npx jest` | 147 pass. `file-access.spec` fails (legacy, see §5). One `sync.spec` debounce test is flaky under parallel load (34/34 when run alone with `--forceExit`) |
+| `cd client-service && npx jest` | 187 pass. 4 fail in `tunnel-client.spec` (legacy) |
+| `cd frontend && npx jest` | 69/69 pass |
 | `npx tsc --noEmit -p backend` / `client-service` / `frontend` | clean |
-| `npm run e2e:smoke` | all 12 checks pass (about 2 min), including sharing a folder from the app and persistence across an agent restart |
+| `npm run e2e:smoke` | all 13 checks pass (about 2 min): sharing a folder from the app, persistence across an agent restart, and file operations on real files |
 | Real-browser UI check (headless Chrome + puppeteer-core, kept outside the repo in `C:/tmp/pcs-browser-check/check.mjs`) | 15 checks: sign-in through the UI; zoom (button, wheel, reset); swipe, ←/→ key and arrow-button navigation; video/audio play and seek via Range; PDF, .docx, text; download; no page errors. The download step is occasionally flaky in headless Chrome (the request is sent correctly) |
 
 Local run: see "Running it locally" in `CURRENT_PROJECT_STATUS.md` (Postgres → `npm run migrate` → `npm run dev:backend` → `SHARE_PATHS=... npm run agent` → `npm run dev:frontend`).

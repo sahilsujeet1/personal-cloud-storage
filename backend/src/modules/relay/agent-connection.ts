@@ -62,8 +62,9 @@ export class AgentConnection {
     return !this.closed && this.socket.readyState === WebSocket.OPEN;
   }
 
-  request<T>(operation: Exclude<RelayOperation, { op: 'read' }>): Promise<T> {
-    return this.send<T>(randomUUID(), operation);
+  /** @param timeoutMs override for slow operations (e.g. copying large folders) */
+  request<T>(operation: Exclude<RelayOperation, { op: 'read' }>, timeoutMs?: number): Promise<T> {
+    return this.send<T>(randomUUID(), operation, timeoutMs);
   }
 
   async openRead(
@@ -106,7 +107,7 @@ export class AgentConnection {
     this.onClose();
   }
 
-  private send<T>(id: string, operation: RelayOperation): Promise<T> {
+  private send<T>(id: string, operation: RelayOperation, timeoutMs = this.timeoutMs): Promise<T> {
     if (!this.isOpen) {
       return Promise.reject(new RelayRequestError('DEVICE_OFFLINE', 'Device is offline'));
     }
@@ -115,7 +116,7 @@ export class AgentConnection {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new RelayRequestError('TIMEOUT', 'Device did not respond in time'));
-      }, this.timeoutMs);
+      }, timeoutMs);
 
       this.pending.set(id, { resolve: resolve as (d: unknown) => void, reject, timer });
       this.post({ t: 'req', id, ...operation } as ServerMessage);

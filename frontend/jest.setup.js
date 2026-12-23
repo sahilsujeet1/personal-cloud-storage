@@ -55,3 +55,6 @@ jest.mock('@expo/vector-icons', () => {
   Icon.glyphMap = {};
   return { Ionicons: Icon };
 });
+
+// The default 1 s wait is too tight on a busy machine (first renders load icon fonts etc.)
+require('@testing-library/react-native').configure({ asyncUtilTimeout: 5000 });
