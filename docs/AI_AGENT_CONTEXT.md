@@ -26,6 +26,8 @@
 | R13 | Per-file/folder passwords, share links | ❌ Not started (were in the original spec) |
 | R14 | Real-time change sync | ❌ Not wired (legacy code exists, unused) |
 | R15 | Scale to many backend instances | ❌ Single instance only (in-memory state) |
+| R16 | Viewer: previous/next via side buttons, swipe and keys; zoom (pinch, double-tap, wheel, buttons) | ✅ Done (web verified in real Chrome; native gesture code unit-tested) |
+| R17 | Clean, consistent, easy UI across web/Android/iOS | ✅ Design system + redesigned screens (desktop and phone layouts reviewed via screenshots) |
 
 **Security requirements (all enforced):** HTTPS/WSS in production; typed JWTs; the owner check on every device/file call; the agent confines paths to shared roots (symlink/junction-safe); the system drive is not shared unless `INCLUDE_SYSTEM_DRIVE=true`; user files are served with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; error messages from the agent never include local absolute paths; rate limits on auth and pairing endpoints.
 
@@ -71,6 +73,10 @@ Source of truth: `backend/src/modules/relay/relay.protocol.ts`. An identical cop
 | docx | `docx-preview` in page, `DocxViewer.web.tsx` (links sanitized) | fallback → share sheet | fallback → share sheet |
 | text/code (incl. html/svg as source) | fetch first 512 KB, `<Text>` | same | same |
 | other | Open in new tab / Download | Open in another app (share sheet) / Download | same |
+
+**Viewer navigation and zoom (FileViewerScreen):** the browser passes the folder's files (`folder`, `files[{name,size}]`, `index`), so the viewer moves between them with side arrow buttons, a horizontal swipe (react-native-gesture-handler Pan, single pointer, disabled while zoomed and for text/docx/pdf whose content scrolls or captures input), and ←/→ keys on web (+/−/0 zoom, Esc closes). Neighbouring files' links are preloaded and images prefetched. Zoom: `ZoomableImage` (pinch, double-tap, mouse wheel, pan when zoomed, 1–5×), TextViewer font scaling and DocxViewer CSS zoom (0.5–3×), all driven by the top-bar +/− buttons. The viewer hides the stack header and draws its own dark top bar using safe-area insets.
+
+**Design system:** `frontend/src/theme.ts` (colours, spacing, radius, shadow; boxShadow on web, elevation/shadow* on native) plus `components/ui/` (`Button`, `TextField` with password reveal, `EmptyState`, `FileIcon` coloured type tiles, `Screen` max-width container). Icons come from `@expo/vector-icons` (Ionicons). App root: `GestureHandlerRootView` + `SafeAreaProvider`; `frontend/index.js` imports `react-native-gesture-handler` first, as required on native. Jest mocks Ionicons, safe-area and gesture handler (`jest.setup.js`, `jest.config.js` setupFiles).
 
 Platform-specific files use React Native's `.web.tsx` convention (webpack resolves `.web.tsx` first; Metro and Jest use `.tsx`). The download overlay and progress live in `src/hooks/useFileTransfer.tsx`.
 
@@ -188,15 +194,24 @@ npm workspaces: `backend`, `client-service`, `frontend`. Dependencies are hoiste
 
 ---
 
+### Later commits on the same branch
+
+| Commit | Summary |
+|---|---|
+| `5b90078` | Runs locally on Windows 11 without Docker or admin rights (`npm run db`); fixed the blank web page (duplicate React; npm `overrides` + dedupe); LAN access (API host derived from the page host) |
+| `0529896` | Open any file in the app: signed stream links (`POST files/link`, `GET files/stream/:token/:name`), Range streaming for video/audio, per-platform viewers, native download + share sheet; fixed EXPO_PUBLIC_* being ignored on web |
+| (this commit) | UI/UX redesign with a design system and Ionicons; viewer previous/next (buttons, swipe, keys) and zoom (pinch, double-tap, wheel, +/−); Android back goes up a folder; device removal via a visible ⋮ menu |
+
 ## 6. Test status and how to run
 
 | Command | Result (2026-12-23) |
 |---|---|
-| `cd backend && npx jest` | 130 pass. `file-access.spec` fails (legacy, see §5). One `sync.spec` debounce test is flaky under parallel load (34/34 when run alone with `--forceExit`) |
+| `cd backend && npx jest` | 138 pass. `file-access.spec` fails (legacy, see §5). One `sync.spec` debounce test is flaky under parallel load (34/34 when run alone with `--forceExit`) |
 | `cd client-service && npx jest` | 147 pass. 4 fail in `tunnel-client.spec` (legacy) |
-| `cd frontend && npx jest` | 18/18 pass |
+| `cd frontend && npx jest` | 50/50 pass |
 | `npx tsc --noEmit -p backend` / `client-service` / `frontend` | clean |
 | `npm run e2e:smoke` | all 10 checks pass (about 1–2 min) |
+| Real-browser UI check (headless Chrome + puppeteer-core, kept outside the repo in `C:/tmp/pcs-browser-check/check.mjs`) | 15 checks: sign-in through the UI; zoom (button, wheel, reset); swipe, ←/→ key and arrow-button navigation; video/audio play and seek via Range; PDF, .docx, text; download; no page errors. The download step is occasionally flaky in headless Chrome (the request is sent correctly) |
 
 Local run: see "Running it locally" in `CURRENT_PROJECT_STATUS.md` (Postgres → `npm run migrate` → `npm run dev:backend` → `SHARE_PATHS=... npm run agent` → `npm run dev:frontend`).
 

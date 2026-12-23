@@ -6,4 +6,5 @@ export interface ViewerProps {
   onError: (message: string) => void;
   onOpenExternally: () => void;
   onDownload: () => void;
+  zoom?: number; // 1 = 100%
 }

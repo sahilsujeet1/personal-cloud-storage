@@ -1,34 +1,65 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Platform, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fileService } from '../services/file.service';
 import { errorCode, errorMessage } from '../services/api';
-import { fileKind } from '../utils/fileKind';
+import { fileKind, FileKind } from '../utils/fileKind';
+import { formatFileSize } from '../utils/format';
 import { useFileTransfer } from '../hooks/useFileTransfer';
 import { MediaPlayer } from '../components/viewers/MediaPlayer';
-import { ImageViewer } from '../components/viewers/ImageViewer';
+import { MAX_ZOOM, MIN_ZOOM, prefetchImage, ZoomableImage } from '../components/viewers/ZoomableImage';
 import { TextViewer } from '../components/viewers/TextViewer';
 import { PdfViewer } from '../components/viewers/PdfViewer';
 import { DocxViewer } from '../components/viewers/DocxViewer';
 import { FallbackViewer } from '../components/viewers/FallbackViewer';
+import { colors, radius, spacing } from '../theme';
+
+interface ViewerFile {
+  name: string;
+  size: number;
+}
+
+// Kinds whose content scrolls or captures pointer input; they use buttons/keys instead of swipes
+const NO_SWIPE: FileKind[] = ['text', 'docx', 'pdf'];
+const ZOOMABLE: FileKind[] = ['image', 'text', 'docx'];
+const ZOOM_STEP = 1.25;
+const SWIPE_DISTANCE = 80;
+const SWIPE_VELOCITY = 600;
 
 /**
- * Opens any file from a device:
- * video/audio stream with seeking, images, PDFs, text/code and .docx are
- * previewed; everything else can be opened in another app or downloaded.
+ * Full-screen viewer for any file, with previous/next navigation
+ * (side buttons, swipe, ←/→ keys) and zoom (pinch, double-tap, wheel, +/− buttons/keys).
  *
- * Route params: { deviceId, root, path, name, size }
+ * Route params: { deviceId, root, folder, files: [{name,size}], index }
+ * (legacy single-file params { deviceId, root, path, name, size } are also accepted)
  */
 const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
-  const { deviceId, root, path, name, size = 0 } = route.params;
-  const kind = fileKind(name);
+  const params = route.params;
+  const deviceId: string = params.deviceId;
+  const root: string = params.root;
+  const folder: string = params.folder ?? String(params.path || '').split('/').slice(0, -1).join('/');
+  const files: ViewerFile[] = params.files ?? [{ name: params.name, size: params.size ?? 0 }];
+
+  const [index, setIndex] = useState<number>(Math.min(Math.max(params.index ?? 0, 0), files.length - 1));
+  const file = files[index];
+  const path = folder ? `${folder}/${file.name}` : file.name;
+  const kind = fileKind(file.name);
+  const hasPrev = index > 0;
+  const hasNext = index < files.length - 1;
 
   const [url, setUrl] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
   const { download, openExternally, overlay } = useFileTransfer(deviceId);
+  const insets = useSafeAreaInsets();
+  const swipeX = useRef(new Animated.Value(0)).current;
 
   const load = useCallback(async () => {
     setLoadError(null);
+    setUrl(null);
     try {
       setUrl(await fileService.getStreamUrl(deviceId, root, path));
     } catch (err) {
@@ -40,36 +71,116 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
     }
   }, [deviceId, root, path]);
 
+  // New file: reset zoom/errors and fetch its link
   useEffect(() => {
+    setPreviewError(null);
+    setZoom(1);
+    swipeX.setValue(0);
     load();
-  }, [load]);
+  }, [load, swipeX]);
 
-  const handleDownload = useCallback(() => download(root, path, size), [download, root, path, size]);
+  // Pre-load neighbours so moving to the next/previous file is instant
+  useEffect(() => {
+    for (const neighbour of [files[index - 1], files[index + 1]]) {
+      if (!neighbour) continue;
+      const neighbourPath = folder ? `${folder}/${neighbour.name}` : neighbour.name;
+      fileService
+        .getStreamUrl(deviceId, root, neighbourPath)
+        .then((neighbourUrl) => {
+          if (fileKind(neighbour.name) === 'image') prefetchImage(neighbourUrl);
+        })
+        .catch(() => {});
+    }
+  }, [index, files, folder, deviceId, root]);
+
+  const goTo = useCallback(
+    (next: number) => {
+      if (next >= 0 && next < files.length) setIndex(next);
+    },
+    [files.length]
+  );
+  const goPrev = useCallback(() => goTo(index - 1), [goTo, index]);
+  const goNext = useCallback(() => goTo(index + 1), [goTo, index]);
+
+  const canZoom = ZOOMABLE.includes(kind) && !previewError && !!url;
+  const minZoom = kind === 'image' ? MIN_ZOOM : 0.5;
+  const maxZoom = kind === 'image' ? MAX_ZOOM : 3;
+  const zoomIn = useCallback(() => setZoom((z) => Math.min(maxZoom, z * ZOOM_STEP)), [maxZoom]);
+  const zoomOut = useCallback(() => setZoom((z) => Math.max(minZoom, z / ZOOM_STEP)), [minZoom]);
+  const zoomReset = useCallback(() => setZoom(1), []);
+
+  const handleDownload = useCallback(() => download(root, path, file.size), [download, root, path, file.size]);
   const handleOpenExternally = useCallback(
-    () => openExternally(root, path, size),
-    [openExternally, root, path, size]
+    () => openExternally(root, path, file.size),
+    [openExternally, root, path, file.size]
   );
   const handlePreviewError = useCallback((message: string) => setPreviewError(message), []);
 
+  // Keyboard shortcuts on web
   useEffect(() => {
-    navigation.setOptions({
-      title: name,
-      headerRight: () => (
-        <TouchableOpacity onPress={handleDownload} style={styles.headerAction} testID="viewer-download-button">
-          <Text style={styles.headerActionText}>↓ Download</Text>
-        </TouchableOpacity>
-      ),
+    if (Platform.OS !== 'web') return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA'].includes(target.tagName)) return;
+      if (event.key === 'ArrowLeft') goPrev();
+      else if (event.key === 'ArrowRight') goNext();
+      else if (event.key === 'Escape') navigation.goBack();
+      else if (canZoom && (event.key === '+' || event.key === '=')) zoomIn();
+      else if (canZoom && event.key === '-') zoomOut();
+      else if (canZoom && event.key === '0') zoomReset();
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [goPrev, goNext, navigation, canZoom, zoomIn, zoomOut, zoomReset]);
+
+  // Horizontal swipe to change file (not while zoomed in, and not on scrolling content)
+  const swipeEnabled = files.length > 1 && zoom <= 1 && (!NO_SWIPE.includes(kind) || !!previewError);
+  const swipe = Gesture.Pan()
+    .runOnJS(true)
+    .enabled(swipeEnabled)
+    .maxPointers(1)
+    .activeOffsetX([-20, 20])
+    .failOffsetY([-25, 25])
+    .onUpdate((event) => {
+      // Resist at the ends of the list
+      const atEdge = (event.translationX > 0 && !hasPrev) || (event.translationX < 0 && !hasNext);
+      swipeX.setValue(atEdge ? event.translationX / 4 : event.translationX);
+    })
+    .onEnd((event) => {
+      const goingNext = event.translationX < -SWIPE_DISTANCE || event.velocityX < -SWIPE_VELOCITY;
+      const goingPrev = event.translationX > SWIPE_DISTANCE || event.velocityX > SWIPE_VELOCITY;
+      if (goingNext && hasNext) goNext();
+      else if (goingPrev && hasPrev) goPrev();
+      else Animated.spring(swipeX, { toValue: 0, useNativeDriver: Platform.OS !== 'web' }).start();
     });
-  }, [navigation, name, handleDownload]);
 
   const renderViewer = () => {
-    if (!url) return null;
-
+    if (loadError) {
+      return (
+        <View style={styles.centered}>
+          <Ionicons name="cloud-offline-outline" size={48} color="rgba(255,255,255,0.6)" />
+          <Text style={styles.errorText}>{loadError}</Text>
+          <Pressable style={styles.retryButton} onPress={load} testID="viewer-retry-button">
+            <Ionicons name="refresh" size={16} color="#fff" />
+            <Text style={styles.retryText}>Retry</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    if (!url) {
+      return (
+        <View style={styles.centered} testID="viewer-loading">
+          <ActivityIndicator size="large" color="#fff" />
+        </View>
+      );
+    }
     if (previewError) {
       return (
         <FallbackViewer
-          name={name}
-          size={size}
+          name={file.name}
+          size={file.size}
           message={`${previewError}. You can open it in another app or download it.`}
           onOpenExternally={handleOpenExternally}
           onDownload={handleDownload}
@@ -77,81 +188,237 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
       );
     }
 
-    const common = { url, name, size, onError: handlePreviewError, onOpenExternally: handleOpenExternally, onDownload: handleDownload };
+    const common = {
+      url,
+      name: file.name,
+      size: file.size,
+      zoom,
+      onError: handlePreviewError,
+      onOpenExternally: handleOpenExternally,
+      onDownload: handleDownload,
+    };
     switch (kind) {
       case 'video':
       case 'audio':
-        return <MediaPlayer url={url} kind={kind} onError={handlePreviewError} />;
+        return <MediaPlayer key={path} url={url} kind={kind} onError={handlePreviewError} />;
       case 'image':
-        return <ImageViewer url={url} onError={handlePreviewError} />;
+        return <ZoomableImage key={path} url={url} zoom={zoom} onZoomChange={setZoom} onError={handlePreviewError} />;
       case 'text':
-        return <TextViewer url={url} onError={handlePreviewError} />;
+        return <TextViewer key={path} url={url} zoom={zoom} onError={handlePreviewError} />;
       case 'pdf':
-        return <PdfViewer {...common} />;
+        return <PdfViewer key={path} {...common} />;
       case 'docx':
-        return <DocxViewer {...common} />;
+        return <DocxViewer key={path} {...common} />;
       default:
         return (
-          <FallbackViewer name={name} size={size} onOpenExternally={handleOpenExternally} onDownload={handleDownload} />
+          <FallbackViewer
+            name={file.name}
+            size={file.size}
+            onOpenExternally={handleOpenExternally}
+            onDownload={handleDownload}
+          />
         );
     }
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      {loadError ? (
-        <View style={styles.centered}>
-          <Text style={styles.errorText}>{loadError}</Text>
-          <TouchableOpacity style={styles.retryButton} onPress={load} testID="viewer-retry-button">
-            <Text style={styles.retryText}>Retry</Text>
-          </TouchableOpacity>
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" />
+
+      <View style={[styles.topBar, { paddingTop: insets.top + spacing.sm }]}>
+        <IconButton icon="arrow-back" label="Back" onPress={() => navigation.goBack()} testID="viewer-back-button" />
+        <View style={styles.titleBlock}>
+          <Text style={styles.title} numberOfLines={1}>
+            {file.name}
+          </Text>
+          <Text style={styles.subtitle} numberOfLines={1} testID="viewer-position">
+            {files.length > 1 ? `${index + 1} of ${files.length} · ` : ''}
+            {formatFileSize(file.size)}
+          </Text>
         </View>
-      ) : !url ? (
-        <View style={styles.centered} testID="viewer-loading">
-          <ActivityIndicator size="large" color="#1976d2" />
-        </View>
-      ) : (
-        renderViewer()
+
+        {canZoom && (
+          <View style={styles.zoomGroup}>
+            <IconButton icon="remove" label="Zoom out" onPress={zoomOut} disabled={zoom <= minZoom + 0.001} testID="zoom-out-button" />
+            <Pressable onPress={zoomReset} hitSlop={6} testID="zoom-reset-button" accessibilityLabel="Reset zoom">
+              <Text style={styles.zoomText}>{Math.round(zoom * 100)}%</Text>
+            </Pressable>
+            <IconButton icon="add" label="Zoom in" onPress={zoomIn} disabled={zoom >= maxZoom - 0.001} testID="zoom-in-button" />
+          </View>
+        )}
+
+        <IconButton
+          icon={Platform.OS === 'web' ? 'open-outline' : 'share-outline'}
+          label={Platform.OS === 'web' ? 'Open in new tab' : 'Open in another app'}
+          onPress={handleOpenExternally}
+          testID="viewer-open-button"
+        />
+        <IconButton icon="download-outline" label="Download" onPress={handleDownload} testID="viewer-download-button" />
+      </View>
+
+      <GestureDetector gesture={swipe}>
+        <Animated.View style={[styles.stage, { transform: [{ translateX: swipeX }] }]} collapsable={false}>
+          {renderViewer()}
+        </Animated.View>
+      </GestureDetector>
+
+      {hasPrev && (
+        <Pressable
+          onPress={goPrev}
+          style={({ pressed }) => [styles.navButton, styles.navLeft, pressed && styles.navPressed]}
+          testID="viewer-prev-button"
+          accessibilityLabel="Previous file"
+        >
+          <Ionicons name="chevron-back" size={28} color="#fff" />
+        </Pressable>
       )}
+      {hasNext && (
+        <Pressable
+          onPress={goNext}
+          style={({ pressed }) => [styles.navButton, styles.navRight, pressed && styles.navPressed]}
+          testID="viewer-next-button"
+          accessibilityLabel="Next file"
+        >
+          <Ionicons name="chevron-forward" size={28} color="#fff" />
+        </Pressable>
+      )}
+
       {overlay}
-    </SafeAreaView>
+    </View>
   );
 };
+
+interface IconButtonProps {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  testID?: string;
+}
+
+const IconButton: React.FC<IconButtonProps> = ({ icon, label, onPress, disabled, testID }) => (
+  <Pressable
+    onPress={onPress}
+    disabled={disabled}
+    testID={testID}
+    accessibilityLabel={label}
+    accessibilityRole="button"
+    hitSlop={6}
+    style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed, disabled && styles.disabled]}
+  >
+    <Ionicons name={icon} size={22} color="#fff" />
+  </Pressable>
+);
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: colors.viewer,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    paddingBottom: spacing.sm,
+    backgroundColor: colors.viewerBar,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+    zIndex: 2,
+  },
+  titleBlock: {
+    flex: 1,
+    minWidth: 0,
+    marginHorizontal: spacing.xs,
+  },
+  title: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  subtitle: {
+    color: 'rgba(255,255,255,0.6)',
+    fontSize: 12,
+    marginTop: 1,
+  },
+  zoomGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.viewerControl,
+    borderRadius: radius.pill,
+    marginRight: spacing.xs,
+  },
+  zoomText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '600',
+    minWidth: 42,
+    textAlign: 'center',
+  },
+  iconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  iconButtonPressed: {
+    backgroundColor: colors.viewerControl,
+  },
+  disabled: {
+    opacity: 0.35,
+  },
+  stage: {
+    flex: 1,
   },
   centered: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
+    padding: spacing.xl,
+    gap: spacing.md,
   },
   errorText: {
-    color: '#d32f2f',
+    color: 'rgba(255,255,255,0.85)',
     fontSize: 15,
     textAlign: 'center',
-    marginBottom: 16,
+    maxWidth: 420,
   },
   retryButton: {
-    backgroundColor: '#1976d2',
-    paddingHorizontal: 24,
-    paddingVertical: 10,
-    borderRadius: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+    borderRadius: radius.md,
   },
   retryText: {
     color: '#fff',
     fontWeight: '600',
   },
-  headerAction: {
-    paddingHorizontal: 16,
+  navButton: {
+    position: 'absolute',
+    top: '50%',
+    marginTop: -26,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.15)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 3,
   },
-  headerActionText: {
-    color: '#1976d2',
-    fontSize: 15,
-    fontWeight: '600',
+  navLeft: {
+    left: spacing.md,
+  },
+  navRight: {
+    right: spacing.md,
+  },
+  navPressed: {
+    backgroundColor: 'rgba(0,0,0,0.7)',
   },
 });
 

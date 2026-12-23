@@ -5,6 +5,7 @@ const pkgDir = (name) => path.dirname(require.resolve(`${name}/package.json`, { 
 
 module.exports = {
   preset: 'jest-expo',
+  setupFiles: [require.resolve('react-native-gesture-handler/jestSetup')],
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
   testPathIgnorePatterns: ['/node_modules/', '/build/'],
   transformIgnorePatterns: [

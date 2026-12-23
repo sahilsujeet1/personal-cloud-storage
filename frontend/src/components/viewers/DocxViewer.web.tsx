@@ -19,7 +19,7 @@ function neutralizeLinks(container: HTMLElement): void {
 }
 
 /** Web: renders .docx to HTML in the page with docx-preview. */
-export const DocxViewer: React.FC<ViewerProps> = ({ url, size, onError }) => {
+export const DocxViewer: React.FC<ViewerProps> = ({ url, size, onError, zoom = 1 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
 
@@ -52,7 +52,7 @@ export const DocxViewer: React.FC<ViewerProps> = ({ url, size, onError }) => {
           <ActivityIndicator size="large" color="#1976d2" />
         </View>
       )}
-      <div ref={containerRef} />
+      <div ref={containerRef} style={{ zoom }} />
     </ScrollView>
   );
 };

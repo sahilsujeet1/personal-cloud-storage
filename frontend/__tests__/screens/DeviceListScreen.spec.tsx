@@ -30,7 +30,7 @@ describe('DeviceListScreen', () => {
     expect(await screen.findByText('Office PC')).toBeTruthy();
     expect(screen.getByText('Online')).toBeTruthy();
     expect(screen.getByText('Offline')).toBeTruthy();
-    expect(screen.getByText('Never connected')).toBeTruthy();
+    expect(screen.getByText(/Never connected/)).toBeTruthy();
   });
 
   it('opens the file browser with the device details', async () => {

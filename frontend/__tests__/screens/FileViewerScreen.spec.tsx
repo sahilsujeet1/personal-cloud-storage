@@ -8,7 +8,7 @@ import { fileService } from '../../src/services/file.service';
  * Jest runs as iOS (jest-expo default), so this covers the native code paths.
  */
 describe('FileViewerScreen', () => {
-  const navigation = { setOptions: jest.fn() };
+  const navigation = { setOptions: jest.fn(), goBack: jest.fn() };
   const STREAM_URL = 'http://pc:3001/api/v1/files/stream/token/file';
 
   const open = (name: string, size = 1234) =>
@@ -22,6 +22,7 @@ describe('FileViewerScreen', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
     navigation.setOptions.mockReset();
+    navigation.goBack.mockReset();
     jest.spyOn(fileService, 'getStreamUrl').mockResolvedValue(STREAM_URL);
   });
 
@@ -46,6 +47,77 @@ describe('FileViewerScreen', () => {
   it('shows images', async () => {
     open('photo.jpg');
     expect(await screen.findByTestId('image-viewer')).toBeTruthy();
+  });
+
+  describe('gallery navigation and zoom', () => {
+    const files = [
+      { name: 'a.jpg', size: 100 },
+      { name: 'b.mp4', size: 200 },
+      { name: 'c.txt', size: 300 },
+    ];
+    const openGallery = (index: number) =>
+      render(
+        <FileViewerScreen
+          navigation={navigation}
+          route={{ params: { deviceId: 'dev-1', root: 'root-d', folder: 'Trip', files, index } }}
+        />
+      );
+
+    beforeEach(() => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        text: () => Promise.resolve('text body'),
+        headers: { get: () => 'bytes 0-8/9' },
+      }) as any;
+    });
+
+    it('shows the position and moves with the next/previous buttons', async () => {
+      openGallery(1);
+      expect(await screen.findByTestId('video-player')).toBeTruthy();
+      expect(screen.getByTestId('viewer-position').props.children.join('')).toContain('2 of 3');
+
+      fireEvent.press(screen.getByTestId('viewer-next-button'));
+      expect(await screen.findByTestId('text-viewer')).toBeTruthy();
+      expect(fileService.getStreamUrl).toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/c.txt');
+      expect(screen.queryByTestId('viewer-next-button')).toBeNull(); // last file
+
+      fireEvent.press(screen.getByTestId('viewer-prev-button'));
+      fireEvent.press(await screen.findByTestId('viewer-prev-button'));
+      expect(await screen.findByTestId('image-viewer')).toBeTruthy();
+      expect(screen.queryByTestId('viewer-prev-button')).toBeNull(); // first file
+    });
+
+    it('pre-loads links for neighbouring files', async () => {
+      openGallery(1);
+      await screen.findByTestId('video-player');
+      await waitFor(() => {
+        expect(fileService.getStreamUrl).toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/a.jpg');
+        expect(fileService.getStreamUrl).toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/c.txt');
+      });
+    });
+
+    it('zooms images with the toolbar and resets when moving on', async () => {
+      openGallery(0);
+      await screen.findByTestId('image-viewer');
+      expect(screen.getByText('100%')).toBeTruthy();
+
+      fireEvent.press(screen.getByTestId('zoom-in-button'));
+      expect(screen.getByText('125%')).toBeTruthy();
+      fireEvent.press(screen.getByTestId('zoom-out-button'));
+      fireEvent.press(screen.getByTestId('zoom-out-button')); // can't go below 100% for images
+      expect(screen.getByText('100%')).toBeTruthy();
+
+      fireEvent.press(screen.getByTestId('zoom-in-button'));
+      fireEvent.press(screen.getByTestId('viewer-next-button'));
+      await screen.findByTestId('video-player');
+      expect(screen.queryByTestId('zoom-in-button')).toBeNull(); // no zoom for video
+    });
+
+    it('goes back with the back button', async () => {
+      openGallery(0);
+      fireEvent.press(await screen.findByTestId('viewer-back-button'));
+      expect(navigation.goBack).toHaveBeenCalled();
+    });
   });
 
   it('shows PDFs in a web view on iOS', async () => {

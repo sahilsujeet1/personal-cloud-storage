@@ -44,3 +44,14 @@ jest.mock('expo-sharing', () => ({
   isAvailableAsync: jest.fn(() => Promise.resolve(true)),
   shareAsync: jest.fn(() => Promise.resolve()),
 }));
+
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+
+// Icon fonts can't load under Jest; render the icon name as text instead
+jest.mock('@expo/vector-icons', () => {
+  const React = require('react');
+  const { Text } = require('react-native');
+  const Icon = ({ name, ...props }) => React.createElement(Text, { ...props, accessibilityLabel: props.accessibilityLabel }, `[${name}]`);
+  Icon.glyphMap = {};
+  return { Ionicons: Icon };
+});
