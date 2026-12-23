@@ -2,6 +2,8 @@
 
 > **Make Local Hard Drives Accessible Online Securely**
 
+> **Current status and setup (2026-12-23):** see [CURRENT_PROJECT_STATUS.md](CURRENT_PROJECT_STATUS.md) for what works and how to run it locally (Windows: `npm run db`, `npm run dev:backend`, `npm run dev:frontend`, `npm run agent`), and [docs/AI_AGENT_CONTEXT.md](docs/AI_AGENT_CONTEXT.md) for architecture, API, codebase map and change log. Parts of the original plan below are outdated: the tunnel is a built-in WebSocket relay (not Sish), and Redis is not used.
+
 A cross-platform distributed system that transforms any local hard drive into secure cloud storage accessible from anywhere on the internet—without requiring ISP port forwarding.
 
 ## 🎯 Project Vision

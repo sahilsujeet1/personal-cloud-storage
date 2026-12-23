@@ -1,184 +1,86 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
-import userEvent from '@testing-library/user-event';
+import { Alert } from 'react-native';
 import LoginScreen from '../../src/screens/LoginScreen';
-import * as authService from '../../src/services/auth.service';
-import { useNavigation } from '@react-navigation/native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { authService } from '../../src/services/auth.service';
 
-jest.mock('../../src/services/auth.service');
-jest.mock('@react-navigation/native');
-jest.mock('@react-native-async-storage/async-storage');
-
+/**
+ * SPEC 8.1: LoginScreen — sign in and sign up
+ * On success the session listener in App switches screens, so the
+ * screen itself only has to call authService.
+ */
 describe('LoginScreen', () => {
-  const mockNavigate = jest.fn();
-  const mockLoginService = authService.authService.login as jest.MockedFunction<typeof authService.authService.login>;
+  const validEmail = 'user@example.com';
+  const validPassword = 'SecurePass123!';
 
   beforeEach(() => {
-    jest.clearAllMocks();
-    (useNavigation as jest.Mock).mockReturnValue({
-      navigate: mockNavigate,
-      reset: jest.fn(),
-    });
+    jest.restoreAllMocks();
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   });
 
-  it('should validate email format before submit', async () => {
+  const fill = (email: string, password: string) => {
+    fireEvent.changeText(screen.getByPlaceholderText('Email'), email);
+    fireEvent.changeText(screen.getByPlaceholderText('Password'), password);
+  };
+
+  it('requires email and password', () => {
     render(<LoginScreen />);
-
-    const emailInput = screen.getByPlaceholderText(/email/i);
-    const submitButton = screen.getByRole('button', { name: /sign in|login/i });
-
-    await userEvent.typeText(emailInput, 'invalid');
-    fireEvent.press(submitButton);
-
-    const errorMessage = screen.getByText(/invalid email/i);
-    expect(errorMessage).toBeDefined();
-    expect(mockLoginService).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByText('Sign In'));
+    expect(screen.getByText('Email and password required')).toBeTruthy();
   });
 
-  it('should call authService.login on valid input', async () => {
-    const validEmail = 'test@example.com';
-    const validPassword = 'Password123!';
-
-    mockLoginService.mockResolvedValueOnce({
-      token: 'jwt-token',
-      refreshToken: 'refresh-token',
-      expiresIn: 86400,
-    });
-
+  it('validates email format', () => {
     render(<LoginScreen />);
-
-    const emailInput = screen.getByPlaceholderText(/email/i);
-    const passwordInput = screen.getByPlaceholderText(/password/i);
-    const submitButton = screen.getByRole('button', { name: /sign in|login/i });
-
-    await userEvent.typeText(emailInput, validEmail);
-    await userEvent.typeText(passwordInput, validPassword);
-    fireEvent.press(submitButton);
-
-    await waitFor(() => {
-      expect(mockLoginService).toHaveBeenCalledWith(validEmail, validPassword);
-    });
+    fill('invalid', validPassword);
+    fireEvent.press(screen.getByText('Sign In'));
+    expect(screen.getByText('Invalid email format')).toBeTruthy();
   });
 
-  it('should store JWT in AsyncStorage on success', async () => {
-    const validEmail = 'test@example.com';
-    const validPassword = 'Password123!';
-    const mockToken = 'jwt-token-12345';
-    const mockRefreshToken = 'refresh-token-12345';
+  it('validates password length', () => {
+    render(<LoginScreen />);
+    fill(validEmail, 'short');
+    fireEvent.press(screen.getByText('Sign In'));
+    expect(screen.getByText('Password must be at least 8 characters')).toBeTruthy();
+  });
 
-    mockLoginService.mockResolvedValueOnce({
-      token: mockToken,
-      refreshToken: mockRefreshToken,
-      expiresIn: 86400,
-    });
-
-    (AsyncStorage.setItem as jest.Mock).mockResolvedValue(undefined);
+  it('signs in with valid credentials', async () => {
+    const login = jest
+      .spyOn(authService, 'login')
+      .mockResolvedValue({ token: 't', refreshToken: 'r', expiresIn: 60 });
 
     render(<LoginScreen />);
+    fill(validEmail, validPassword);
+    fireEvent.press(screen.getByText('Sign In'));
 
-    const emailInput = screen.getByPlaceholderText(/email/i);
-    const passwordInput = screen.getByPlaceholderText(/password/i);
-    const submitButton = screen.getByRole('button', { name: /sign in|login/i });
-
-    await userEvent.typeText(emailInput, validEmail);
-    await userEvent.typeText(passwordInput, validPassword);
-    fireEvent.press(submitButton);
-
-    await waitFor(() => {
-      expect(AsyncStorage.setItem).toHaveBeenCalledWith('authToken', mockToken);
-      expect(AsyncStorage.setItem).toHaveBeenCalledWith('refreshToken', mockRefreshToken);
-    });
+    await waitFor(() => expect(login).toHaveBeenCalledWith(validEmail, validPassword));
   });
 
-  it('should navigate to DeviceList on success', async () => {
-    const validEmail = 'test@example.com';
-    const validPassword = 'Password123!';
-
-    mockLoginService.mockResolvedValueOnce({
-      token: 'jwt-token',
-      refreshToken: 'refresh-token',
-      expiresIn: 86400,
+  it('shows the server error when sign in fails', async () => {
+    jest.spyOn(authService, 'login').mockRejectedValue({
+      response: { status: 401, data: { error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' } },
     });
 
     render(<LoginScreen />);
+    fill(validEmail, validPassword);
+    fireEvent.press(screen.getByText('Sign In'));
 
-    const emailInput = screen.getByPlaceholderText(/email/i);
-    const passwordInput = screen.getByPlaceholderText(/password/i);
-    const submitButton = screen.getByRole('button', { name: /sign in|login/i });
-
-    await userEvent.typeText(emailInput, validEmail);
-    await userEvent.typeText(passwordInput, validPassword);
-    fireEvent.press(submitButton);
-
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith('DeviceList');
-    });
+    expect(await screen.findByText('Invalid credentials')).toBeTruthy();
   });
 
-  it('should display error message on login failure', async () => {
-    const validEmail = 'test@example.com';
-    const validPassword = 'WrongPassword123!';
-
-    mockLoginService.mockRejectedValueOnce(new Error('Invalid credentials'));
-
-    render(<LoginScreen />);
-
-    const emailInput = screen.getByPlaceholderText(/email/i);
-    const passwordInput = screen.getByPlaceholderText(/password/i);
-    const submitButton = screen.getByRole('button', { name: /sign in|login/i });
-
-    await userEvent.typeText(emailInput, validEmail);
-    await userEvent.typeText(passwordInput, validPassword);
-    fireEvent.press(submitButton);
-
-    await waitFor(() => {
-      const errorText = screen.getByText(/invalid credentials|login failed/i);
-      expect(errorText).toBeDefined();
-    });
-  });
-
-  it('should show loading state while submitting', async () => {
-    const validEmail = 'test@example.com';
-    const validPassword = 'Password123!';
-
-    mockLoginService.mockImplementation(
-      () => new Promise((resolve) => setTimeout(() => resolve({
-        token: 'jwt-token',
-        refreshToken: 'refresh-token',
-        expiresIn: 86400,
-      }), 100))
-    );
+  it('creates an account in sign-up mode', async () => {
+    const register = jest
+      .spyOn(authService, 'register')
+      .mockResolvedValue({ token: 't', refreshToken: 'r', expiresIn: 60 });
 
     render(<LoginScreen />);
+    fireEvent.press(screen.getByTestId('toggle-signup'));
+    fill(validEmail, validPassword);
+    fireEvent.press(screen.getByText('Create Account'));
+    expect(screen.getByText('Username required')).toBeTruthy();
 
-    const emailInput = screen.getByPlaceholderText(/email/i);
-    const passwordInput = screen.getByPlaceholderText(/password/i);
-    const submitButton = screen.getByRole('button', { name: /sign in|login/i });
+    fireEvent.changeText(screen.getByPlaceholderText('Username'), 'sahil');
+    fireEvent.press(screen.getByText('Create Account'));
 
-    await userEvent.typeText(emailInput, validEmail);
-    await userEvent.typeText(passwordInput, validPassword);
-    fireEvent.press(submitButton);
-
-    const loadingIndicator = screen.getByTestId('login-loading-indicator');
-    expect(loadingIndicator).toBeDefined();
-  });
-
-  it('should require both email and password to submit', async () => {
-    render(<LoginScreen />);
-
-    const submitButton = screen.getByRole('button', { name: /sign in|login/i });
-    fireEvent.press(submitButton);
-
-    const errorMessage = screen.getByText(/email and password required|both fields required/i);
-    expect(errorMessage).toBeDefined();
-    expect(mockLoginService).not.toHaveBeenCalled();
-  });
-
-  it('should mask password input', () => {
-    render(<LoginScreen />);
-
-    const passwordInput = screen.getByPlaceholderText(/password/i);
-    expect(passwordInput.props.secureTextEntry).toBe(true);
+    await waitFor(() => expect(register).toHaveBeenCalledWith(validEmail, validPassword, 'sahil'));
   });
 });

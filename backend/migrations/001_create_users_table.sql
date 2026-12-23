@@ -2,8 +2,6 @@
 -- Purpose: Store user accounts with secure password hashing
 -- Created: 2026-09-07
 
--- Drop table if exists (for development; never use in production)
-DROP TABLE IF EXISTS users CASCADE;
 
 -- Create users table
 CREATE TABLE users (

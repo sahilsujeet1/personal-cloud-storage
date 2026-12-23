@@ -12,7 +12,7 @@
     "install:all": "npm install && npm install --workspace backend && npm install --workspace frontend && npm install --workspace client-service",
     "dev": "npm run dev:backend & npm run dev:frontend & npm run dev:client-service",
     "dev:backend": "npm run dev --workspace backend",
-    "dev:frontend": "npm run dev --workspace frontend",
+    "dev:frontend": "npm run web --workspace frontend",
     "dev:client-service": "npm run dev --workspace client-service",
     "test": "npm run test:unit && npm run test:integration",
     "test:unit": "jest --config jest.config.js",
@@ -45,7 +45,10 @@
     "docs": "echo 'See docs/ directory for documentation'",
     "docs:architecture": "cat docs/ARCHITECTURE.md",
     "docs:api": "cat docs/API.md",
-    "docs:specs": "cat .claude/SPECS.md"
+    "docs:specs": "cat .claude/SPECS.md",
+    "agent": "npm run dev --workspace client-service",
+    "e2e:smoke": "node scripts/e2e-smoke.mjs",
+    "db": "node scripts/local-db.mjs"
   },
   "engines": {
     "node": ">=20.0.0",
@@ -74,5 +77,10 @@
     "peer-to-peer"
   ],
   "author": "PCS Team",
-  "license": "MIT"
+  "license": "MIT",
+  "overrides": {
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "react-native": "0.72.10"
+  }
 }

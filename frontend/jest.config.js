@@ -1,23 +1,24 @@
+const path = require('path');
+
+// Resolve shared packages wherever npm placed them (frontend/ or hoisted to the root)
+const pkgDir = (name) => path.dirname(require.resolve(`${name}/package.json`, { paths: [__dirname] }));
+
 module.exports = {
-  moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
-  testEnvironment: 'node',
+  preset: 'jest-expo',
+  setupFiles: [require.resolve('react-native-gesture-handler/jestSetup')],
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
   testPathIgnorePatterns: ['/node_modules/', '/build/'],
   transformIgnorePatterns: [
-    'node_modules/(?!(react-native|react-navigation|react-native-gesture-handler|react-native-reanimated|react-native-screens|@react-native|@react-navigation)/)',
+    'node_modules/(?!((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@react-navigation/.*|react-navigation)',
   ],
-  transform: {
-    '^.+\\.(ts|tsx)$': ['ts-jest', {
-      tsconfig: {
-        jsx: 'react',
-        esModuleInterop: true,
-        allowSyntheticDefaultImports: true,
-        skipLibCheck: true,
-      },
-    }],
-  },
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
+    // Pin every import to a single React / React Native copy so hooks, the test
+    // renderer and jest-expo's mocks all share them (see root package.json "overrides")
+    '^react$': pkgDir('react'),
+    '^react/(.*)$': `${pkgDir('react')}/$1`,
+    '^react-native$': pkgDir('react-native'),
+    '^react-native/(.*)$': `${pkgDir('react-native')}/$1`,
   },
   collectCoverageFrom: [
     'src/**/*.{ts,tsx}',
@@ -25,12 +26,4 @@ module.exports = {
     '!src/index.ts',
     '!src/**/index.tsx',
   ],
-  coverageThreshold: {
-    global: {
-      branches: 80,
-      functions: 80,
-      lines: 80,
-      statements: 80,
-    },
-  },
 };

@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "Personal Cloud Storage",
+    "slug": "pcs-frontend",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTabletMode": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "webpack",
+      "output": "server"
+    },
+    "scheme": "pcs",
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ]
+  }
+}

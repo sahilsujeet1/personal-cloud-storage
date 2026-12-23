@@ -55,21 +55,32 @@ export interface InitializeRegistrationResponse {
 export interface ConfirmRegistrationRequest {
   registrationCode: string;
   devicePassword?: string; // optional
+  deviceName?: string; // optional rename at confirmation time
 }
 
 export interface ConfirmRegistrationResponse {
   deviceId: string;
+  deviceName: string;
   registrationSuccess: boolean;
-  tunnelUrl?: string;
 }
+
+export type RegistrationStatusResponse =
+  | { status: 'pending' }
+  | { status: 'confirmed'; deviceId: string; deviceToken: string };
 
 export interface GetDeviceResponse {
   id: string;
   name: string;
   type: DeviceType;
-  isActive: boolean;
+  isActive: boolean; // agent currently connected to the relay
+  isPasswordProtected: boolean;
   lastSeenAt?: Date;
   createdAt: Date;
+}
+
+export interface UnlockDeviceResponse {
+  unlockToken: string;
+  expiresIn: number;
 }
 
 export interface UpdateDeviceRequest {
@@ -87,15 +98,6 @@ export interface UpdateDeviceResponse {
 export interface DeleteDeviceResponse {
   success: boolean;
   message: string;
-}
-
-export interface RecordHeartbeatRequest {
-  status: 'online' | 'offline';
-}
-
-export interface RecordHeartbeatResponse {
-  success: boolean;
-  lastSeenAt: Date;
 }
 
 // Custom error types
@@ -140,5 +142,11 @@ export class ForbiddenError extends DeviceError {
 export class DevicePasswordError extends DeviceError {
   constructor(message = 'Invalid device password') {
     super(message, 'INVALID_PASSWORD');
+  }
+}
+
+export class DeviceValidationError extends DeviceError {
+  constructor(message: string) {
+    super(message, 'VALIDATION_ERROR');
   }
 }

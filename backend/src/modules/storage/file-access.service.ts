@@ -45,7 +45,8 @@ const CHUNK_SIZE = 1024 * 1024; // 1MB chunks
 
 @Injectable()
 export class FileAccessService {
-  constructor(private db: any) {}
+  // Mock database - in production, this would be injected DatabaseService
+  private db: any = {};
 
   /**
    * List subfolders in a parent folder

@@ -11,9 +11,10 @@
  */
 
 import * as bcrypt from 'bcrypt';
-import * as jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import { Injectable } from '@nestjs/common';
+import { DatabaseService } from '../../database/database.service';
+import { signToken, verifyToken, TokenType } from './tokens';
 
 // Custom error types
 export class AuthError extends Error {
@@ -56,9 +57,8 @@ export class TokenExpiredError extends AuthError {
 // Constants
 const BCRYPT_COST = 12;
 const PASSWORD_MIN_LENGTH = 8;
-const JWT_EXPIRY_SECONDS = 86400; // 24 hours
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-key';
-const JWT_ALGORITHM = 'HS256';
+export const JWT_EXPIRY_SECONDS = 86400; // 24 hours
+const REFRESH_EXPIRY_SECONDS = 7 * 24 * 60 * 60; // 7 days
 
 // DTO types
 export interface RegisterRequest {
@@ -86,14 +86,21 @@ export interface LoginResponse {
 
 export interface TokenPayload {
   sub: string; // subject (user ID)
-  email?: string;
+  type: TokenType;
   iat: number; // issued at
   exp: number; // expiration
 }
 
+export interface UserProfile {
+  userId: string;
+  email: string;
+  username: string;
+  createdAt: Date;
+}
+
 @Injectable()
 export class AuthService {
-  constructor(private db: any) {}
+  constructor(private db: DatabaseService) {}
 
   /**
    * Register a new user
@@ -118,7 +125,7 @@ export class AuthService {
     }
 
     // Check for duplicate email
-    const existingEmail = await this.db.query(
+    const existingEmail = await this.db.queryOne(
       'SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL',
       [email.toLowerCase()] // Normalize email
     );
@@ -128,7 +135,7 @@ export class AuthService {
     }
 
     // Check for duplicate username
-    const existingUsername = await this.db.query(
+    const existingUsername = await this.db.queryOne(
       'SELECT id FROM users WHERE username = $1 AND deleted_at IS NULL',
       [username]
     );
@@ -144,7 +151,7 @@ export class AuthService {
     const userId = uuidv4();
     const now = new Date();
 
-    const user = await this.db.query(
+    const user = await this.db.queryOne(
       'INSERT INTO users (id, email, username, password_hash, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, email, username',
       [userId, email.toLowerCase(), username, passwordHash, now, now]
     );
@@ -165,7 +172,7 @@ export class AuthService {
    */
   async login(email: string, password: string): Promise<LoginResponse> {
     // Find user by email (case-insensitive)
-    const user = await this.db.query(
+    const user = await this.db.queryOne(
       'SELECT id, email, password_hash FROM users WHERE email = $1 AND deleted_at IS NULL',
       [email.toLowerCase()]
     );
@@ -200,13 +207,7 @@ export class AuthService {
    * Algorithm: HS256
    */
   async generateToken(userId: string): Promise<string> {
-    const payload: TokenPayload = {
-      sub: userId,
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + JWT_EXPIRY_SECONDS,
-    };
-
-    return jwt.sign(payload, JWT_SECRET, { algorithm: JWT_ALGORITHM });
+    return signToken({ sub: userId, type: 'access' }, JWT_EXPIRY_SECONDS);
   }
 
   /**
@@ -215,34 +216,47 @@ export class AuthService {
    * Used only for token refresh, not API access
    */
   async generateRefreshToken(userId: string): Promise<string> {
-    const refreshExpirySeconds = 7 * 24 * 60 * 60; // 7 days
-
-    const payload: TokenPayload = {
-      sub: userId,
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + refreshExpirySeconds,
-    };
-
-    return jwt.sign(payload, JWT_SECRET, { algorithm: JWT_ALGORITHM });
+    return signToken({ sub: userId, type: 'refresh' }, REFRESH_EXPIRY_SECONDS);
   }
 
   /**
-   * Verify JWT token
+   * Verify JWT token of the expected type (access by default)
    * SPEC: SPECS.md → Module 1 → Spec 1.4
    *
    * @throws TokenExpiredError if token expired
-   * @throws Error if token invalid or signature wrong
+   * @throws Error if token invalid, signature wrong, or wrong type
    */
-  async verifyToken(token: string): Promise<TokenPayload> {
+  async verifyToken(token: string, expectedType: TokenType = 'access'): Promise<TokenPayload> {
     try {
-      const decoded = jwt.verify(token, JWT_SECRET, { algorithms: [JWT_ALGORITHM] });
-      return decoded as TokenPayload;
+      return verifyToken(token, expectedType) as TokenPayload;
     } catch (error) {
       if ((error as any).name === 'TokenExpiredError') {
         throw new TokenExpiredError();
       }
       throw new Error(`Invalid token format: ${(error as any).message}`);
     }
+  }
+
+  /**
+   * Fetch the profile of an existing user
+   * @throws InvalidCredentialsError if the user no longer exists
+   */
+  async getUser(userId: string): Promise<UserProfile> {
+    const user = await this.db.queryOne(
+      'SELECT id, email, username, created_at FROM users WHERE id = $1 AND deleted_at IS NULL',
+      [userId]
+    );
+
+    if (!user) {
+      throw new InvalidCredentialsError();
+    }
+
+    return {
+      userId: user.id,
+      email: user.email,
+      username: user.username,
+      createdAt: user.created_at,
+    };
   }
 
   /**
