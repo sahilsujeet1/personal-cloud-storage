@@ -10,7 +10,10 @@
  * Who may use it (the server's disks are powerful, so exactly one account):
  * - HOST_STORAGE_OWNER=<email>, or
  * - outside production, the first account created on this server.
- * HOST_STORAGE=off turns it off. Deleting the device turns it off for that account.
+ * HOST_STORAGE=off turns it off. Deleting the device turns it off for that account
+ * until they add it back from Add device (restore() creates a fresh device, so
+ * disks registered before — and whose passwords were removed with the device —
+ * are not exposed again).
  *
  * Test only: HOST_STORAGE_TEST_VOLUMES=<file> gives the host agent fake disks.
  */
@@ -24,6 +27,8 @@ import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@ne
 import { DatabaseService } from '../../database/database.service';
 import { signToken } from '../auth/tokens';
 import { RelayRegistry } from '../relay/relay.registry';
+import { ForbiddenError } from './device.types';
+import { StorageValidationError } from './storage.types';
 
 const DEVICE_TOKEN_SECONDS = 365 * 24 * 60 * 60;
 const MIN_RESTART_MS = 2_000;
@@ -117,23 +122,61 @@ export class HostAgentService implements OnApplicationBootstrap, OnModuleDestroy
   private async ensure(userId: string): Promise<HostDevice | null> {
     if ((await this.ownerId()) !== userId) return null;
 
-    let row = await this.db.queryOne<HostRow>(
-      'SELECT id, user_id, device_name, deleted_at FROM devices WHERE user_id = $1 AND is_host ORDER BY created_at DESC LIMIT 1',
-      [userId]
-    );
-    if (row?.deleted_at) return null; // the owner removed it: respect that
+    let row = await this.latestRow(userId);
+    if (row?.deleted_at) return null; // the owner removed it: respect that (Add device offers it again)
     if (!row) {
-      row = await this.db.queryOne<HostRow>(
-        `INSERT INTO devices (user_id, device_name, device_type, device_uuid, is_registered, is_active, is_host)
-         VALUES ($1, $2, $3, $4, TRUE, FALSE, TRUE) RETURNING id, user_id, device_name, deleted_at`,
-        [userId, `${os.hostname()} (this server)`.slice(0, 255), PLATFORM_TYPE[process.platform] || 'LINUX', `host-${randomUUID()}`]
-      );
-      this.logger.log(`This server's disks are now available to the account that owns it (device ${row!.id})`);
+      row = await this.createRow(userId);
+      this.logger.log(`This server's disks are now available to the account that owns it (device ${row.id})`);
     }
 
     this.deviceId = row!.id;
     if (!this.child && !this.restartTimer) this.start(row!.id);
     return { id: row!.id, name: row!.device_name };
+  }
+
+  /** For the owner after they removed the server's computer: what can be added back. */
+  async removedFor(userId: string): Promise<{ name: string } | null> {
+    if (!this.enabled || (await this.ownerId()) !== userId) return null;
+    const row = await this.latestRow(userId);
+    return row?.deleted_at ? { name: this.hostName() } : null;
+  }
+
+  /** Adds the server's computer back for its owner (as a new device). */
+  async restore(userId: string): Promise<HostDevice> {
+    if (!this.enabled) throw new StorageValidationError('Sharing this server’s disks is turned off (HOST_STORAGE=off)');
+    if ((await this.ownerId()) !== userId) throw new ForbiddenError('Only the account that owns this server can add its computer');
+    const latest = await this.latestRow(userId);
+    if (latest && !latest.deleted_at) return (await this.ensure(userId))!;
+
+    const row = await this.createRow(userId);
+    this.deviceId = row.id;
+    clearTimeout(this.restartTimer);
+    this.restartTimer = undefined;
+    this.restartMs = MIN_RESTART_MS;
+    this.child?.kill(); // an agent still running for the removed device
+    this.start(row.id);
+    this.logger.log(`This server's computer was added back (device ${row.id})`);
+    return { id: row.id, name: row.device_name };
+  }
+
+  private latestRow(userId: string): Promise<HostRow | null> {
+    return this.db.queryOne<HostRow>(
+      'SELECT id, user_id, device_name, deleted_at FROM devices WHERE user_id = $1 AND is_host ORDER BY created_at DESC LIMIT 1',
+      [userId]
+    );
+  }
+
+  private hostName(): string {
+    return `${os.hostname()} (this server)`.slice(0, 255);
+  }
+
+  private async createRow(userId: string): Promise<HostRow> {
+    const row = await this.db.queryOne<HostRow>(
+      `INSERT INTO devices (user_id, device_name, device_type, device_uuid, is_registered, is_active, is_host)
+       VALUES ($1, $2, $3, $4, TRUE, FALSE, TRUE) RETURNING id, user_id, device_name, deleted_at`,
+      [userId, this.hostName(), PLATFORM_TYPE[process.platform] || 'LINUX', `host-${randomUUID()}`]
+    );
+    return row!;
   }
 
   /** HOST_STORAGE_OWNER, or (outside production) the first account on this server. */
@@ -213,8 +256,8 @@ export class HostAgentService implements OnApplicationBootstrap, OnModuleDestroy
     child.stderr?.on('data', log);
     child.on('error', (error) => this.logger.warn(`Could not start the server's agent: ${error.message}`));
     child.on('exit', (code) => {
-      this.child = undefined;
-      if (this.stopping) return;
+      if (this.child === child) this.child = undefined;
+      if (this.stopping || this.deviceId !== deviceId) return; // shutting down, or replaced (restore)
       if (code === EXIT_UNAUTHORIZED) {
         this.logger.log('Server storage turned off (its device was removed)');
         this.deviceId = undefined;

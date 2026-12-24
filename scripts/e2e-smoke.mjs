@@ -381,7 +381,19 @@ async function main() {
   const strangerStorage = (await api('GET', '/v1/storage', { token: stranger.token })).data;
   assert(strangerStorage.host === null && !strangerStorage.available.some((v) => v.deviceId === hostId), "other accounts don't get the server's disks");
   assert((await api('GET', `/v1/devices/${hostId}/drives`, { token: stranger.token })).status === 403, "other accounts can't open the server's computer");
-  ok("Server storage: the server's own disks offered to its owner without pairing, registered and browsed; hidden from other accounts");
+  // Removing the server's computer is respected, and Add device offers it back
+  assert((await api('DELETE', `/v1/devices/${hostId}`, { token })).status === 200, 'remove server computer');
+  const afterRemove = (await api('GET', '/v1/storage', { token })).data;
+  assert(afterRemove.host === null && afterRemove.hostRemoved?.name.includes('(this server)'), `removed server offered again ${JSON.stringify(afterRemove.hostRemoved)}`);
+  assert(!(await api('GET', '/v1/devices', { token })).data.some((d) => d.isHost), 'removed server stays removed');
+  assert((await api('POST', '/v1/storage/server', { token: stranger.token })).status === 403, "other accounts can't add the server's computer");
+  const readded = await api('POST', '/v1/storage/server', { token });
+  assert(readded.status === 200 && readded.data.deviceId !== hostId, `add server back → ${readded.status} ${JSON.stringify(readded.data)}`);
+  await waitFor(async () => {
+    const view = (await api('GET', '/v1/storage', { token })).data;
+    return view.host?.deviceId === readded.data.deviceId && view.host.online && view.available.some((v) => v.key === 'test:HOST-1');
+  }, 'server computer back online with its disk offered again', 90_000);
+  ok("Server storage: the server's own disks offered to its owner without pairing, registered and browsed; hidden from other accounts; removing it is respected and Add device adds it back (as a new computer, disks to register again)");
 
   // Uploads: chunked, out of order, paused, resumed (last chunk as base64 like phones send), byte-identical; cancel cleans up
   assert((await api('POST', `/v1/devices/${deviceId}/files/mkdir`, { token, body: { root, path: '', name: 'Uploads' } })).status === 201, 'mkdir Uploads');
