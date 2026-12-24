@@ -4,7 +4,7 @@ import { PropertiesResult } from '../services/file.service';
 import { formatFileSize } from '../utils/format';
 import { Button } from './ui/Button';
 import { FileIcon } from './ui/FileIcon';
-import { colors, radius, spacing } from '../theme';
+import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
 
 interface PropertiesModalProps {
   visible: boolean;
@@ -46,7 +46,7 @@ export const PropertiesModal: React.FC<PropertiesModalProps> = ({ visible, locat
   }
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} testID="properties-modal">
+    <Modal visible={visible} transparent animationType={MODAL_ANIMATION} onRequestClose={onClose} testID="properties-modal">
       <View style={styles.overlay}>
         <View style={styles.dialog}>
           <View style={styles.header}>

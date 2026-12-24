@@ -19,7 +19,6 @@ import { fileURLToPath } from 'url';
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EmbeddedPostgres = require(require.resolve('embedded-postgres', { paths: [path.join(ROOT, 'backend')] })).default;
-const { migrate } = require(path.join(ROOT, 'backend', 'scripts', 'migrate.js'));
 
 const PG_PORT = 54331;
 const API_PORT = 3901;
@@ -90,8 +89,7 @@ async function main() {
   await pg.start();
   await pg.createDatabase('pcs_e2e');
   const DATABASE_URL = `postgresql://pcs:pcs@127.0.0.1:${PG_PORT}/pcs_e2e`;
-  await migrate(DATABASE_URL);
-  ok('Postgres started and all migrations applied');
+  ok('Postgres started (empty database)');
 
   // Backend
   const tsNode = require.resolve('ts-node/dist/bin.js', { paths: [ROOT] });
@@ -99,7 +97,15 @@ async function main() {
     DATABASE_URL, PORT: String(API_PORT), JWT_SECRET: randomBytes(32).toString('hex'), NODE_ENV: 'development',
   });
   await waitFor(() => backend.output.includes('Backend API running'), 'backend start');
-  ok('Backend started');
+  // The backend applies pending migrations itself on startup
+  const { Client } = require(require.resolve('pg', { paths: [path.join(ROOT, 'backend')] }));
+  const db = new Client({ connectionString: DATABASE_URL });
+  await db.connect();
+  const applied = (await db.query('SELECT filename FROM schema_migrations ORDER BY filename')).rows.map((r) => r.filename);
+  await db.end();
+  const expected = fs.readdirSync(path.join(ROOT, 'backend', 'migrations')).filter((f) => f.endsWith('.sql')).sort();
+  assert(JSON.stringify(applied) === JSON.stringify(expected), `migrations applied by backend: ${applied.join(', ')}`);
+  ok(`Backend started and applied all ${expected.length} migrations itself`);
 
   // User signs up
   const email = `e2e-${Date.now()}@example.com`;
@@ -192,11 +198,79 @@ async function main() {
   assert(fs.existsSync(path.join(share, 'readme.txt')), 'original untouched');
   ok('File operations on real files: new folder, copy (clash → "(1)"), rename, move, properties, delete');
 
+  // Sharing with access control
+  const newUser = async (prefix) => {
+    const e = `${prefix}-${Date.now()}@example.com`;
+    const r = await api('POST', '/v1/auth/register', { body: { email: e, password: 'Str0ng!Passw0rd', username: `${prefix}${Date.now()}` } });
+    assert(r.status === 201, `register ${prefix}`);
+    return { email: e, token: r.data.token };
+  };
+  const friend = await newUser('friend');
+  const stranger = await newUser('stranger');
+  const created = await api('POST', '/v1/shares', {
+    token,
+    body: {
+      deviceId,
+      access: 'restricted',
+      emails: [friend.email.toUpperCase()], // emails are matched case-insensitively
+      items: [
+        { root, path: 'Videos', name: 'Videos', type: 'dir' },
+        { root, path: 'readme.txt', name: 'readme.txt', type: 'file' },
+      ],
+    },
+  });
+  assert(created.status === 201, `create share → ${created.status} ${JSON.stringify(created.data)}`);
+  const shareToken = created.data.share.token;
+  assert(created.data.share.title === 'Videos and 1 more' && created.data.share.url.endsWith(`/s/${shareToken}`), 'share summary');
+  assert(created.data.emailed === false, 'no SMTP configured → not emailed');
+
+  const anon = await api('GET', `/v1/shared/${shareToken}`);
+  assert(anon.status === 401 && anon.data.code === 'SIGN_IN_REQUIRED', `anonymous → ${anon.status}`);
+  const strangerView = await api('GET', `/v1/shared/${shareToken}`, { token: stranger.token });
+  assert(strangerView.status === 403 && strangerView.data.code === 'NOT_INVITED', `not invited → ${strangerView.status}`);
+  const friendView = await api('GET', `/v1/shared/${shareToken}`, { token: friend.token });
+  assert(friendView.status === 200 && friendView.data.items.length === 2 && friendView.data.ownerName, `invited → ${friendView.status}`);
+
+  const inside = await api('GET', `/v1/shared/${shareToken}/items/0/files?path=`, { token: friend.token });
+  assert(inside.data.entries[0]?.name === 'holiday.mp4', 'browse inside shared folder');
+  const escapeShare = await api('GET', `/v1/shared/${shareToken}/items/0/files?path=..`, { token: friend.token });
+  assert(escapeShare.status === 400, `leaving the shared folder → ${escapeShare.status}`);
+  const sharedLink = await api('POST', `/v1/shared/${shareToken}/link`, { token: friend.token, body: { index: 0, path: 'holiday.mp4' } });
+  const sharedStream = await api('GET', sharedLink.data.url, { headers: { Range: 'bytes=0-99' } });
+  assert(sharedStream.status === 206 && sharedStream.data.equals(video.subarray(0, 100)), 'stream a file from a shared folder');
+
+  const received = await api('GET', '/v1/shares/received', { token: friend.token });
+  assert(received.data.some((r) => r.token === shareToken), 'appears in "shared with me"');
+  const mine = await api('GET', '/v1/shares', { token });
+  assert(mine.data[0].recipients[0] === friend.email.toLowerCase(), 'owner sees recipients');
+
+  const updated = await api('PATCH', `/v1/shares/${created.data.share.id}`, { token, body: { emails: [friend.email, stranger.email] } });
+  assert(updated.status === 200 && updated.data.share.recipients.length === 2, 'add a person');
+  assert((await api('GET', `/v1/shared/${shareToken}`, { token: stranger.token })).status === 200, 'newly invited can open');
+
+  const open = await api('POST', '/v1/shares', {
+    token,
+    body: { deviceId, access: 'anyone', allowDownload: false, expiresInDays: 7, items: [{ root, path: 'readme.txt', name: 'readme.txt', type: 'file' }] },
+  });
+  const openToken = open.data.share.token;
+  assert((await api('GET', `/v1/shared/${openToken}`)).status === 200, 'anyone with the link can open');
+  const openLink = await api('POST', `/v1/shared/${openToken}/link`, { body: { index: 0 } });
+  assert((await api('GET', openLink.data.url)).data.toString() === 'hello from my PC', 'view without signing in');
+  assert((await api('GET', `${openLink.data.url}?download=1`)).status === 403, 'downloads turned off → 403');
+  assert(open.data.share.expiresAt && new Date(open.data.share.expiresAt) > new Date(), 'expiry set');
+
+  assert((await api('DELETE', `/v1/shares/${created.data.share.id}`, { token })).status === 200, 'revoke');
+  const gone = await api('GET', `/v1/shared/${shareToken}`, { token: friend.token });
+  assert(gone.status === 410 && gone.data.code === 'SHARE_REVOKED', `revoked → ${gone.status}`);
+  assert((await api('GET', sharedLink.data.url, { headers: { Range: 'bytes=0-9' } })).status === 410, 'existing stream links stop working');
+  assert((await api('DELETE', `/v1/shares/${open.data.share.id}`, { token: friend.token })).status === 404, "can't revoke someone else's share");
+  ok('Sharing: invited-only links (sign-in, invite check, case-insensitive email), anyone-links, no-download, revoke');
+
   // Security
   const escape = await api('GET', `/v1/devices/${deviceId}/files/content?root=${root}&path=../outside-secret.txt`, { token });
   assert(escape.status === 403, `traversal → ${escape.status}`);
-  const otherReg = await api('POST', '/v1/auth/register', { body: { email: `x${email}`, password: 'Str0ng!Passw0rd', username: `x${Date.now()}` } });
-  const other = await api('GET', `/v1/devices/${deviceId}/drives`, { token: otherReg.data.token });
+  // (reuses an account from the sharing step: sign-up is rate limited to 3 per minute)
+  const other = await api('GET', `/v1/devices/${deviceId}/drives`, { token: stranger.token });
   assert(other.status === 403, `other user → ${other.status}`);
   ok("Path traversal blocked (403); another user can't access the device (403)");
 

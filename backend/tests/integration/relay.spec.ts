@@ -65,9 +65,12 @@ describe('Relay (integration)', () => {
   };
 
   /** Fake agent: serves `drives`, `list`, and `read` of FILE with range support. */
-  function startAgent(token = deviceToken): Promise<WebSocket> {
+  const ALL_OPERATIONS = 'drives,list,read,detect,localList,addShare,removeShare,mkdir,rename,delete,copy,move,stat';
+  function startAgent(token = deviceToken, capabilities: string | null = ALL_OPERATIONS): Promise<WebSocket> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(wsUrl, { headers: { Authorization: `Bearer ${token}` } });
+      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+      if (capabilities) headers['x-pcs-agent-capabilities'] = capabilities;
+      const ws = new WebSocket(wsUrl, { headers });
       const reads = new Map<string, { paused: boolean; cancelled: boolean }>();
 
       ws.on('message', async (raw) => {
@@ -427,6 +430,22 @@ describe('Relay (integration)', () => {
       const locked = await post('delete', { root: 'root-d', paths: ['locked.txt'] });
       expect(locked.status).toBe(403);
       expect(locked.body.code).toBe('READ_ONLY');
+    });
+
+    it('tells the user to restart an out-of-date agent instead of failing', async () => {
+      agent!.close();
+      await waitForOnline(false);
+      agent = await startAgent(deviceToken, null); // an agent from before capabilities existed
+      await waitForOnline(true);
+
+      const res = await post('mkdir', { root: 'root-d', path: '', name: 'New' });
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('AGENT_OUTDATED');
+      expect(res.body.error).toMatch(/Restart it/);
+      expect(operations).toHaveLength(0); // never sent to the agent
+
+      // Browsing still works with old agents
+      expect((await api().get(`/api/v1/devices/${DEVICE_ID}/drives`).set(auth)).status).toBe(200);
     });
 
     it('validates input before reaching the agent', async () => {

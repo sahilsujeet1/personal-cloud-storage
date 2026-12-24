@@ -3,7 +3,7 @@ import { Modal, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { formatFileSize } from '../utils/format';
 import { Button } from './ui/Button';
-import { colors, radius, spacing } from '../theme';
+import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
 
 interface DownloadProgressProps {
   visible: boolean;
@@ -23,7 +23,7 @@ export const DownloadProgress: React.FC<DownloadProgressProps> = ({
   totalBytes,
   onCancel,
 }) => (
-  <Modal testID="download-progress" visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+  <Modal testID="download-progress" visible={visible} transparent animationType={MODAL_ANIMATION} onRequestClose={onCancel}>
     <View style={styles.overlay}>
       <View style={styles.dialog}>
         <View style={styles.header}>

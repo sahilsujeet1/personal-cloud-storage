@@ -10,8 +10,18 @@ import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { assertJwtSecretConfigured } from './modules/auth/tokens';
 
+// Plain JS migration runner shared with `npm run migrate` (backend/scripts/migrate.js)
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { migrate } = require('../scripts/migrate.js');
+
 async function bootstrap() {
   assertJwtSecretConfigured(); // fail fast instead of signing with a default secret
+
+  // Keep the database schema in step with this code (a database started before
+  // new migrations existed would otherwise make new features fail)
+  if (process.env.AUTO_MIGRATE !== 'false' && process.env.DATABASE_URL) {
+    await migrate(process.env.DATABASE_URL);
+  }
 
   const app = await NestFactory.create(AppModule);
   app.enableShutdownHooks();
