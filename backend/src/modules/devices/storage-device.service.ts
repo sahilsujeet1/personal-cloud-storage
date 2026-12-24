@@ -134,6 +134,8 @@ export function sanitizeShares(value: unknown): DriveInfo[] {
         : undefined,
       totalBytes: bytes(s.totalBytes),
       freeBytes: bytes(s.freeBytes),
+      ...(typeof s.usedBytes === 'number' ? { usedBytes: bytes(s.usedBytes), usedComplete: s.usedComplete !== false } : {}),
+      ...(s.sizePending === true ? { sizePending: true } : {}),
     });
   }
   return shares;
@@ -343,7 +345,16 @@ export class StorageDeviceService implements OnModuleInit, OnModuleDestroy {
       removable: !!share.removable,
       status: share.status || 'available',
       isPasswordProtected: !!row?.is_password_protected,
-      ...(locked ? {} : { path: share.path, totalBytes: share.totalBytes, freeBytes: share.freeBytes }),
+      ...(locked
+        ? {}
+        : {
+            path: share.path,
+            totalBytes: share.totalBytes,
+            freeBytes: share.freeBytes,
+            usedBytes: share.usedBytes,
+            usedComplete: share.usedComplete,
+            sizePending: share.sizePending,
+          }),
     };
   }
 
