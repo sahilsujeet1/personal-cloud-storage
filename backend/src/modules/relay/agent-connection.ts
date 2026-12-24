@@ -71,7 +71,7 @@ export class AgentConnection extends EventEmitter {
   }
 
   /** @param timeoutMs override for slow operations (e.g. copying large folders) */
-  request<T>(operation: Exclude<RelayOperation, { op: 'read' }>, timeoutMs?: number): Promise<T> {
+  request<T>(operation: Exclude<RelayOperation, { op: 'read' | 'preview' }>, timeoutMs?: number): Promise<T> {
     return this.send<T>(randomUUID(), operation, timeoutMs);
   }
 
@@ -84,6 +84,17 @@ export class AgentConnection extends EventEmitter {
     root: string,
     path: string,
     range?: ByteRange
+  ): Promise<{ meta: ReadMeta; stream: Readable }> {
+    return this.openStream({ op: 'read', root, path, range });
+  }
+
+  /** A JPEG preview of a photo (size: one of the agent's preview sizes). */
+  openPreview(root: string, path: string, size: number): Promise<{ meta: ReadMeta; stream: Readable }> {
+    return this.openStream({ op: 'preview', root, path, size });
+  }
+
+  private async openStream(
+    operation: Extract<RelayOperation, { op: 'read' | 'preview' }>
   ): Promise<{ meta: ReadMeta; stream: Readable }> {
     const id = randomUUID();
     const stream = new Readable({
@@ -106,7 +117,7 @@ export class AgentConnection extends EventEmitter {
     // Register before sending so no early chunk is dropped
     this.streams.set(id, { stream, paused: false });
     try {
-      const meta = await this.send<ReadMeta>(id, { op: 'read', root, path, range });
+      const meta = await this.send<ReadMeta>(id, operation);
       return { meta, stream };
     } catch (error) {
       this.streams.delete(id);

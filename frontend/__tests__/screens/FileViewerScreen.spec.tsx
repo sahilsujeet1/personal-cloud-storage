@@ -87,13 +87,20 @@ describe('FileViewerScreen', () => {
       expect(screen.queryByTestId('viewer-prev-button')).toBeNull(); // first file
     });
 
-    it('pre-loads links for neighbouring files', async () => {
+    it('pre-loads only neighbouring photos (previews), after the current file', async () => {
       openGallery(1);
       await screen.findByTestId('video-player');
-      await waitFor(() => {
-        expect(fileService.getStreamUrl).toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/a.jpg');
-        expect(fileService.getStreamUrl).toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/c.txt');
-      });
+      await waitFor(() => expect(fileService.getStreamUrl).toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/a.jpg'), { timeout: 3000 });
+      expect(fileService.getStreamUrl).not.toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/c.txt');
+    });
+
+    it('shows a photo preview first and the original once zoomed in', async () => {
+      openGallery(0);
+      const image = await screen.findByTestId('image-viewer');
+      const source = () => JSON.stringify(image.findAll((n: any) => n.props?.source?.uri).map((n: any) => n.props.source.uri));
+      await waitFor(() => expect(source()).toContain('preview=1600'));
+      fireEvent.press(screen.getByTestId('zoom-in-button'));
+      await waitFor(() => expect(source()).not.toContain('preview='));
     });
 
     it('zooms images with the toolbar and resets when moving on', async () => {

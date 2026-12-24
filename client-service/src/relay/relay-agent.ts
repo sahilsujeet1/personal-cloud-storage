@@ -12,14 +12,15 @@ import WebSocket from 'ws';
 import { FsHandler } from './fs-handler';
 import { FileOps } from './file-ops';
 import { Uploads } from './uploads';
+import { Previews } from './previews';
 import { PathError } from './safe-path';
-import { AgentMessage, ByteRange, CAPABILITIES_HEADER, REQUEST_ID_BYTES, RelayError, ServerMessage, VOLUMES_CAPABILITY } from './relay.protocol';
+import { AgentMessage, CAPABILITIES_HEADER, REQUEST_ID_BYTES, RelayError, ServerMessage, VOLUMES_CAPABILITY } from './relay.protocol';
 
 // Every operation this agent handles (announced to the backend on connect)
 export const SUPPORTED_OPERATIONS = [
   'drives', 'list', 'read', 'detect', 'localList', 'addShare', 'removeShare',
   'mkdir', 'rename', 'delete', 'copy', 'move', 'stat',
-  'uploadStart', 'uploadChunk', 'uploadComplete', 'uploadCancel',
+  'uploadStart', 'uploadChunk', 'uploadComplete', 'uploadCancel', 'preview',
   VOLUMES_CAPABILITY, // sends storage events (disks attached, shares)
 ];
 
@@ -53,7 +54,8 @@ export class RelayAgent extends EventEmitter {
     private readonly deviceToken: string,
     private readonly fsHandler: FsHandler,
     private readonly fileOps?: FileOps,
-    private readonly uploads?: Uploads
+    private readonly uploads?: Uploads,
+    private readonly previews?: Previews
   ) {
     super();
   }
@@ -208,7 +210,10 @@ export class RelayAgent extends EventEmitter {
             data: await this.fsHandler.list(message.root, message.path),
           });
         case 'read':
-          return await this.startRead(id, message.root, message.path, message.range);
+          return this.startStream(id, await this.fsHandler.read(message.root, message.path, message.range));
+        case 'preview':
+          if (!this.previews) throw new PathError('BAD_REQUEST', 'Previews are not available on this computer');
+          return this.startStream(id, await this.previews.preview(message.root, message.path, message.size));
         case 'detect':
           return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.detect() });
         case 'localList':
@@ -251,8 +256,9 @@ export class RelayAgent extends EventEmitter {
     }
   }
 
-  private async startRead(id: string, root: string, path: string, range?: ByteRange): Promise<void> {
-    const { meta, stream } = await this.fsHandler.read(root, path, range);
+  /** Sends `res` (metadata), then the bytes as binary frames, then `end`. */
+  private startStream(id: string, opened: { meta: unknown; stream: Readable }): void {
+    const { meta, stream } = opened;
     const read: ActiveRead = { stream, serverPaused: false, socketPaused: false };
     this.reads.set(id, read);
     this.send({ t: 'res', id, ok: true, data: meta });

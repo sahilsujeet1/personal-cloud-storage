@@ -21,6 +21,15 @@ function isScriptable(fileName: string): boolean {
   return dot >= 0 && SCRIPTABLE_EXTENSIONS.has(fileName.slice(dot + 1).toLowerCase());
 }
 
+/** Preview sizes the agent makes (tiles / viewer). */
+export const PREVIEW_SIZES = [320, 1600];
+const PREVIEWABLE = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'tif', 'tiff', 'avif', 'heic', 'heif']);
+
+export function canPreview(fileName: string): boolean {
+  const dot = fileName.lastIndexOf('.');
+  return dot >= 0 && PREVIEWABLE.has(fileName.slice(dot + 1).toLowerCase());
+}
+
 export interface StreamFileOptions {
   res: Response;
   relay: RelayRegistry;
@@ -29,13 +38,34 @@ export interface StreamFileOptions {
   path: string;
   rangeHeader?: string;
   download?: boolean;
+  preview?: number; // a JPEG preview of this size instead of the original (photos)
 }
 
 /**
  * @throws HttpException (416 invalid range, or mapped relay/device errors)
  */
 export async function streamFile(options: StreamFileOptions): Promise<void> {
-  const { res, relay, deviceId, root, path, rangeHeader, download } = options;
+  const { res, relay, deviceId, root, path, rangeHeader, download, preview } = options;
+
+  if (preview && !download && PREVIEW_SIZES.includes(preview) && canPreview(path)) {
+    try {
+      const { meta, stream } = await relay.get(deviceId).openPreview(root, path, preview);
+      res.status(HttpStatus.OK);
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Content-Length', String(meta.totalSize));
+      res.setHeader('Last-Modified', new Date(meta.modifiedAt).toUTCString());
+      // Previews only change with the file: let the browser keep them (the URL is user-specific)
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(meta.name)}`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.on('close', () => stream.destroy());
+      stream.on('error', () => res.destroy());
+      stream.pipe(res);
+      return;
+    } catch {
+      // Agent too old, or the image can't be decoded: send the original instead
+    }
+  }
 
   const range = parseRangeHeader(rangeHeader);
   if (range === 'invalid') {
@@ -61,6 +91,8 @@ export async function streamFile(options: StreamFileOptions): Promise<void> {
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Last-Modified', new Date(meta.modifiedAt).toUTCString());
   res.setHeader('Cache-Control', 'private, max-age=300');
+  // Never cached by a CDN in front of the API (e.g. Cloudflare caches .mp4/.jpg by extension)
+  res.setHeader('CDN-Cache-Control', 'no-store');
   res.setHeader(
     'Content-Disposition',
     `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(meta.name)}`

@@ -1,0 +1,134 @@
+/**
+ * Previews — small JPEG versions of photos, made on the PC.
+ *
+ * Over a slow home upload (e.g. a Cloudflare tunnel) sending a 5 MB original
+ * for every thumbnail, or before showing a photo, is what makes browsing feel
+ * slow. The app asks for a preview instead: 320 px for tiles, 1600 px for the
+ * viewer (the original is loaded only when zooming in). HEIC/HEIF photos
+ * (iPhone) are converted, so they show in every browser and on Android.
+ *
+ * Previews are cached in the agent's folder (keyed by path, size and
+ * modification time) and at most two are made at a time.
+ */
+
+import { createHash } from 'crypto';
+import { promises as fsp } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { Readable } from 'stream';
+import { ReadMeta } from './relay.protocol';
+import { PathError } from './safe-path';
+import { ShareResolver } from './shares';
+
+export const PREVIEW_SIZES = [320, 1600];
+const HEIC = new Set(['heic', 'heif']);
+const SUPPORTED = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'tif', 'tiff', 'avif', ...HEIC]);
+const MAX_INPUT_BYTES = 200 * 1024 * 1024;
+const MAX_CACHE_FILES = 5000;
+const MAX_PARALLEL = 2;
+
+export const canPreview = (name: string) => SUPPORTED.has(path.extname(name).slice(1).toLowerCase());
+
+export interface PreviewOptions {
+  cacheDir?: string;
+}
+
+export class Previews {
+  private readonly cacheDir: string;
+  private running = 0;
+  private waiting: (() => void)[] = [];
+  private writes = 0;
+
+  constructor(
+    private readonly shares: ShareResolver,
+    options: PreviewOptions = {}
+  ) {
+    this.cacheDir = options.cacheDir || path.join(os.homedir(), '.pcs-agent', 'previews');
+  }
+
+  /**
+   * A JPEG preview no larger than size × size (never enlarged).
+   * @throws PathError BAD_REQUEST (size / type) | NOT_A_FILE | NOT_FOUND | FORBIDDEN_PATH
+   */
+  async preview(root: string, remotePath: string, size: number): Promise<{ meta: ReadMeta; stream: Readable }> {
+    if (!PREVIEW_SIZES.includes(size)) throw new PathError('BAD_REQUEST', 'Unsupported preview size');
+    const { target } = await this.shares.resolve(root, remotePath);
+    const stats = await fsp.stat(target);
+    if (!stats.isFile()) throw new PathError('NOT_A_FILE', 'Not a file');
+    if (!canPreview(target)) throw new PathError('BAD_REQUEST', 'No preview for this file type');
+    if (stats.size > MAX_INPUT_BYTES) throw new PathError('BAD_REQUEST', 'File too large for a preview');
+
+    const key = createHash('sha1').update(`${target}\n${stats.size}\n${stats.mtimeMs}\n${size}`).digest('hex');
+    const cached = path.join(this.cacheDir, `${key}.jpg`);
+    let data: Buffer;
+    try {
+      data = await fsp.readFile(cached);
+    } catch {
+      data = await this.limit(() => this.render(target, size));
+      void this.store(cached, data);
+    }
+
+    const base = path.basename(target, path.extname(target));
+    return {
+      meta: { name: `${base}.jpg`, totalSize: data.length, start: 0, end: data.length - 1, modifiedAt: stats.mtime.toISOString() },
+      stream: Readable.from([data]),
+    };
+  }
+
+  private async render(file: string, size: number): Promise<Buffer> {
+    // Loaded on first use: the agent starts fast and works even if they are unavailable
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const sharp = require('sharp');
+    let input: string | Buffer = file;
+    if (HEIC.has(path.extname(file).slice(1).toLowerCase())) {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const heicConvert = require('heic-convert');
+      input = Buffer.from(await heicConvert({ buffer: await fsp.readFile(file), format: 'JPEG', quality: 0.92 }));
+    }
+    try {
+      return await sharp(input, { failOn: 'none' })
+        .rotate() // apply the camera's orientation
+        .resize(size, size, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: size <= 320 ? 72 : 84 })
+        .toBuffer();
+    } catch {
+      throw new PathError('BAD_REQUEST', 'This image could not be read');
+    }
+  }
+
+  private async store(file: string, data: Buffer): Promise<void> {
+    try {
+      await fsp.mkdir(this.cacheDir, { recursive: true });
+      const temp = `${file}.${process.pid}.tmp`;
+      await fsp.writeFile(temp, data);
+      await fsp.rename(temp, file);
+      if (++this.writes % 200 === 0) await this.prune();
+    } catch {
+      // caching is best effort
+    }
+  }
+
+  /** Keeps the cache to MAX_CACHE_FILES, removing the oldest. */
+  private async prune(): Promise<void> {
+    const names = (await fsp.readdir(this.cacheDir)).filter((n) => n.endsWith('.jpg'));
+    if (names.length <= MAX_CACHE_FILES) return;
+    const withTimes = await Promise.all(
+      names.map(async (n) => ({ n, t: (await fsp.stat(path.join(this.cacheDir, n)).catch(() => null))?.mtimeMs ?? 0 }))
+    );
+    withTimes.sort((a, b) => a.t - b.t);
+    for (const { n } of withTimes.slice(0, names.length - MAX_CACHE_FILES)) {
+      await fsp.rm(path.join(this.cacheDir, n), { force: true });
+    }
+  }
+
+  private async limit<T>(work: () => Promise<T>): Promise<T> {
+    if (this.running >= MAX_PARALLEL) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    this.running++;
+    try {
+      return await work();
+    } finally {
+      this.running--;
+      this.waiting.shift()?.();
+    }
+  }
+}

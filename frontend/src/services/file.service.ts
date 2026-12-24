@@ -5,6 +5,19 @@ import { api, API_URL } from './api';
 import { deviceService } from './device.service';
 import { mimeTypeFor } from '../utils/format';
 
+/** Preview sizes made by the PC: small tiles, and the viewer before zooming in. */
+export const PREVIEW_TILE = 320;
+export const PREVIEW_VIEWER = 1600;
+
+/**
+ * The same signed link, asking for a JPEG preview of a photo instead of the original
+ * (much smaller over slow connections; also how HEIC shows outside Apple devices).
+ * Non-photos and older agents just get the original.
+ */
+export function withPreview(url: string, size: number): string {
+  return `${url}${url.includes('?') ? '&' : '?'}preview=${size}`;
+}
+
 export interface Drive {
   id: string;
   name: string;
