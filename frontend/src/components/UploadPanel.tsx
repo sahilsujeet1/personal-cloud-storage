@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { uploadManager, UploadItem, useUploads } from '../state/uploads';
 import { formatFileSize } from '../utils/format';
@@ -106,6 +106,8 @@ export const UploadRow: React.FC<{ item: UploadItem }> = ({ item }) => {
 export const UploadPanel: React.FC<{ onOpenHistory: () => void }> = ({ onOpenHistory }) => {
   const items = useUploads();
   const [collapsed, setCollapsed] = useState(false);
+  const { width } = useWindowDimensions();
+  const narrow = width < 480; // phones: full width with margins (a 380 px card would overflow to the left)
   if (items.length === 0) return null;
 
   const active = items.filter((i) => ACTIVE.includes(i.status));
@@ -121,7 +123,7 @@ export const UploadPanel: React.FC<{ onOpenHistory: () => void }> = ({ onOpenHis
       : `${done} upload${done !== 1 ? 's' : ''} complete`;
 
   return (
-    <View style={styles.panel} testID="upload-panel" pointerEvents="box-none">
+    <View style={[styles.panel, narrow && styles.panelNarrow]} testID="upload-panel" pointerEvents="box-none">
       <View style={styles.card}>
         <View style={styles.header}>
           <Pressable style={styles.headerText} onPress={() => setCollapsed(!collapsed)} testID="upload-panel-toggle">
@@ -170,6 +172,12 @@ const styles = StyleSheet.create({
     width: Platform.OS === 'web' ? 380 : undefined,
     maxWidth: '100%',
     zIndex: 50,
+  },
+  panelNarrow: {
+    left: spacing.md,
+    right: spacing.md,
+    bottom: spacing.md,
+    width: 'auto',
   },
   card: {
     backgroundColor: colors.surface,
