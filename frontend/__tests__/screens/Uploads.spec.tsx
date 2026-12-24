@@ -9,7 +9,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 import { uploadService, UploadSession, UploadSummary } from '../../src/services/upload.service';
 import { fileService } from '../../src/services/file.service';
-import { resetUploadsForTests, uploadManager, UploadItem } from '../../src/state/uploads';
+import { resetUploadsForTests, uploadManager, UploadItem, uploadTiming } from '../../src/state/uploads';
 import { resetPreferencesForTests } from '../../src/state/preferences';
 import { UploadPanel } from '../../src/components/UploadPanel';
 import UploadsScreen from '../../src/screens/UploadsScreen';
@@ -37,9 +37,12 @@ const file = (name = 'a.bin', size = 10) => ({ name, size, source: { kind: 'uri'
 const item = (key: string) => uploadManager.list().find((i) => i.key === key) as UploadItem;
 const only = () => uploadManager.list()[0];
 
+const defaultTiming = { ...uploadTiming };
+
 beforeEach(() => {
   jest.restoreAllMocks();
   resetUploadsForTests();
+  Object.assign(uploadTiming, defaultTiming, { backoffMs: 1, maxBackoffMs: 5 });
   (FileSystem.readAsStringAsync as jest.Mock).mockImplementation(async (_uri: string, opts: any) => 'x'.repeat(Math.ceil((opts.length * 4) / 3)));
 });
 
@@ -96,6 +99,64 @@ describe('upload manager', () => {
     uploadManager.add([file('small.txt', 3)], dest);
     await waitFor(() => expect(only().status).toBe('completed'), { timeout: 4000 });
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  /** Like axios: never settles on its own, rejects when its signal is aborted. */
+  const hang = (_d: string, _u: string, _i: number, _b: unknown, opts: any) =>
+    new Promise<never>((_, reject) => opts.signal.addEventListener('abort', () => reject({ name: 'CanceledError', code: 'ERR_CANCELED' })));
+
+  it('resends a chunk whose request hangs (no error, no progress) and finishes by itself', async () => {
+    Object.assign(uploadTiming, { stallMs: 60, watchdogMs: 10 });
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session([], { size: 80 })); // 20 chunks
+    const attempts = new Map<number, number>();
+    const send = jest.spyOn(uploadService, 'sendChunk').mockImplementation((d, u, index, b, opts: any) => {
+      const n = (attempts.get(index) || 0) + 1;
+      attempts.set(index, n);
+      // every 4th chunk hangs the first time, like a phone that stops sending
+      return index % 4 === 3 && n === 1 ? hang(d, u, index, b, opts) : Promise.resolve({ receivedBytes: 0 });
+    });
+    jest.spyOn(uploadService, 'complete').mockResolvedValue(summary({ status: 'completed' }));
+    const pause = jest.spyOn(uploadService, 'pause').mockResolvedValue();
+
+    uploadManager.add([file('IMG_4556.mov', 80)], dest);
+    await waitFor(() => expect(only().status).toBe('completed'), { timeout: 4000 });
+    expect(new Set(send.mock.calls.map((c) => c[2])).size).toBe(20);
+    expect(attempts.get(3)).toBe(2);
+    expect(pause).not.toHaveBeenCalled(); // never paused on its own
+  });
+
+  it('keeps retrying network drops (more than a few) before giving up', async () => {
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session([], { size: 3 }));
+    const send = jest.spyOn(uploadService, 'sendChunk');
+    for (let i = 0; i < 7; i++) send.mockRejectedValueOnce({ code: 'ERR_NETWORK' });
+    send.mockResolvedValue({ receivedBytes: 3 });
+    jest.spyOn(uploadService, 'complete').mockResolvedValue(summary({ status: 'completed' }));
+    uploadManager.add([file('small.txt', 3)], dest);
+    await waitFor(() => expect(only().status).toBe('completed'), { timeout: 4000 });
+    expect(send).toHaveBeenCalledTimes(8);
+  });
+
+  it('fails with a clear message if the connection keeps stopping', async () => {
+    Object.assign(uploadTiming, { stallMs: 20, watchdogMs: 5, retries: 2 });
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session([], { size: 3 }));
+    jest.spyOn(uploadService, 'sendChunk').mockImplementation(hang as any);
+    jest.spyOn(uploadService, 'pause').mockResolvedValue();
+    uploadManager.add([file('small.txt', 3)], dest);
+    await waitFor(() => expect(only().status).toBe('failed'), { timeout: 4000 });
+    expect(only().error).toMatch(/connection keeps stopping/);
+  });
+
+  it('pausing during a hung request pauses (it is not resent)', async () => {
+    Object.assign(uploadTiming, { stallMs: 10_000 });
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session([], { size: 3 }));
+    const send = jest.spyOn(uploadService, 'sendChunk').mockImplementation(hang as any);
+    jest.spyOn(uploadService, 'pause').mockResolvedValue();
+    uploadManager.add([file('small.txt', 3)], dest);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    uploadManager.pause(only().key);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(only().status).toBe('paused');
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('stops on errors that retrying can’t fix and shows why', async () => {
