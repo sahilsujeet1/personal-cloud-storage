@@ -52,6 +52,14 @@ import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
 const SEARCH_MIN_CHARS = 2;
 const SEARCH_DEBOUNCE_MS = 350;
 
+/** Where the search looks: the open folder only (filtered here, no request), below it, or the whole drive. */
+type SearchScope = 'folder' | 'below' | 'drive';
+const SEARCH_SCOPES: { key: SearchScope; label: string; short: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { key: 'folder', label: 'This folder only', short: 'This folder', icon: 'folder-outline' },
+  { key: 'below', label: 'This folder and subfolders', short: 'Subfolders', icon: 'git-branch-outline' },
+  { key: 'drive', label: 'Entire drive', short: 'Entire drive', icon: 'server-outline' },
+];
+
 const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const { deviceId, deviceName, isPasswordProtected, initialRootId } = route.params;
 
@@ -282,8 +290,30 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     loading: false,
     error: null,
   });
+  const [scope, setScope] = useState<SearchScope>('below');
+  const [scopeMenu, setScopeMenu] = useState<{ x: number; y: number } | null>(null);
+  const scopeButton = useRef<View>(null);
   const searchTerm = query.trim();
-  const searching = !!drive && searchTerm.length >= SEARCH_MIN_CHARS;
+  // Filtering the open folder is instant, so one letter is enough there
+  const searching = !!drive && searchTerm.length >= (scope === 'folder' ? 1 : SEARCH_MIN_CHARS);
+  const scopeName = scope === 'drive' ? drive?.name : segments[segments.length - 1] || drive?.name;
+
+  // "This folder": filter what is already listed — no request
+  const folderMatches = useMemo<SearchHit[] | null>(() => {
+    if (!searching || scope !== 'folder') return null;
+    const words = searchTerm.toLowerCase().split(/\s+/).filter(Boolean);
+    return entries
+      .filter((e) => words.every((w) => e.name.toLowerCase().includes(w)))
+      .map((e) => ({ ...e, path: joinPath([...segments, e.name]) }));
+  }, [searching, scope, searchTerm, entries, segments]);
+
+  const openScopeMenu = () => {
+    // Open at once; move under the button when its position is known
+    setScopeMenu({ x: spacing.lg, y: 120 });
+    (scopeButton.current as any)?.measureInWindow?.((x: number, y: number, _w: number, h: number) => {
+      if (Number.isFinite(x) && Number.isFinite(y)) setScopeMenu({ x, y: y + h + 4 });
+    });
+  };
 
   // A new folder clears the search
   const here = `${drive?.id ?? ''}/${joinPath(segments)}`;
@@ -291,7 +321,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
 
   // Search as you type (debounced; an older request is cancelled)
   useEffect(() => {
-    if (!searching || !drive) {
+    if (!searching || !drive || scope === 'folder') {
       setSearch({ result: null, loading: false, error: null });
       return undefined;
     }
@@ -299,7 +329,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     setSearch((current) => ({ ...current, loading: true, error: null }));
     const timer = setTimeout(() => {
       fileService
-        .search(deviceId, drive.id, joinPath(segments), searchTerm, controller.signal)
+        .search(deviceId, drive.id, scope === 'drive' ? '' : joinPath(segments), searchTerm, controller.signal)
         .then((result) => setSearch({ result, loading: false, error: null }))
         .catch((err) => {
           if (controller.signal.aborted) return;
@@ -311,7 +341,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchTerm, searching, here, deviceId]);
+  }, [searchTerm, searching, here, deviceId, scope]);
 
   const openSearchHit = (hit: SearchHit) => {
     if (!drive) return;
@@ -769,7 +799,8 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
 
   const renderBody = () => {
     if (searching) {
-      const result = search.result;
+      const result: SearchResult | null = folderMatches ? { results: folderMatches, truncated: false } : search.result;
+      const where = scope === 'below' ? `${scopeName} and subfolders` : scopeName;
       return (
         <FlatList
           data={result?.results || []}
@@ -783,8 +814,8 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
                 {search.error
                   ? search.error
                   : !result
-                    ? `Searching in ${segments[segments.length - 1] || drive?.name}…`
-                    : `${result.results.length}${result.truncated ? '+' : ''} result${result.results.length === 1 ? '' : 's'} for “${searchTerm}” in ${segments[segments.length - 1] || drive?.name}`}
+                    ? `Searching in ${where}…`
+                    : `${result.results.length}${result.truncated ? '+' : ''} result${result.results.length === 1 ? '' : 's'} for “${searchTerm}” in ${where}`}
               </Text>
             </View>
           }
@@ -981,12 +1012,23 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       )}
       {drive && !error && !selectionMode && (
         <View style={styles.searchBar}>
+          <Pressable
+            ref={scopeButton}
+            onPress={openScopeMenu}
+            style={({ pressed }) => [styles.scopeButton, pressed && styles.pressed]}
+            accessibilityLabel="Where to search"
+            testID="search-scope-button"
+          >
+            <Ionicons name={SEARCH_SCOPES.find((o) => o.key === scope)!.icon} size={16} color={colors.primary} />
+            {windowWidth >= 480 && <Text style={styles.scopeText}>{SEARCH_SCOPES.find((o) => o.key === scope)!.short}</Text>}
+            <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
+          </Pressable>
           <Ionicons name="search" size={18} color={colors.textMuted} />
           <TextInput
             style={styles.searchInput}
             value={query}
             onChangeText={setQuery}
-            placeholder={`Search in ${segments[segments.length - 1] || drive.name}`}
+            placeholder={scope === 'drive' ? `Search all of ${drive.name}` : `Search in ${segments[segments.length - 1] || drive.name}`}
             placeholderTextColor={colors.textFaint}
             autoCorrect={false}
             autoCapitalize="none"
@@ -1003,6 +1045,28 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       </View>
       {renderBody()}
       {transferOverlay}
+      <Modal visible={!!scopeMenu} transparent animationType={MODAL_ANIMATION} onRequestClose={() => setScopeMenu(null)}>
+        <Pressable style={styles.scopeBackdrop} onPress={() => setScopeMenu(null)}>
+          <View style={[styles.scopeMenu, scopeMenu ? { top: scopeMenu.y, left: scopeMenu.x } : null]} testID="search-scope-menu">
+            <Text style={styles.scopeMenuTitle}>Search in</Text>
+            {SEARCH_SCOPES.map((option) => (
+              <Pressable
+                key={option.key}
+                style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                onPress={() => {
+                  setScope(option.key);
+                  setScopeMenu(null);
+                }}
+                testID={`search-scope-${option.key}`}
+              >
+                <Ionicons name={option.icon} size={18} color={colors.text} />
+                <Text style={[styles.menuText, styles.scopeOption]}>{option.label}</Text>
+                {scope === option.key && <Ionicons name="checkmark" size={18} color={colors.primary} />}
+              </Pressable>
+            ))}
+          </View>
+        </Pressable>
+      </Modal>
       <Modal visible={uploadMenu} transparent animationType={MODAL_ANIMATION} onRequestClose={() => setUploadMenu(false)}>
         <Pressable style={styles.menuOverlay} onPress={() => setUploadMenu(false)}>
           <View style={styles.menu} testID="upload-menu">
@@ -1258,7 +1322,49 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
     paddingBottom: spacing.sm,
+  },
+  scopeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingRight: spacing.sm,
+    marginRight: spacing.xs,
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
+    height: '100%',
+  },
+  scopeText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.primary,
+  },
+  scopeBackdrop: {
+    flex: 1,
+  },
+  scopeMenu: {
+    position: 'absolute',
+    minWidth: 250,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingVertical: spacing.xs,
+    ...shadow,
+  },
+  scopeMenuTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  scopeOption: {
+    flex: 1,
   },
   searchSummaryText: {
     fontSize: 13,
