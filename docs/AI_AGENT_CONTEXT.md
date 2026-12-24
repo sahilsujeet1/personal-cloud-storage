@@ -1,6 +1,6 @@
 # PCS: Context for AI Agents
 
-**Last verified:** 2026-12-24 against running code: `npm run e2e:smoke` 16/16, real-browser UI check 23/23 (see §6), and all unit suites. Also used manually on the developer's Windows 11 machine.
+**Last verified:** 2026-12-24 against running code: `npm run e2e:smoke` 17/17, real-browser UI check 25/25 (see §6), and all unit suites. Also used manually on the developer's Windows 11 machine.
 **Read this first.** It overrides older docs in the repo root (`PHASE_*`, `SESSION_*`, `*_COMPLETE*`, `SECURITY_AUDIT_REPORT.md`, `PERFORMANCE_OPTIMIZATION_REPORT.md`, `DEPLOYMENT_GUIDE.md`, `HEALTH_CHECK.md`, `RUNNING_LOCALLY.md`, `START_HERE.txt`, …), the body of `.claude/CLAUDE.md`, and `.claude/SPECS.md` where they disagree. Those older files were written from mocked tests and claimed "100% complete / production ready", which was false.
 
 ---
@@ -32,7 +32,7 @@ A personal cloud: a **PC agent** on Windows/macOS/Linux makes the drives and fol
 5. Don't use the developer's running servers (3001/19006/5432) for tests.
 
 ### Status in one line
-Done: relay, auth, pairing, browsing/streaming, viewer (zoom, prev/next), layouts, shared folders from the app, multi-select file operations, share links with access control, design system, **storage devices** (disks registered from the app with hot-plug detection, stable identity, per-storage passwords; the server's own disks with no setup). **Next: Google Drive–style uploads (chunked, parallel, pause/resume/cancel, progress + history, gallery upload on phones)** — plan in §8.1.
+Done: relay, auth, pairing, browsing/streaming, viewer (zoom, prev/next), layouts, shared folders from the app, multi-select file operations, share links with access control, design system, **storage devices** (disks registered from the app with hot-plug detection, stable identity, per-storage passwords; the server's own disks with no setup), **uploads** (chunked, parallel, resumable; pause/resume/cancel; progress panel + history; files, folders and drag & drop on web; gallery photos/videos on phones). **Next:** see §8 (phone backup sync, running the phone apps on real devices, deployment).
 
 ---
 
@@ -62,7 +62,7 @@ Done: relay, auth, pairing, browsing/streaming, viewer (zoom, prev/next), layout
 | R18 | File layouts List / Icons / Thumbnails, app-wide | ✅ |
 | R19 | Register drives/folders from the UI (detected drives + folder picker), persisted on the PC | ✅ |
 | R20 | **Storage devices** (internal/external disks) registered from the UI and linked to the account, hot-plug detection, register from Add Device, optional per-drive password; `SHARE_PATHS` paths also listed; the disks of the computer running the server are listed **without any computer setup** | ✅ (§2 "Storage devices") |
-| R21 | **Uploads** like Google Drive: files and folders to the current path, fast (chunked, parallel), pause/resume/cancel, progress view + history, gallery photos/videos on phones | ⏳ next (§8.1) |
+| R21 | **Uploads** like Google Drive: files and folders to the current path, fast (chunked, parallel), pause/resume/cancel, progress view + history, gallery photos/videos on phones | ✅ (§2 "Uploads"; phone pickers implemented, not yet run on a phone) |
 | R22 | Phone backup sync like Google Photos | 🔜 later (after R21) |
 
 **Security requirements (enforced):** HTTPS/WSS in production; typed JWTs; owner check on every device/file call; the agent confines paths to shared roots (symlink/junction-safe); nothing is shared until the owner chooses it (sharing the system drive asks for confirmation); user files are served with `nosniff` (and a CSP sandbox for scriptable types); agent errors never include local absolute paths; rate limits on auth, pairing, unlock and sharing endpoints; share links are unguessable (24 random bytes) and re-checked on every request.
@@ -90,8 +90,8 @@ Done: relay, auth, pairing, browsing/streaming, viewer (zoom, prev/next), layout
 
 ### Relay protocol
 Source of truth: `backend/src/modules/relay/relay.protocol.ts`; an identical copy lives at `client-service/src/relay/relay.protocol.ts` (**edit both**; after the 3-line header they must be identical, check with `diff`).
-- Text frames are JSON. Server→agent: `req` (ops `drives` `list` `read` `detect` `localList` `addShare` `removeShare` `mkdir` `rename` `delete` `copy` `move` `stat`), `cancel`, `pause`, `resume`. Agent→server: `res`, `end`, `err`, and unsolicited `event` (`{t:'event', event:'storage', volumes, shares}`: sent on connect, when a disk is attached/removed, after share changes; debounced 500 ms). `addShare` takes optional `volumeKey` (register a disk by identity) and `rootId` (id chosen by the backend, `r_<random>`). **Operation fields must never be named `id`** (that is the envelope's request id; `removeShare` uses `shareId`).
-- Binary frames (agent→server only so far): 36-byte ASCII request id + payload.
+- Text frames are JSON. Server→agent: `req` (ops `drives` `list` `read` `detect` `localList` `addShare` `removeShare` `mkdir` `rename` `delete` `copy` `move` `stat` `uploadStart` `uploadChunk` `uploadComplete` `uploadCancel`), `cancel`, `pause`, `resume`. Agent→server: `res`, `end`, `err`, and unsolicited `event` (`{t:'event', event:'storage', volumes, shares}`: sent on connect, when a disk is attached/removed, after share changes; debounced 500 ms). `addShare` takes optional `volumeKey` (register a disk by identity) and `rootId` (id chosen by the backend, `r_<random>`). **Operation fields must never be named `id`** (that is the envelope's request id; `removeShare` uses `shareId`).
+- Binary frames: 36-byte ASCII request id + payload. Agent→server for reads; **server→agent for upload chunks** (an `uploadChunk` request is followed by one binary frame with its id; the agent holds the request up to 60 s for it).
 - **Capabilities:** on connect the agent sends `x-pcs-agent-capabilities: <comma list of ops>` (`CAPABILITIES_HEADER`); it also lists `volumes` (`VOLUMES_CAPABILITY`: the agent detects disks and sends storage events). Agents without it are treated as `LEGACY_OPERATIONS` (`drives,list,read`). `AgentConnection.send()` rejects ops the agent doesn't support with `AGENT_OUTDATED` → HTTP 409 "restart the agent". **When adding an op:** add it to the protocol union (both copies), `SUPPORTED_OPERATIONS` in `relay-agent.ts`, the agent handler, and the fake agent's `ALL_OPERATIONS` in `relay.spec.ts`.
 - Error codes: `NOT_FOUND`, `FORBIDDEN_PATH`, `NOT_A_DIRECTORY`, `NOT_A_FILE`, `UNKNOWN_ROOT`, `RANGE_NOT_SATISFIABLE`, `BAD_REQUEST`, `ALREADY_EXISTS` (409), `INVALID_NAME` (400), `READ_ONLY` (403), `INTERNAL`; backend adds `DEVICE_OFFLINE` (503), `TIMEOUT` (504), `AGENT_OUTDATED` (409). Mapping: `devices/device-errors.ts`. File operations use a 10-minute relay timeout (`request(op, timeoutMs)`), others 30 s.
 - Agent auth: `Authorization: Bearer <device token>` on upgrade; the device must not be deleted. Close 4000 = replaced by a newer connection; 4001 = device removed (agent clears its token and exits).
@@ -133,6 +133,11 @@ Viewer (`FileViewerScreen`): receives `folder`, `files[{name,size}]`, `index` (o
 **Server storage (`devices/host-agent.service.ts`, migration `011` `devices.is_host`).** The disks of the computer running the backend need no setup: for one account the backend creates a device "`<hostname> (this server)`" and runs the regular agent (`client-service`, `dist/index.js` or ts-node `src/index.ts`) as a supervised child process, pre-paired with a signed device token (config `~/.pcs-agent/host-<deviceId>.json`, `PCS_SERVER_URL=http://127.0.0.1:$PORT`, `SHARE_PATHS=''` so the user's own agent `.env` doesn't leak in, `PCS_PARENT_PID` so the agent exits if the server dies — Windows doesn't kill children). Owner: `HOST_STORAGE_OWNER=<email>`, or outside production the **first account created**; nobody else ever sees it. `HOST_STORAGE=off` disables; deleting the device disables it for that account (respected, not recreated); crashes restart with backoff; disabled under Jest unless `HOST_STORAGE=on`. Test-only `HOST_STORAGE_TEST_VOLUMES=<file>` gives the host agent fake disks. Created lazily on `GET /v1/devices` / `GET /v1/storage` and at boot for an existing owner.
 
 **App.** `state/storageOverview.ts` polls `GET /v1/storage` every 5 s while any screen uses it. My Devices: Computers (the server tagged "This server") + Storage cards (kind icon, "on <computer>", capacity, lock, Connected / Not connected / Computer offline; menu: Open, Rename, Password, Stop sharing) + "New disk detected" banner (registrable, non-system, not dismissed; dismissals persisted) → Add device with the disk preselected; an out-of-date-agent banner. Add device opens on **Storage on my computers** (live list; system drives behind a toggle and need confirmation; name + optional password; explains when no computer exists) with **New computer** (pairing) as the second tab. File browser: locked drives show a lock; `STORAGE_LOCKED` opens the storage password dialog then retries; detached disks show "Not connected"; storage cards open straight into their drive (`initialRootId`). Manage shared folders now offers folders only and links to Add device for disks.
+
+### Uploads (chunked, resumable)
+- **Flow:** `POST /v1/devices/:id/uploads {root, path, name, size}` → row in `uploads` (migration `012`) + agent `uploadStart` → `{upload, chunkSize (4 MiB), received[]}`. `PUT /v1/uploads/:id/chunks/:index` (raw body; phones send base64 text with `X-Chunk-Encoding: base64`; parsed by an `express.raw` middleware registered in `main.ts` for that route, limit 8 MB) → forwarded as `uploadChunk` + binary frame → `{receivedBytes}`. `POST …/complete` → agent checks every chunk and the size, renames to the final name (clash → "name (1).ext", never overwrites) → `finalName`. `POST …/pause` (chunks then get 409 `UPLOAD_PAUSED`), `POST …/resume` (agent reports `received[]`, only missing chunks are sent), `DELETE /v1/uploads/:id` (agent deletes the temp file). `GET /v1/uploads` = history (latest 200), `DELETE /v1/uploads` clears finished ones. Every request re-checks the computer and the storage passwords covering the destination (`assertRootAccess`).
+- **Agent (`client-service/src/relay/uploads.ts`):** writes chunks at their offset into `.pcs-upload-<id>.part` beside the destination, plus a sidecar `.pcs-upload-<id>.json` (`received[]`, written atomically; per-upload serialization), so uploads survive agent restarts; listings hide `.pcs-upload-*`; validates the id (UUID), name (`validateName`), chunk sizes; honours `PCS_READ_ONLY` and the registered-disk boundary (`ShareResolver.resolve`). Abandoned parts are not cleaned up automatically yet.
+- **App:** `state/uploads.ts` upload manager (app-wide): 2 files at a time, 3 chunks in flight per file, retries with backoff (not for 4xx), live byte progress (axios `onUploadProgress`), speed/ETA, pause/resume/cancel, `resumeWithFile()` for uploads interrupted by a reload (choose the same file again), `onCompleted` (the file browser refreshes the folder). Chunks: Blob slices on web; base64 via `expo-file-system.readAsStringAsync(position, length)` on phones (React Native can't send binary bodies reliably). `utils/pickUploads(.web).ts`: web file / folder (`webkitdirectory`) / media dialogs + drag & drop with recursive folder walking; phones: `expo-document-picker` (files) and `expo-image-picker` (gallery photos & videos, originals). Folder uploads recreate sub-folders with `createFolder` (an existing folder is reused). `components/UploadPanel.tsx` floating panel on every signed-in screen (collapse, history, close when idle); `screens/UploadsScreen.tsx` (in progress, interrupted with "Choose file to resume", history, clear); "Uploads" button in the My Devices header; Upload button + menu in the file browser toolbar; drop overlay on web; the browser warns before leaving the page during uploads. On phones uploads stop when the app is closed (background uploads come with the backup-sync work).
 
 ### Pairing flow
 1. Agent → `POST /devices/register-init` (no auth) → code + registration token (1 h).
@@ -192,6 +197,11 @@ HS256 with `JWT_SECRET` (required in production). Each token has a `type`; `veri
 | PATCH | `/v1/storage/:id` | access (+unlock) | `{name?, password?, currentPassword?}` → `{storage, affectedShares}` |
 | DELETE | `/v1/storage/:id` | access (+unlock, +storage unlock if protected) | agent stops sharing; 400 `FIXED_SHARE` for SHARE_PATHS |
 | POST | `/v1/storage/:id/unlock` | access | `{password}` → `{unlockToken, expiresIn, storageId}`; 403 `STORAGE_PASSWORD_INVALID`, 429 `STORAGE_UNLOCK_THROTTLED`; 10/min |
+| POST | `/v1/devices/:id/uploads` | access (+unlock) | start `{root, path, name, size}` → `{upload, chunkSize, received}` |
+| PUT | `/v1/uploads/:id/chunks/:index` | access (+unlock) | raw chunk (or base64 + `X-Chunk-Encoding: base64`) → `{receivedBytes}`; 409 `UPLOAD_PAUSED`/`UPLOAD_FINISHED` |
+| POST | `/v1/uploads/:id/{resume,pause,complete}` | access (+unlock) | resume → `{upload, chunkSize, received}`; pause `{error?}`; complete → upload with `finalName` |
+| DELETE | `/v1/uploads/:id` | access | cancel (agent deletes what it received) |
+| GET / DELETE | `/v1/uploads` | access | history (latest 200) / clear finished |
 | WS | `/v1/relay` | device token | agent only |
 
 `root` is an opaque share id (legacy folders: base64url of the absolute path; registered disks: `r_<random>`); `path` is relative to it and uses `/`. Storage errors: `STORAGE_LOCKED` (403, with `storageId`, `storageName`), `STORAGE_PASSWORD_INVALID` (403), `STORAGE_UNLOCK_THROTTLED` (429, `retryAfter`), `STORAGE_NOT_FOUND`, `ALREADY_REGISTERED`/`STORAGE_SYNCING` (409), `WEAK_PASSWORD`/`FIXED_SHARE`/`CONFIRM_SYSTEM_DRIVE` (400).
@@ -204,33 +214,33 @@ npm workspaces `backend`, `client-service`, `frontend`; dependencies hoisted to 
 
 ### backend/ (NestJS 10, TypeScript, pg)
 - `src/main.ts`: dotenv, JWT secret check, **applies pending migrations on startup** (`scripts/migrate.js`; opt out `AUTO_MIGRATE=false`), prefix `api`, CORS from `CORS_ORIGIN`.
-- `src/app.module.ts`: DatabaseModule, AuthModule, RelayModule, DeviceModule, SharingModule. **StorageModule (legacy) is not mounted.**
+- `src/app.module.ts`: DatabaseModule, AuthModule, RelayModule, DeviceModule, SharingModule, UploadsModule (`src/modules/uploads/`: `uploads.service.ts`, `uploads.controller.ts`). **StorageModule (legacy) is not mounted.**
 - `src/database/database.service.ts`: `query()` rows, `queryOne()` row|null.
 - `src/modules/auth/`: `auth.service.ts`, `auth.controller.ts`, `jwt-auth.guard.ts`, `optional-jwt.guard.ts` (share links), `tokens.ts`.
 - `src/modules/devices/`: `device-registration.service.ts`, `pairing.store.ts`, `device.service.ts` (CRUD, unlock, `assertCanAccess`, `assertOwnsDevice`), `device.controller.ts`, `remote-fs.controller.ts` (drives, listing, content, links, shared folders, local folders, file operations; exports `signedStreamUrl`, `validateLocation`, `validateFile`), `file-stream.ts`, `file-stream.controller.ts`, `device-errors.ts`, `http-range.ts`, `mime.ts`, `storage-device.service.ts` + `storage.controller.ts` + `storage.types.ts` (storage devices, passwords, access checks), `host-agent.service.ts` (the server's own disks).
 - `src/modules/relay/`: `relay.protocol.ts`, `agent-connection.ts` (multiplexing, streams, backpressure, capabilities), `relay.registry.ts`, `relay.gateway.ts`.
 - `src/modules/sharing/`: `sharing.service.ts`, `sharing.controller.ts` (`SharesController`, `SharedController`), `mail.service.ts`, `share-access.ts` (`assertShareActive`, `cleanSubPath`), `sharing.types.ts`.
-- `migrations/`: used `001_users`, `003_devices`, `009_file_shares`, `010_storage_devices`, `011_add_host_device`; `004–008` are legacy/unused but applied. `scripts/migrate.js` records applied files in `schema_migrations`.
+- `migrations/`: used `001_users`, `003_devices`, `009_file_shares`, `010_storage_devices`, `011_add_host_device`, `012_create_uploads`; `004–008` are legacy/unused but applied. `scripts/migrate.js` records applied files in `schema_migrations`.
 - Tests: `tests/unit/*`, `tests/integration/*`. `relay.spec.ts` = real HTTP + WebSocket with a fake agent and mocked DB.
 
 ### client-service/ (the PC agent)
 - `src/index.ts`: starts the `VolumeMonitor`, lists shares, pairs on first run, starts `RelayAgent` with `FsHandler` + `FileOps`, sends storage events on disk changes; `PCS_READ_ONLY`, `PCS_VOLUME_POLL_MS`, `PCS_PARENT_PID`.
 - `src/agent-config.ts`: `~/.pcs-agent/config.json` `{deviceUuid, serverUrl, deviceId, deviceToken, shares[]}`.
-- `src/pairing.ts`, `src/relay/relay-agent.ts` (WebSocket client; `SUPPORTED_OPERATIONS`; capabilities header), `src/relay/fs-handler.ts` (drives, list, read, share management), `src/relay/file-ops.ts` (mkdir/rename/remove/copy/move/stat with `validateName`, no overwrites, no folder-into-itself, read-only mode), `src/relay/safe-path.ts` (`resolveInsideRoot`), `src/relay/shares.ts` (`ShareResolver`: env + app-registered folders and disks, `resolve()` with the disk boundary rule, `volumes()`, `detect()`, `listLocalFolders()`), `src/relay/volumes.ts` (`listVolumes`, `VolumeMonitor`, per-OS parsers).
+- `src/pairing.ts`, `src/relay/relay-agent.ts` (WebSocket client; `SUPPORTED_OPERATIONS`; capabilities header), `src/relay/fs-handler.ts` (drives, list, read, share management), `src/relay/file-ops.ts` (mkdir/rename/remove/copy/move/stat with `validateName`, no overwrites, no folder-into-itself, read-only mode), `src/relay/safe-path.ts` (`resolveInsideRoot`), `src/relay/shares.ts` (`ShareResolver`: env + app-registered folders and disks, `resolve()` with the disk boundary rule, `volumes()`, `detect()`, `listLocalFolders()`), `src/relay/volumes.ts` (`listVolumes`, `VolumeMonitor`, per-OS parsers), `src/relay/uploads.ts` (chunked upload store).
 - All file operations use Node's `fs` APIs (no shell commands), so they work the same on Windows/macOS/Linux.
 - Tests: `__tests__/*.spec.ts` only (`tests/` isn't run).
 
 ### frontend/ (Expo SDK 49, RN 0.72, React Navigation stack)
 - `src/App.tsx`: auth gate (`authService.onSessionChange`), `linking` (`/s/:token`; `getPathFromState` keeps other screens at `/`, viewer in share mode stays at `/s/<token>`), return-to-share after sign-in (effect after the signed-in navigator mounts), `GestureHandlerRootView` + `SafeAreaProvider`. Signed out: Login, SharedView, FileViewer. Signed in: DeviceList, FileBrowser, FileViewer, AddDevice, ManageShares, SharedLinks, SharedView.
-- `src/services/`: `api.ts` (base URL from `EXPO_PUBLIC_API_URL` or page host:3001 or Expo host; Bearer interceptor; **a 401 logs out only if the request carried a token**), `auth.service.ts`, `device.service.ts` (device + storage unlock tokens in memory; `unlockHeaders()` sends both), `file.service.ts` (listing, signed links, batch links, operations, download/open by URL), `storage.service.ts` (overview, register/claim, rename, password, remove, unlock), `sharing.service.ts` (`shareLink()` uses `window.location.origin` on web).
-- `src/screens/`: `LoginScreen`, `DeviceListScreen` (Shared + Sign out in header), `AddDeviceScreen`, `FileBrowserScreen` (drives, breadcrumbs, layouts, selection + operations, Share, New folder, status banner), `FileViewerScreen`, `ManageSharesScreen`, `SharedLinksScreen`, `SharedViewScreen` (reloads on session change: it stays mounted across sign-in because it exists in both stacks).
-- `src/components/`: `ui/` (Button, TextField, EmptyState, FileIcon, Screen, Checkbox), `DeviceCard`, `FileListItem`, `FolderItem`, `FileTile`, `LayoutSwitcher`, `BreadcrumbNav`, `SelectionBar`, `TextPromptModal`, `DestinationPickerModal`, `PropertiesModal`, `ShareModal`, `FolderPickerModal`, `PasswordModal` (device or storage), `StorageCard`, `StoragePasswordModal`, `DownloadProgress`, `viewers/` (MediaPlayer, ZoomableImage, TextViewer, PdfViewer(.web), DocxViewer(.web), FallbackViewer).
-- `src/state/`: `preferences.ts` (layout), `pendingShare.ts`, `storageOverview.ts` (polled overview + dismissed new-disk notices). `src/hooks/useFileTransfer.tsx` (download/open + progress). `src/utils/`: `fileKind`, `format`, `confirm` (cross-platform confirm/notify), `clipboard`.
+- `src/services/`: `api.ts` (base URL from `EXPO_PUBLIC_API_URL` or page host:3001 or Expo host; Bearer interceptor; **a 401 logs out only if the request carried a token**), `auth.service.ts`, `device.service.ts` (device + storage unlock tokens in memory; `unlockHeaders()` sends both), `file.service.ts` (listing, signed links, batch links, operations, download/open by URL), `storage.service.ts` (overview, register/claim, rename, password, remove, unlock), `upload.service.ts` (start, chunks, resume, pause, complete, cancel, history), `sharing.service.ts` (`shareLink()` uses `window.location.origin` on web).
+- `src/screens/`: `LoginScreen`, `DeviceListScreen` (Shared + Sign out in header), `AddDeviceScreen`, `FileBrowserScreen` (drives, breadcrumbs, layouts, selection + operations, Share, New folder, status banner), `FileViewerScreen`, `ManageSharesScreen`, `SharedLinksScreen`, `UploadsScreen`, `SharedViewScreen` (reloads on session change: it stays mounted across sign-in because it exists in both stacks).
+- `src/components/`: `ui/` (Button, TextField, EmptyState, FileIcon, Screen, Checkbox), `DeviceCard`, `FileListItem`, `FolderItem`, `FileTile`, `LayoutSwitcher`, `BreadcrumbNav`, `SelectionBar`, `TextPromptModal`, `DestinationPickerModal`, `PropertiesModal`, `ShareModal`, `FolderPickerModal`, `PasswordModal` (device or storage), `StorageCard`, `StoragePasswordModal`, `UploadPanel`, `DownloadProgress`, `viewers/` (MediaPlayer, ZoomableImage, TextViewer, PdfViewer(.web), DocxViewer(.web), FallbackViewer).
+- `src/state/`: `preferences.ts` (layout), `pendingShare.ts`, `storageOverview.ts` (polled overview + dismissed new-disk notices), `uploads.ts` (upload manager). `src/hooks/useFileTransfer.tsx` (download/open + progress). `src/utils/`: `fileKind`, `format`, `confirm` (cross-platform confirm/notify), `clipboard`.
 - `src/theme.ts`: tokens + `MODAL_ANIMATION` (`none` on web, `fade` on phones; see §7).
 - Tests: `__tests__/screens/*.spec.tsx`, `__tests__/utils/*` (jest-expo + Testing Library; native modules mocked in `jest.setup.js`).
 
 ### Root
-- `scripts/local-db.mjs` (`npm run db`), `scripts/e2e-smoke.mjs` (`npm run e2e:smoke`, 16 checks; relies on the backend's auto-migration; fake disks for both agents through test volume files), `CURRENT_PROJECT_STATUS.md`.
+- `scripts/local-db.mjs` (`npm run db`), `scripts/e2e-smoke.mjs` (`npm run e2e:smoke`, 17 checks; relies on the backend's auto-migration; fake disks for both agents through test volume files), `CURRENT_PROJECT_STATUS.md`.
 - Root scripts: `db`, `dev:backend`, `dev:frontend`, `agent`, `migrate`, `e2e:smoke`.
 
 ---
@@ -253,7 +263,8 @@ Services had no DB (`db: any = {}`); the JWT guard always allowed; refresh token
 | `777f9b2` + `76fa371` (merge `cd526f8`) | Shared folders from the app; agent persists shares; folder picker |
 | `d8ea678` (merge `b037c52`) | Multi-select file operations |
 | `a8c4ac4` (merge `332fb5d`) | Share links with access control + email, Shared screen, link page; **plus the stale-component fixes below** |
-| feature/storage-devices (merge into dev) | Storage devices: disk detection with stable identity, register from Add device, per-storage passwords enforced by location, the server's own disks without setup |
+| `d9e6185` (merge `9656371`) | Storage devices: disk detection with stable identity, register from Add device, per-storage passwords enforced by location, the server's own disks without setup |
+| feature/uploads (merge into dev) | Chunked, resumable uploads: agent chunk store, server→agent binary frames, uploads table/history, upload manager, progress panel, Uploads screen, pickers (web files/folders/drag & drop; phone documents/gallery) |
 
 ### Fixes from the developer's report (2026-12-24, in feature/file-sharing)
 The developer reported that file operations and sharing "all failed". Root causes: their database was started before migration `009` existed (`npm run db` only migrated on start), and their agent process predated the file-operation code (`ts-node` doesn't reload). Not an OS problem: the agent uses Node `fs` APIs only. Fixes:
@@ -277,11 +288,11 @@ Bugs found while verifying sharing in a real browser:
 | Check | Result |
 |---|---|
 | `cd backend && npx jest` | 188 pass; `file-access.spec` (legacy) can't run; `sync.spec` has one timing-flaky test under load |
-| `cd client-service && npx jest` | 213 pass; 4 fail in legacy `tunnel-client.spec` |
-| `cd frontend && npx jest` | 104/104 |
+| `cd client-service && npx jest` | 221 pass; 4 fail in legacy `tunnel-client.spec` |
+| `cd frontend && npx jest` | 117/117 |
 | `tsc --noEmit` (3 packages) | clean |
-| `npm run e2e:smoke` | 16/16: auto-migration on an empty DB, pairing, browse, Range download, shared folders + agent restart persistence, file operations on real files, sharing rules, **storage devices** (fake disk offered → registered with a password → locked on every path incl. 6 bypass attempts → password change ends old tokens/links → detached → re-attached at a new place with the same id → removed), **server storage** (owner sees the server's disks without pairing; other accounts don't), traversal/ownership, revocation |
-| Browser check (`C:/tmp/pcs-browser-check/check.mjs`) | 23 checks: sign-in, Manage shared folders + picker, layouts (real thumbnails, persistence), multi-select (properties, new folder, delete), anyone-link signed out, invite-only link → sign-in → return, Shared screen revoke, zoom, swipe/keys/buttons, phone layout + both Add device tabs, video/audio seek, PDF/docx/text, download (falls back to checking the download URL when headless Chrome doesn't save the file), **new disk banner → register with name + password → storage card → wrong/right password → files** |
+| `npm run e2e:smoke` | 17/17: auto-migration on an empty DB, pairing, browse, Range download, shared folders + agent restart persistence, file operations on real files, sharing rules, **storage devices** (fake disk offered → registered with a password → locked on every path incl. 6 bypass attempts → password change ends old tokens/links → detached → re-attached at a new place with the same id → removed), **server storage** (owner sees the server's disks without pairing; other accounts don't), **uploads** (9 MiB in 3 chunks out of order, pause blocks stragglers, resume reports missing chunks, base64 chunk, byte-identical, no overwrite, cancel removes temp files, history isolation; upload into a locked disk refused), traversal/ownership, revocation |
+| Browser check (`C:/tmp/pcs-browser-check/check.mjs`) | 25 checks: sign-in, Manage shared folders + picker, layouts (real thumbnails, persistence), multi-select (properties, new folder, delete), anyone-link signed out, invite-only link → sign-in → return, Shared screen revoke, zoom, swipe/keys/buttons, phone layout + both Add device tabs, video/audio seek, PDF/docx/text, download (falls back to checking the download URL when headless Chrome doesn't save the file), **upload through the real file dialog (9 MB chunked + small file) → progress panel → byte-identical on the PC → folder refreshes → Uploads history**, **new disk banner → register with name + password → storage card → wrong/right password → files** |
 
 ---
 
@@ -302,6 +313,10 @@ Bugs found while verifying sharing in a real browser:
 - **Browser check selectors:** React Navigation keeps lower screens mounted, and puppeteer text selectors match substrings ("Viewer PC" also matches "on Viewer PC" in a storage card), so a text locator may pick a hidden element and time out. Click by `data-testid` (`device-button-<id>`, `drive-button-…`). `locator.fill()` **appends** to pre-filled react-native-web inputs: click, Ctrl+A, Backspace, then type.
 - **Windows volume identity:** `fs.stat('E:\\').dev` is the volume serial (same as `VolumeSerialNumber`); PowerShell `ConvertTo-Json` prints a bare object for one disk.
 - **Test path names:** temp folders on Windows can be 8.3 short names (`SAHILK~1`); test volumes and the e2e work dir use real paths so location checks line up.
+- **Upload chunks need a raw body parser:** Nest only parses JSON/urlencoded; `main.ts` mounts `express.raw` on `/api/v1/uploads/:id/chunks/:index`. CORS allows `X-Chunk-Encoding`.
+- **React Native can't send binary request bodies reliably:** phones send chunks as base64 text (`X-Chunk-Encoding: base64`); the browser sends Blob slices.
+- **File browser status banners:** tone `info` never fades (it means "working"); use `success`/`error` for messages that should disappear.
+- **Puppeteer file dialogs:** `const [chooser] = await Promise.all([page.waitForFileChooser(), click])` then `chooser.accept([paths])` works with the dynamically created `<input type=file>`.
 - **Python edit scripts:** inside Python string literals, Windows paths like `'C:\\Users'` break (`\U` escape); use raw strings or the Edit tool for backslash-heavy edits.
 - **Single-instance state:** `PairingStore`, `RelayRegistry` are in memory.
 - **Conventions:** TDD where practical, file header doc comments, domain errors mapped to HTTP in one place, strict TypeScript (`noUnusedLocals`), cross-platform UI (no web-only code outside `.web.tsx` or `Platform.OS === 'web'` guards).
@@ -310,24 +325,17 @@ Bugs found while verifying sharing in a real browser:
 
 ## 8. Next work
 
-### Done in feature/storage-devices (R20)
-See §2 "Storage devices". The developer's follow-up ("register disks even with no computer set up") is covered by **server storage**: disks can only be reached through software on the computer they're attached to, so the server runs that software for its own computer; other computers still need the agent (Add device → New computer). Possible follow-ups: "relink" a reformatted disk (new serial) to its old registration; read-only media flag in the UI; `fs.watch('/Volumes')` instead of polling on macOS; per-storage share-link review screen.
+### Done
+- feature/storage-devices (R20): §2 "Storage devices". Follow-ups: relink a reformatted disk (new serial) to its registration; read-only media flag; `fs.watch('/Volumes')` on macOS; a per-storage share-link review screen.
+- feature/uploads (R21): §2 "Uploads". Follow-ups: clean up abandoned `.pcs-upload-*` parts (e.g. older than 7 days) on the agent; "keep both / replace / skip" choice on name clashes; Drive-like "Folder (1)" for folder uploads that clash; upload into a folder from the selection bar; background uploads on phones.
 
-### 8.1 Uploads (R21) — next feature branch (`feature/uploads`)
-Request: Google Drive–like uploads of files and folders to the current path; as fast as possible (chunked/multipart); pause, resume, cancel; a progress view and history; on Android/iOS, upload photos/videos from the gallery. A Google Photos–style backup sync comes later (R22).
-Plan (refine at implementation):
-- Resumable chunked protocol: create session (`POST /v1/devices/:id/uploads` `{root, path, name, size, lastModified}` → `{uploadId, chunkSize, received[]}`) → `PUT /v1/uploads/:id/chunks/:index` (raw body; the app sends Blob slices on web, base64 or file URIs via `expo-file-system` on phones) → `POST /v1/uploads/:id/complete` (agent verifies size, renames the temp file atomically, " (1)" on clashes) → `DELETE` cancels. Sessions in Postgres (`uploads` table: owner, device, root, path, name, size, received bytes, status `active|paused|completed|cancelled|failed`, timestamps) = history.
-- Agent: `.pcs-upload-<id>.part` next to the target with a sidecar of received chunk indexes (resume across restarts); listings hide `.pcs-upload-*`; checks the storage boundary and read-only mode like other operations; cleans stale parts.
-- Relay: server→agent binary frames (36-byte id + chunk) with backpressure (wait for agent ack per chunk); ops `uploadStart`, `uploadChunk`, `uploadComplete`, `uploadCancel`, `uploadStatus` behind a capability; storage passwords and device unlock enforced via `assertRootAccess`.
-- Speed: 8 MiB chunks, 3–4 in flight per file, 2–3 files at once; pause = stop sending (session stays); resume = ask `received[]`, send the rest; cancel = delete part.
-- App: Upload button (files) + Upload folder (web `webkitdirectory`, creates sub-folders) + drag-and-drop on web; `expo-image-picker` (gallery photos/videos, multiple) and `expo-document-picker` on phones; a global upload manager (survives navigation) with a floating progress panel (per item pause/resume/cancel, overall progress, speed/ETA) and an Uploads history screen; refresh the folder when an upload into it completes.
-- Tests: chunk/resume/cancel unit tests (agent + backend), relay backpressure test, e2e upload of a multi-chunk file with pause/resume and byte-identical check, browser check (file input + progress panel).
+### 8.1 Phone backup sync (R22) — later, as the user said
+Google Photos–style: on Android/iOS, back up new photos/videos from the gallery to a chosen folder on a computer automatically. Build on uploads: `expo-media-library` to enumerate assets and changes since the last sync (store last sync time + uploaded asset ids on the device), a backup settings screen (destination, Wi-Fi only, while charging, include videos), `expo-background-fetch`/`expo-task-manager` for periodic runs (needs a dev client / EAS build), dedupe by asset id + size, upload into `Year/Month` folders, a backup status card. Run on real devices first (EAS).
 
 ### 8.2 Later
 1. Deploy over TLS (reverse proxy for HTTPS/WSS); `JWT_SECRET`, `DATABASE_URL`, `CORS_ORIGIN`, `APP_URL`, SMTP, `HOST_STORAGE_OWNER`.
-2. Run the Android/iOS apps on real devices (EAS build / dev client).
-3. Phone backup sync (R22).
-4. Thumbnails/transcoding on the agent; recycle bin for deletes.
-5. Agent as an OS service with an installer.
-6. Redis for pairing/relay to scale out; server-side session revocation.
-7. Remove the legacy modules (§5).
+2. Run the Android/iOS apps on real devices (EAS build / dev client) — viewer, downloads, pickers and uploads are implemented for phones but not yet run on one.
+3. Thumbnails/transcoding on the agent; recycle bin for deletes.
+4. Agent as an OS service with an installer.
+5. Redis for pairing/relay to scale out; server-side session revocation.
+6. Remove the legacy modules (§5).

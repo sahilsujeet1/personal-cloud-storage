@@ -65,7 +65,7 @@ describe('Relay (integration)', () => {
   };
 
   /** Fake agent: serves `drives`, `list`, and `read` of FILE with range support. */
-  const ALL_OPERATIONS = 'drives,list,read,detect,localList,addShare,removeShare,mkdir,rename,delete,copy,move,stat';
+  const ALL_OPERATIONS = 'drives,list,read,detect,localList,addShare,removeShare,mkdir,rename,delete,copy,move,stat,uploadStart,uploadChunk,uploadComplete,uploadCancel,volumes';
   function startAgent(token = deviceToken, capabilities: string | null = ALL_OPERATIONS): Promise<WebSocket> {
     return new Promise((resolve, reject) => {
       const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
