@@ -13,6 +13,7 @@ import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service';
 import { signToken, verifyToken } from '../auth/tokens';
 import { RelayRegistry } from '../relay/relay.registry';
+import { HostAgentService } from './host-agent.service';
 import {
   GetDeviceResponse,
   UpdateDeviceRequest,
@@ -28,7 +29,7 @@ const UNLOCK_EXPIRY_SECONDS = 60 * 60; // 1 hour
 const MAX_NAME_LENGTH = 255;
 
 const DEVICE_COLUMNS = `id, user_id, device_name, device_type, is_password_protected,
-  device_password_hash, last_seen_at, created_at`;
+  device_password_hash, last_seen_at, created_at, is_host`;
 
 interface DeviceRow {
   id: string;
@@ -39,13 +40,15 @@ interface DeviceRow {
   device_password_hash: string | null;
   last_seen_at: Date | null;
   created_at: Date;
+  is_host?: boolean;
 }
 
 @Injectable()
 export class DeviceService {
   constructor(
     private db: DatabaseService,
-    private relay: RelayRegistry
+    private relay: RelayRegistry,
+    private hostAgent: HostAgentService
   ) {}
 
   /**
@@ -55,6 +58,7 @@ export class DeviceService {
    * Online devices first, then by lastSeenAt (newest first)
    */
   async getDevices(userId: string): Promise<GetDeviceResponse[]> {
+    await this.hostAgent.ensureForUser(userId); // the server's own computer, for its owner
     const devices = await this.db.query<DeviceRow>(
       `SELECT ${DEVICE_COLUMNS}
        FROM devices
@@ -117,6 +121,10 @@ export class DeviceService {
 
     await this.db.query(
       'UPDATE devices SET deleted_at = NOW(), updated_at = NOW(), is_active = FALSE WHERE id = $1',
+      [deviceId]
+    );
+    await this.db.query(
+      'UPDATE storage_devices SET deleted_at = NOW(), updated_at = NOW() WHERE device_id = $1 AND deleted_at IS NULL',
       [deviceId]
     );
     this.relay.disconnect(deviceId);
@@ -203,6 +211,7 @@ export class DeviceService {
       type: device.device_type,
       isActive: this.relay.isOnline(device.id),
       isPasswordProtected: device.is_password_protected,
+      isHost: !!device.is_host,
       lastSeenAt: device.last_seen_at ?? undefined,
       createdAt: device.created_at,
     };

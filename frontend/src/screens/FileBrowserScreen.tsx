@@ -15,6 +15,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { fileService, Drive, Entry, joinPath, PropertiesResult } from '../services/file.service';
 import { deviceService } from '../services/device.service';
+import { storageService } from '../services/storage.service';
+import { storageIcon } from '../components/StorageCard';
 import { errorCode, errorMessage } from '../services/api';
 import { BreadcrumbNav, BreadcrumbItem } from '../components/BreadcrumbNav';
 import { FileListItem } from '../components/FileListItem';
@@ -29,7 +31,7 @@ import { LayoutSwitcher } from '../components/LayoutSwitcher';
 import { FileTile } from '../components/FileTile';
 import { useFileLayout } from '../state/preferences';
 import { fileKind } from '../utils/fileKind';
-import { confirmAction } from '../utils/confirm';
+import { confirmAction, notify } from '../utils/confirm';
 import { SelectionBar, SelectionAction } from '../components/SelectionBar';
 import { TextPromptModal } from '../components/TextPromptModal';
 import { DestinationPickerModal, Destination } from '../components/DestinationPickerModal';
@@ -43,7 +45,7 @@ import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
  * Location = selected drive + path segments inside it.
  */
 const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
-  const { deviceId, deviceName, isPasswordProtected } = route.params;
+  const { deviceId, deviceName, isPasswordProtected, initialRootId } = route.params;
 
   const [drives, setDrives] = useState<Drive[]>([]);
   const [drive, setDrive] = useState<Drive | null>(null);
@@ -58,14 +60,26 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const [locked, setLocked] = useState<boolean>(!!isPasswordProtected);
   const [unlockError, setUnlockError] = useState('');
   const [unlocking, setUnlocking] = useState(false);
+  // A password-protected storage asked for its password; retry runs once it is entered
+  const [storageLock, setStorageLock] = useState<{ storageId: string; name: string; retry: () => void } | null>(null);
+  const [storageUnlockError, setStorageUnlockError] = useState('');
+  const [storageUnlocking, setStorageUnlocking] = useState(false);
+  const openedInitial = useRef(false);
   const { download, overlay: transferOverlay } = useFileTransfer(deviceId);
 
   const handleError = useCallback(
-    (err: any, fallback: string) => {
+    (err: any, fallback: string, retry?: () => void) => {
       const code = errorCode(err);
       if (code === 'INVALID_PASSWORD') {
         deviceService.forgetUnlock(deviceId);
         setLocked(true);
+        return;
+      }
+      if (code === 'STORAGE_LOCKED' && retry) {
+        const data = err?.response?.data || {};
+        deviceService.forgetStorageUnlock(data.storageId);
+        setStorageUnlockError('');
+        setStorageLock({ storageId: data.storageId, name: data.storageName || 'This storage', retry });
         return;
       }
       setOffline(code === 'DEVICE_OFFLINE');
@@ -96,7 +110,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         setSegments(targetSegments);
         setOffline(false);
       } catch (err) {
-        handleError(err, 'Failed to load. Please try again.');
+        handleError(err, 'Failed to load. Please try again.', () => load(targetDrive, targetSegments));
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -108,6 +122,35 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   useEffect(() => {
     if (!locked) load(null, []);
   }, [locked, load]);
+
+  // Opened from a storage card: go straight into that drive
+  useEffect(() => {
+    if (openedInitial.current || !initialRootId || drive) return;
+    const target = drives.find((d) => d.id === initialRootId);
+    if (target) {
+      openedInitial.current = true;
+      if (target.status !== 'detached') load(target, []);
+    }
+  }, [drives, drive, initialRootId, load]);
+
+  const handleStorageUnlock = useCallback(
+    async (password: string) => {
+      if (!storageLock) return;
+      setStorageUnlocking(true);
+      setStorageUnlockError('');
+      try {
+        await storageService.unlock(storageLock.storageId, deviceId, password);
+        const { retry } = storageLock;
+        setStorageLock(null);
+        retry();
+      } catch (err) {
+        setStorageUnlockError(errorMessage(err, 'Incorrect password'));
+      } finally {
+        setStorageUnlocking(false);
+      }
+    },
+    [storageLock, deviceId]
+  );
 
   useEffect(() => {
     navigation.setOptions({ title: deviceName });
@@ -144,7 +187,13 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     [deviceId]
   );
 
-  const openDrive = (target: Drive) => load(target, []);
+  const openDrive = (target: Drive) => {
+    if (target.status === 'detached') {
+      notify('Disk not connected', `${target.name} isn’t connected to ${deviceName} right now. Connect it and try again.`);
+      return;
+    }
+    load(target, []);
+  };
   const openFolder = (name: string) => load(drive, [...segments, name]);
 
   const handleBreadcrumb = (id: string) => {
@@ -441,20 +490,33 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
 
   const renderDrive = ({ item }: { item: Drive }) => {
     const used = item.totalBytes > 0 ? (item.totalBytes - item.freeBytes) / item.totalBytes : 0;
+    const detached = item.status === 'detached';
     return (
       <Pressable
-        style={({ pressed }) => [styles.driveCard, pressed && styles.pressed]}
+        style={({ pressed }) => [styles.driveCard, pressed && styles.pressed, detached && styles.driveDetached]}
         onPress={() => openDrive(item)}
         testID={`drive-button-${item.id}`}
       >
         <View style={styles.driveIcon}>
-          <Ionicons name="server-outline" size={24} color={colors.primary} />
+          <Ionicons name={storageIcon({ kind: item.kind || 'folder', removable: !!item.removable })} size={24} color={detached ? colors.textFaint : colors.primary} />
         </View>
         <View style={styles.driveInfo}>
-          <Text style={styles.driveName} numberOfLines={1}>
-            {item.name}
-          </Text>
-          {item.totalBytes > 0 ? (
+          <View style={styles.driveTitleRow}>
+            <Text style={styles.driveName} numberOfLines={1}>
+              {item.name}
+            </Text>
+            {(item.locked || item.isPasswordProtected) && (
+              <Ionicons
+                name={item.locked ? 'lock-closed' : 'lock-open-outline'}
+                size={14}
+                color={colors.textMuted}
+                testID={item.locked ? `drive-locked-${item.id}` : undefined}
+              />
+            )}
+          </View>
+          {detached ? (
+            <Text style={styles.driveMeta}>Not connected</Text>
+          ) : item.totalBytes > 0 ? (
             <>
               <View style={styles.usageTrack}>
                 <View
@@ -676,6 +738,19 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       )}
       {renderBody()}
       {transferOverlay}
+      <PasswordModal
+        visible={!!storageLock}
+        fileName={storageLock?.name || ''}
+        message="This storage is password protected. Enter its password to open it."
+        placeholder="Storage password"
+        onVerify={handleStorageUnlock}
+        onCancel={() => {
+          setStorageLock(null);
+          setStorageUnlockError('');
+        }}
+        loading={storageUnlocking}
+        error={storageUnlockError}
+      />
       <TextPromptModal
         visible={!!prompt}
         title={prompt?.kind === 'rename' ? 'Rename' : 'New folder'}
@@ -846,6 +921,14 @@ const styles = StyleSheet.create({
   sectionTitleInline: {
     marginBottom: 0,
   },
+  driveDetached: {
+    opacity: 0.6,
+  },
+  driveTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   drivesList: {
     padding: spacing.lg,
   },
@@ -876,6 +959,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: colors.text,
+    flexShrink: 1,
   },
   usageTrack: {
     height: 6,

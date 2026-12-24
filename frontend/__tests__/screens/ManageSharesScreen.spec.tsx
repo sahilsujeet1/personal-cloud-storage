@@ -5,11 +5,11 @@ import ManageSharesScreen from '../../src/screens/ManageSharesScreen';
 import { fileService } from '../../src/services/file.service';
 
 /**
- * Manage shared folders — register drives/folders of a PC from the app.
+ * Manage shared folders — share folders of a PC from the app (disks are registered from Add device).
  * Jest runs as iOS, so confirmations go through Alert.alert.
  */
 describe('ManageSharesScreen', () => {
-  const navigation = { setOptions: jest.fn() };
+  const navigation = { setOptions: jest.fn(), navigate: jest.fn() };
   const route = { params: { deviceId: 'dev-1', deviceName: 'Office PC' } };
 
   const shared = [
@@ -28,44 +28,44 @@ describe('ManageSharesScreen', () => {
     jest.spyOn(fileService, 'getSharedFolders').mockResolvedValue({ shared, detected });
   });
 
-  it('shows what is shared and what can be shared', async () => {
+  it('shows what is shared and the folders that can be shared (not disks)', async () => {
     render(<ManageSharesScreen navigation={navigation} route={route} />);
 
     expect(await screen.findByTestId('shared-Photos')).toBeTruthy();
     expect(screen.getByTestId('shared-Fixed')).toBeTruthy();
     expect(screen.getByText('Set in agent settings')).toBeTruthy(); // fixed share can't be removed here
     expect(screen.queryByTestId('unshare-Fixed')).toBeNull();
-    expect(screen.getByTestId('detected-E:')).toBeTruthy();
     expect(screen.getByTestId('detected-Music')).toBeTruthy();
+    expect(screen.queryByTestId('detected-E:')).toBeNull(); // disks: Add device → Storage
     expect(screen.queryByTestId('detected-Photos')).toBeNull(); // already shared
   });
 
-  it('shares a detected drive', async () => {
+  it('shares a detected folder', async () => {
     const add = jest.spyOn(fileService, 'addSharedFolder').mockResolvedValue([
       ...shared,
-      { id: 'e-root', name: 'E:', path: 'E:\\', source: 'ui', totalBytes: 900, freeBytes: 800 },
+      { id: 'm-root', name: 'Music', path: 'C:\\Users\\me\\Music', source: 'ui', totalBytes: 0, freeBytes: 0 },
     ]);
     render(<ManageSharesScreen navigation={navigation} route={route} />);
 
-    fireEvent.press(await screen.findByTestId('share-E:'));
+    fireEvent.press(await screen.findByTestId('share-Music'));
 
-    await waitFor(() => expect(add).toHaveBeenCalledWith('dev-1', 'E:\\', 'E:'));
-    expect(await screen.findByTestId('shared-E:')).toBeTruthy();
-    expect(screen.queryByTestId('detected-E:')).toBeNull();
+    await waitFor(() => expect(add).toHaveBeenCalledWith('dev-1', 'C:\\Users\\me\\Music', 'Music'));
+    expect(await screen.findByTestId('shared-Music')).toBeTruthy();
   });
 
-  it('asks before sharing the system drive', async () => {
-    const add = jest.spyOn(fileService, 'addSharedFolder').mockResolvedValue(shared);
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  it('sends disks to Add device', async () => {
     render(<ManageSharesScreen navigation={navigation} route={route} />);
+    fireEvent.press(await screen.findByTestId('register-disk-link'));
+    expect(navigation.navigate).toHaveBeenCalledWith('AddDevice');
+  });
 
-    fireEvent.press(await screen.findByTestId('share-C:'));
-    expect(alert).toHaveBeenCalledWith('Share the system drive C:?', expect.any(String), expect.any(Array));
-    expect(add).not.toHaveBeenCalled();
-
-    const confirm = (alert.mock.calls[0][2] as any[]).find((b) => b.text === 'Share anyway');
-    confirm.onPress();
-    await waitFor(() => expect(add).toHaveBeenCalledWith('dev-1', 'C:\\', 'C:'));
+  it('says when a registered disk is not connected', async () => {
+    (fileService.getSharedFolders as jest.Mock).mockResolvedValue({
+      shared: [{ id: 'r_x', name: 'Backup', path: 'E:\\', source: 'ui', status: 'detached', totalBytes: 0, freeBytes: 0 }],
+      detected: [],
+    });
+    render(<ManageSharesScreen navigation={navigation} route={route} />);
+    expect(await screen.findByText('Disk not connected')).toBeTruthy();
   });
 
   it('stops sharing a folder after confirmation', async () => {

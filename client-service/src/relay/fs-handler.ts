@@ -16,9 +16,10 @@ import {
   ListResult,
   LocalFolderListing,
   ReadMeta,
+  StorageEvent,
 } from './relay.protocol';
-import { PathError, resolveInsideRoot } from './safe-path';
-import { ShareResolver } from './shares';
+import { PathError } from './safe-path';
+import { AddShareOptions, ShareResolver } from './shares';
 
 const MAX_ENTRIES = 5000;
 const READ_CHUNK_BYTES = 256 * 1024;
@@ -40,14 +41,20 @@ export class FsHandler {
     return this.shares.listLocalFolders(path);
   }
 
-  async addShare(path: string, name?: string): Promise<DriveInfo[]> {
-    await this.shares.add(path, name);
+  async addShare(path: string, name?: string, options: AddShareOptions = {}): Promise<DriveInfo[]> {
+    await this.shares.add(path, name, options);
     return this.shares.describe();
   }
 
   async removeShare(id: string): Promise<DriveInfo[]> {
     await this.shares.remove(id);
     return this.shares.describe();
+  }
+
+  /** Disks attached right now and every share, pushed to the backend as an event. */
+  async storageSnapshot(): Promise<Omit<StorageEvent, 't' | 'event'>> {
+    const [volumes, shares] = await Promise.all([this.shares.volumes(), this.shares.describe()]);
+    return { volumes, shares };
   }
 
   async list(root: string, remotePath: string): Promise<ListResult> {
@@ -127,10 +134,6 @@ export class FsHandler {
   }
 
   private async resolve(root: string, remotePath: string): Promise<string> {
-    const share = await this.shares.find(root);
-    if (!share) {
-      throw new PathError('UNKNOWN_ROOT', 'Drive is not shared or not attached');
-    }
-    return resolveInsideRoot(share.path, remotePath);
+    return (await this.shares.resolve(root, remotePath)).target;
   }
 }

@@ -12,12 +12,13 @@ import WebSocket from 'ws';
 import { FsHandler } from './fs-handler';
 import { FileOps } from './file-ops';
 import { PathError } from './safe-path';
-import { AgentMessage, ByteRange, CAPABILITIES_HEADER, RelayError, ServerMessage } from './relay.protocol';
+import { AgentMessage, ByteRange, CAPABILITIES_HEADER, RelayError, ServerMessage, VOLUMES_CAPABILITY } from './relay.protocol';
 
 // Every operation this agent handles (announced to the backend on connect)
 export const SUPPORTED_OPERATIONS = [
   'drives', 'list', 'read', 'detect', 'localList', 'addShare', 'removeShare',
   'mkdir', 'rename', 'delete', 'copy', 'move', 'stat',
+  VOLUMES_CAPABILITY, // sends storage events (disks attached, shares)
 ];
 
 const MIN_BACKOFF_MS = 1_000;
@@ -25,6 +26,7 @@ const MAX_BACKOFF_MS = 60_000;
 const SOCKET_HIGH_WATER = 8 * 1024 * 1024; // pause disk reads above this
 const SOCKET_LOW_WATER = 1 * 1024 * 1024;
 const DRAIN_POLL_MS = 20;
+const STORAGE_EVENT_DEBOUNCE_MS = 500;
 
 interface ActiveRead {
   stream: Readable;
@@ -38,6 +40,7 @@ export class RelayAgent extends EventEmitter {
   private backoffMs = MIN_BACKOFF_MS;
   private reconnectTimer?: NodeJS.Timeout;
   private drainTimer?: NodeJS.Timeout;
+  private storageTimer?: NodeJS.Timeout;
   private stopped = false;
 
   constructor(
@@ -58,12 +61,29 @@ export class RelayAgent extends EventEmitter {
     this.stopped = true;
     clearTimeout(this.reconnectTimer);
     clearInterval(this.drainTimer);
+    clearTimeout(this.storageTimer);
     this.abortAllReads();
     this.ws?.close(1000, 'Agent shutting down');
   }
 
   get connected(): boolean {
     return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  /** Tells the backend (soon, coalesced) that disks or shares changed. */
+  notifyStorageChanged(delayMs = STORAGE_EVENT_DEBOUNCE_MS): void {
+    clearTimeout(this.storageTimer);
+    this.storageTimer = setTimeout(() => void this.sendStorageEvent(), delayMs);
+  }
+
+  private async sendStorageEvent(): Promise<void> {
+    if (!this.connected) return;
+    try {
+      const snapshot = await this.fsHandler.storageSnapshot();
+      this.send({ t: 'event', event: 'storage', ...snapshot });
+    } catch (error) {
+      this.emit('error', error as Error);
+    }
   }
 
   private connect(): void {
@@ -79,6 +99,7 @@ export class RelayAgent extends EventEmitter {
     ws.on('open', () => {
       this.backoffMs = MIN_BACKOFF_MS;
       this.emit('connected');
+      this.notifyStorageChanged(0);
     });
 
     ws.on('message', (data, isBinary) => {
@@ -165,10 +186,16 @@ export class RelayAgent extends EventEmitter {
           return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.detect() });
         case 'localList':
           return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.localList(message.path) });
-        case 'addShare':
-          return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.addShare(message.path, message.name) });
-        case 'removeShare':
-          return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.removeShare(message.shareId) });
+        case 'addShare': {
+          const data = await this.fsHandler.addShare(message.path, message.name, { volumeKey: message.volumeKey, rootId: message.rootId });
+          this.notifyStorageChanged();
+          return this.send({ t: 'res', id, ok: true, data });
+        }
+        case 'removeShare': {
+          const data = await this.fsHandler.removeShare(message.shareId);
+          this.notifyStorageChanged();
+          return this.send({ t: 'res', id, ok: true, data });
+        }
         case 'mkdir':
           return this.send({ t: 'res', id, ok: true, data: await this.ops().mkdir(message.root, message.path, message.name) });
         case 'rename':
@@ -259,6 +286,7 @@ function toRelayError(error: unknown): RelayError {
   if (code === 'EACCES' || code === 'EPERM') return { code: 'FORBIDDEN_PATH', message: 'Permission denied on this computer' };
   if (code === 'ENOTDIR') return { code: 'NOT_A_DIRECTORY', message: 'Not a folder' };
   if (code === 'EISDIR') return { code: 'NOT_A_FILE', message: 'Not a file' };
+  if (code === 'EROFS') return { code: 'READ_ONLY', message: 'This disk is read-only' };
   if (code === 'EEXIST') return { code: 'ALREADY_EXISTS', message: 'An item with this name already exists' };
   if (code === 'EBUSY') return { code: 'FORBIDDEN_PATH', message: 'The file is in use on this computer' };
   if (code === 'ENOTEMPTY') return { code: 'BAD_REQUEST', message: 'The folder is not empty' };

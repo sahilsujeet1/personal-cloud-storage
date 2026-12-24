@@ -50,9 +50,16 @@ const DeviceCard: React.FC<DeviceCardProps> = ({ device, onPress, onRemove }) =>
           {device.isPasswordProtected && (
             <Ionicons name="lock-closed" size={14} color={colors.textMuted} style={styles.lock} />
           )}
+
         </View>
         <Text style={styles.meta} numberOfLines={1}>
-          {os.label} · {isOnline ? 'Connected now' : device.lastSeenAt ? `Last seen ${formatLastSeen(device.lastSeenAt)}` : 'Never connected'}
+          {os.label} ·{' '}
+          {device.isHost && (
+            <Text style={styles.hostText} testID={`device-host-${device.id}`}>
+              This server ·{' '}
+            </Text>
+          )}
+          {isOnline ? 'Connected now' : device.lastSeenAt ? `Last seen ${formatLastSeen(device.lastSeenAt)}` : 'Never connected'}
         </Text>
       </View>
 
@@ -87,6 +94,10 @@ const styles = StyleSheet.create({
   },
   pressed: {
     backgroundColor: colors.surfaceMuted,
+  },
+  hostText: {
+    color: colors.primary,
+    fontWeight: '600',
   },
   osTile: {
     width: 48,

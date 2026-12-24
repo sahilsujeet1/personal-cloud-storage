@@ -12,9 +12,12 @@ interface PasswordModalProps {
   onCancel: () => void;
   loading?: boolean;
   error?: string;
+  title?: string;
+  message?: string;
+  placeholder?: string;
 }
 
-/** Asks for a device password before its files can be opened. */
+/** Asks for a device (or storage) password before its files can be opened. */
 export const PasswordModal: React.FC<PasswordModalProps> = ({
   visible,
   fileName,
@@ -22,6 +25,9 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({
   onCancel,
   loading = false,
   error,
+  title,
+  message = 'This computer is password protected. Enter its device password to see its files.',
+  placeholder = 'Device password',
 }) => {
   const [password, setPassword] = useState('');
 
@@ -41,12 +47,12 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({
           <View style={styles.icon}>
             <Ionicons name="lock-closed" size={26} color={colors.primary} />
           </View>
-          <Text style={styles.title}>Unlock {fileName}</Text>
-          <Text style={styles.message}>This computer is password protected. Enter its device password to see its files.</Text>
+          <Text style={styles.title}>{title || `Unlock ${fileName}`}</Text>
+          <Text style={styles.message}>{message}</Text>
 
           <TextField
             testID="password-input"
-            placeholder="Device password"
+            placeholder={placeholder}
             icon="key-outline"
             secureTextEntry
             value={password}

@@ -108,7 +108,8 @@ const ManageSharesScreen: React.FC<any> = ({ navigation, route }) => {
     );
   }
 
-  const offered = detected.filter((d) => !d.shared);
+  // Disks are registered from Add device → Storage (found again after a letter change, can have a password)
+  const offered = detected.filter((d) => !d.shared && d.kind === 'folder');
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.scroll}>
@@ -116,7 +117,7 @@ const ManageSharesScreen: React.FC<any> = ({ navigation, route }) => {
         <Text style={styles.sectionTitle}>Shared now</Text>
         <View style={styles.card}>
           {shared.length === 0 ? (
-            <Text style={styles.emptyText}>Nothing is shared yet. Choose a drive or folder below.</Text>
+            <Text style={styles.emptyText}>Nothing is shared yet. Choose a folder below, or register a disk.</Text>
           ) : (
             shared.map((folder, index) => (
               <View key={folder.id} style={[styles.row, index > 0 && styles.rowDivider]} testID={`shared-${folder.name}`}>
@@ -128,7 +129,7 @@ const ManageSharesScreen: React.FC<any> = ({ navigation, route }) => {
                     {folder.name}
                   </Text>
                   <Text style={styles.rowMeta} numberOfLines={1}>
-                    {folder.path}
+                    {folder.status === 'detached' ? 'Disk not connected' : folder.path}
                     {folder.totalBytes > 0 ? ` · ${formatFileSize(folder.freeBytes)} free` : ''}
                   </Text>
                 </View>
@@ -154,7 +155,7 @@ const ManageSharesScreen: React.FC<any> = ({ navigation, route }) => {
         <Text style={styles.sectionTitle}>On this computer</Text>
         <View style={styles.card}>
           {offered.length === 0 ? (
-            <Text style={styles.emptyText}>All detected drives and folders are shared.</Text>
+            <Text style={styles.emptyText}>All common folders are shared.</Text>
           ) : (
             offered.map((location, index) => (
               <View key={location.path} style={[styles.row, index > 0 && styles.rowDivider]} testID={`detected-${location.name}`}>
@@ -186,6 +187,19 @@ const ManageSharesScreen: React.FC<any> = ({ navigation, route }) => {
               </View>
             ))
           )}
+          <Pressable
+            onPress={() => navigation.navigate('AddDevice')}
+            style={({ pressed }) => [styles.row, offered.length > 0 && styles.rowDivider, pressed && styles.pressed]}
+            testID="register-disk-link"
+          >
+            <View style={[styles.rowIcon, styles.rowIconShared]}>
+              <Ionicons name="save-outline" size={20} color={colors.primary} />
+            </View>
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: colors.primary }]}>Register a disk…</Text>
+              <Text style={styles.rowMeta}>Internal and external disks, optionally with a password (Add device → Storage)</Text>
+            </View>
+          </Pressable>
           <Pressable
             onPress={() => setPickerOpen(true)}
             style={({ pressed }) => [styles.row, styles.rowDivider, pressed && styles.pressed]}
