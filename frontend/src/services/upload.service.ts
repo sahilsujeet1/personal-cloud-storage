@@ -29,7 +29,7 @@ export interface UploadSession {
 }
 
 /** Chunk body: a Blob slice (web) or base64 text (phones). */
-export type ChunkBody = { kind: 'binary'; data: Blob } | { kind: 'base64'; data: string };
+export type ChunkBody = { kind: 'binary'; data: Blob | ArrayBuffer } | { kind: 'base64'; data: string };
 
 class UploadService {
   async start(deviceId: string, root: string, path: string, name: string, size: number): Promise<UploadSession> {

@@ -13,8 +13,17 @@ function fromFile(file: File, relativeDir = ''): PickedFile {
   return { name: file.name, size: file.size, source: { kind: 'blob', blob: file }, relativeDir };
 }
 
-/** Opens the browser's file dialog. Resolves with nothing if the user cancels. */
-export function pickUploads(kind: PickKind): Promise<PickedFile[]> {
+/** iPhone/iPad Safari (iPadOS reports itself as a Mac with touch). */
+export const isIOSBrowser =
+  typeof navigator !== 'undefined' &&
+  (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && (navigator as any).maxTouchPoints > 1));
+
+/**
+ * Opens the browser's file dialog. Resolves with nothing if the user cancels.
+ * onPreparing is called when the dialog has closed but the files haven't arrived
+ * yet — iOS prepares (often converts) photos and videos first, which can take a while.
+ */
+export function pickUploads(kind: PickKind, onPreparing?: () => void): Promise<PickedFile[]> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -23,12 +32,15 @@ export function pickUploads(kind: PickKind): Promise<PickedFile[]> {
     if (kind === 'media') input.accept = 'image/*,video/*';
     input.style.display = 'none';
     let settled = false;
+    const onFocus = () => setTimeout(() => !settled && onPreparing?.(), 600);
     const finish = (files: PickedFile[]) => {
       if (settled) return;
       settled = true;
+      window.removeEventListener('focus', onFocus);
       input.remove();
       resolve(files);
     };
+    window.addEventListener('focus', onFocus);
     input.addEventListener('change', () => {
       const files = Array.from(input.files || []).map((file) => {
         // "Holiday/Day 1/a.jpg" → sub-folder "Holiday/Day 1"

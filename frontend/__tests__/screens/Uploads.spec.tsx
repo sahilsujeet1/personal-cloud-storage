@@ -159,6 +159,48 @@ describe('upload manager', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  /** A browser File whose reads can fail or come back short (iOS releasing a picked video). */
+  const flakyFile = (size: number, reads: Array<'ok' | 'short' | 'fail'>) => {
+    const queue = [...reads];
+    const blob = {
+      size,
+      slice: (start: number, end: number) => ({
+        arrayBuffer: async () => {
+          const next = queue.shift() || 'ok';
+          if (next === 'fail') throw Object.assign(new Error('The requested file could not be read'), { name: 'NotReadableError' });
+          return new ArrayBuffer(next === 'short' ? 0 : end - start);
+        },
+      }),
+    } as unknown as Blob;
+    return { name: 'IMG_0001.MOV', size, source: { kind: 'blob' as const, blob } };
+  };
+
+  it('checks each chunk it reads and re-reads a short or failed read before sending', async () => {
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session([], { size: 3 }));
+    const send = jest.spyOn(uploadService, 'sendChunk').mockResolvedValue({ receivedBytes: 3 });
+    jest.spyOn(uploadService, 'complete').mockResolvedValue(summary({ status: 'completed' }));
+    uploadManager.add([flakyFile(3, ['short', 'fail', 'ok'])], dest);
+    await waitFor(() => expect(only().status).toBe('completed'), { timeout: 4000 });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((send.mock.calls[0][3] as any).data.byteLength).toBe(3); // only a complete chunk is sent
+  });
+
+  it('asks to choose the file again when it can no longer be read, then continues', async () => {
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session([], { size: 3 }));
+    jest.spyOn(uploadService, 'pause').mockResolvedValue();
+    const send = jest.spyOn(uploadService, 'sendChunk').mockResolvedValue({ receivedBytes: 3 });
+    uploadManager.add([flakyFile(3, ['fail', 'fail', 'fail'])], dest);
+    await waitFor(() => expect(only().status).toBe('failed'), { timeout: 4000 });
+    expect(only()).toMatchObject({ needsFile: true, error: expect.stringMatching(/Choose it again/) });
+    expect(send).not.toHaveBeenCalled();
+
+    jest.spyOn(uploadService, 'resume').mockResolvedValue(session([], { size: 3 }));
+    jest.spyOn(uploadService, 'complete').mockResolvedValue(summary({ status: 'completed' }));
+    expect(() => uploadManager.replaceFile(only().key, flakyFile(4, []))).toThrow(/same file/);
+    uploadManager.replaceFile(only().key, flakyFile(3, []));
+    await waitFor(() => expect(only().status).toBe('completed'), { timeout: 4000 });
+  });
+
   it('stops on errors that retrying can’t fix and shows why', async () => {
     jest.spyOn(uploadService, 'start').mockResolvedValue(session([], { size: 3 }));
     jest.spyOn(uploadService, 'sendChunk').mockRejectedValue({
