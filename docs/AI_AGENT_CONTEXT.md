@@ -1,6 +1,6 @@
 # PCS: Context for AI Agents
 
-**Last verified:** 2026-12-24 against running code: `npm run e2e:smoke` 17/17, real-browser UI check 28/28 (see §6), and all unit suites. Also used manually on the developer's Windows 11 machine.
+**Last verified:** 2026-12-24 against running code: `npm run e2e:smoke` 18/18, real-browser UI check 28/28 (see §6), and all unit suites. Also used manually on the developer's Windows 11 machine.
 **Read this first.** It overrides older docs in the repo root (`PHASE_*`, `SESSION_*`, `*_COMPLETE*`, `SECURITY_AUDIT_REPORT.md`, `PERFORMANCE_OPTIMIZATION_REPORT.md`, `DEPLOYMENT_GUIDE.md`, `HEALTH_CHECK.md`, `RUNNING_LOCALLY.md`, `START_HERE.txt`, …), the body of `.claude/CLAUDE.md`, and `.claude/SPECS.md` where they disagree. Those older files were written from mocked tests and claimed "100% complete / production ready", which was false.
 
 ---
@@ -290,10 +290,10 @@ Bugs found while verifying sharing in a real browser:
 | Check | Result |
 |---|---|
 | `cd backend && npx jest` | 190 pass; `file-access.spec` (legacy) can't run; `sync.spec` has one timing-flaky test under load |
-| `cd client-service && npx jest` | 221 pass; 4 fail in legacy `tunnel-client.spec` |
-| `cd frontend && npx jest` | 121/121 |
+| `cd client-service && npx jest` | 227 pass; 4 fail in legacy `tunnel-client.spec` |
+| `cd frontend && npx jest` | 131/131 |
 | `tsc --noEmit` (3 packages) | clean |
-| `npm run e2e:smoke` | 17/17: auto-migration on an empty DB, pairing, browse, Range download, shared folders + agent restart persistence, file operations on real files, sharing rules, **storage devices** (fake disk offered → registered with a password → locked on every path incl. 6 bypass attempts → password change ends old tokens/links → detached → re-attached at a new place with the same id → removed), **server storage** (owner sees the server's disks without pairing; other accounts don't), **uploads** (9 MiB in 3 chunks out of order, pause blocks stragglers, resume reports missing chunks, base64 chunk, byte-identical, no overwrite, cancel removes temp files, history isolation; upload into a locked disk refused), traversal/ownership, revocation |
+| `npm run e2e:smoke` | 18/18 (step 16: photo previews incl. HEIC + recursive search): auto-migration on an empty DB, pairing, browse, Range download, shared folders + agent restart persistence, file operations on real files, sharing rules, **storage devices** (fake disk offered → registered with a password → locked on every path incl. 6 bypass attempts → password change ends old tokens/links → detached → re-attached at a new place with the same id → removed), **server storage** (owner sees the server's disks without pairing; other accounts don't), **uploads** (9 MiB in 3 chunks out of order, pause blocks stragglers, resume reports missing chunks, base64 chunk, byte-identical, no overwrite, cancel removes temp files, history isolation; upload into a locked disk refused), traversal/ownership, revocation |
 | Browser check (`C:/tmp/pcs-browser-check/check.mjs`) | 28 checks (incl. server computer Online without refresh; removed server added back from Add device; header actions on other screens; phone header dropdown): sign-in, Manage shared folders + picker, layouts (real thumbnails, persistence), multi-select (properties, new folder, delete), anyone-link signed out, invite-only link → sign-in → return, Shared screen revoke, zoom, swipe/keys/buttons, phone layout + both Add device tabs, video/audio seek, PDF/docx/text, download (falls back to checking the download URL when headless Chrome doesn't save the file), **upload through the real file dialog (9 MB chunked + small file) → progress panel → byte-identical on the PC → folder refreshes → Uploads history**, **new disk banner → register with name + password → storage card → wrong/right password → files** |
 
 ---

@@ -446,6 +446,27 @@ async function main() {
   assert((await api('DELETE', '/v1/uploads', { token })).data.removed === 3, 'clear finished');
   ok('Uploads: 3 chunks out of order, pause blocks stragglers, resume reports missing parts, base64 chunk, byte-identical, no overwrite, cancel cleans up, history');
 
+  // Photo previews (HEIC converted) and recursive search
+  const sharp = require(require.resolve('sharp', { paths: [path.join(ROOT, 'client-service')] }));
+  fs.mkdirSync(path.join(share, 'Pictures', 'Trip'), { recursive: true });
+  await sharp({ create: { width: 2400, height: 1600, channels: 3, background: '#2266aa' } }).jpeg().toFile(path.join(share, 'Pictures', 'Trip', 'beach.jpg'));
+  fs.copyFileSync(path.join(ROOT, 'client-service', '__tests__', 'fixtures', 'sample.heic'), path.join(share, 'Pictures', 'Trip', 'iphone.heic'));
+  const linkTo = async (p) => (await api('POST', `/v1/devices/${deviceId}/files/link`, { token, body: { root, path: p } })).data.url;
+  const tile = await api('GET', `${await linkTo('Pictures/Trip/beach.jpg')}?preview=320`);
+  const tileInfo = await sharp(tile.data).metadata();
+  assert(tile.status === 200 && tile.headers.get('content-type') === 'image/jpeg' && tileInfo.width === 320, `tile preview → ${tile.status} ${tileInfo.width}`);
+  const heic = await api('GET', `${await linkTo('Pictures/Trip/iphone.heic')}?preview=1600`);
+  assert(heic.status === 200 && (await sharp(heic.data).metadata()).format === 'jpeg', `HEIC preview → ${heic.status}`);
+  const original = await api('GET', await linkTo('Pictures/Trip/beach.jpg'));
+  assert(original.data.length > tile.data.length * 5, 'previews are much smaller than originals');
+  assert(original.headers.get('cdn-cache-control') === 'no-store', 'CDN told not to cache file streams');
+  const found = await api('GET', `/v1/devices/${deviceId}/files/search?root=${root}&path=&q=${encodeURIComponent('TRIP')}`, { token });
+  assert(found.status === 200 && found.data.results.some((r) => r.path === 'Pictures/Trip' && r.type === 'dir'), `search → ${found.status} ${JSON.stringify(found.data)}`);
+  const deep = await api('GET', `/v1/devices/${deviceId}/files/search?root=${root}&path=Pictures&q=iphone`, { token });
+  assert(deep.data.results.map((r) => r.path).join() === 'Pictures/Trip/iphone.heic', 'search finds files deeper down');
+  assert((await api('GET', `/v1/devices/${deviceId}/files/search?root=${root}&path=&q=`, { token })).status === 400, 'empty search refused');
+  ok('Photo previews (320 px tile, HEIC → JPEG, far smaller than originals, no CDN caching) and recursive search');
+
   // Security
   const escape = await api('GET', `/v1/devices/${deviceId}/files/content?root=${root}&path=../outside-secret.txt`, { token });
   assert(escape.status === 403, `traversal → ${escape.status}`);
