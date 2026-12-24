@@ -83,4 +83,45 @@ describe('File browser search', () => {
     fireEvent.press(screen.getByTestId('search-clear'));
     expect(screen.queryByTestId('search-results')).toBeNull();
   });
+
+  it('"This folder" filters what is listed, with no request', async () => {
+    (fileService.list as jest.Mock).mockResolvedValue({
+      path: '',
+      truncated: false,
+      entries: [
+        { name: 'Desktop', type: 'dir', size: 0, modifiedAt: '2026-01-01T00:00:00Z' },
+        { name: 'desk notes.txt', type: 'file', size: 10, modifiedAt: '2026-01-01T00:00:00Z' },
+        { name: 'Music', type: 'dir', size: 0, modifiedAt: '2026-01-01T00:00:00Z' },
+      ],
+    });
+    const search = jest.spyOn(fileService, 'search');
+    const input = await openDrive();
+    fireEvent.press(screen.getByTestId('search-scope-button'));
+    expect(screen.getByTestId('search-scope-menu')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('search-scope-folder'));
+
+    fireEvent.changeText(input, 'd');
+    expect(await screen.findByText(/2 results for “d” in Data/)).toBeTruthy();
+    expect(screen.getByTestId('search-hit-Desktop')).toBeTruthy();
+    expect(screen.queryByTestId('search-hit-Music')).toBeNull();
+    await new Promise((r) => setTimeout(r, 500));
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it('"Entire drive" searches from the top of the drive', async () => {
+    const search = jest.spyOn(fileService, 'search').mockResolvedValue({ truncated: false, results: [] });
+    (fileService.list as jest.Mock).mockResolvedValue({
+      path: '',
+      truncated: false,
+      entries: [{ name: 'Photos', type: 'dir', size: 0, modifiedAt: '2026-01-01T00:00:00Z' }],
+    });
+    await openDrive();
+    fireEvent.press(await screen.findByTestId('folder-button-Photos'));
+    await waitFor(() => expect(fileService.list).toHaveBeenCalledWith('d1', 'r1', 'Photos'));
+    fireEvent.press(screen.getByTestId('search-scope-button'));
+    fireEvent.press(screen.getByTestId('search-scope-drive'));
+    fireEvent.changeText(screen.getByTestId('search-input'), 'beach');
+    await waitFor(() => expect(search).toHaveBeenCalledWith('d1', 'r1', '', 'beach', expect.anything()));
+    expect(await screen.findByText(/results for “beach” in Data/)).toBeTruthy();
+  });
 });
