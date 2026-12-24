@@ -54,6 +54,10 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
   const file = files[index];
   const path = folder ? `${folder}/${file.name}` : file.name;
   const kind = fileKind(file.name);
+  // Browser tab: the file's name
+  useEffect(() => {
+    navigation.setOptions?.({ tabTitle: file.name } as any);
+  }, [navigation, file.name]);
   const hasPrev = index > 0;
   const hasNext = index < files.length - 1;
 
