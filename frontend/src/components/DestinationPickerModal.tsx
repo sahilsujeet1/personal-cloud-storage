@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { fileService, Drive, joinPath } from '../services/file.service';
 import { errorMessage } from '../services/api';
 import { Button } from './ui/Button';
-import { colors, radius, spacing } from '../theme';
+import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
 
 export interface Destination {
   root: string;
@@ -73,7 +73,7 @@ export const DestinationPickerModal: React.FC<DestinationPickerModalProps> = ({
   const verb = mode === 'copy' ? 'Copy' : 'Move';
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel} testID="destination-picker">
+    <Modal visible={visible} transparent animationType={MODAL_ANIMATION} onRequestClose={onCancel} testID="destination-picker">
       <View style={styles.overlay}>
         <View style={styles.dialog}>
           <View style={styles.header}>

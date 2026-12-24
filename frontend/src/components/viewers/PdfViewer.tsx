@@ -8,7 +8,7 @@ import { FallbackViewer } from './FallbackViewer';
  * iOS: in-app WebView (WKWebView renders PDFs natively).
  * Android: its WebView can't render PDFs, so hand the file to a PDF app.
  */
-export const PdfViewer: React.FC<ViewerProps> = ({ url, name, size, onError, onOpenExternally, onDownload }) => {
+export const PdfViewer: React.FC<ViewerProps> = ({ url, name, size, onError, onOpenExternally, onDownload, canDownload }) => {
   if (Platform.OS === 'ios') {
     return (
       <WebView
@@ -27,6 +27,7 @@ export const PdfViewer: React.FC<ViewerProps> = ({ url, name, size, onError, onO
       message="PDFs open in your PDF app on Android."
       onOpenExternally={onOpenExternally}
       onDownload={onDownload}
+      canDownload={canDownload}
     />
   );
 };

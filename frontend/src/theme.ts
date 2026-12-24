@@ -52,3 +52,11 @@ export const shadow: ViewStyle = Platform.select({
     elevation: 2,
   },
 }) as ViewStyle;
+
+/**
+ * Modal animation for dialogs. On web, react-native-web only hands keyboard focus
+ * to a dialog after its fade-in finishes (the previous dialog's focus trap stays
+ * active until then), so typing right after opening could be lost. Dialogs appear
+ * instantly on web; phones keep the fade.
+ */
+export const MODAL_ANIMATION: 'none' | 'fade' = Platform.OS === 'web' ? 'none' : 'fade';

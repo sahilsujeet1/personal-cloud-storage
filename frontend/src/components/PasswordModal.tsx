@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, View } from 'r
 import { Ionicons } from '@expo/vector-icons';
 import { Button } from './ui/Button';
 import { TextField } from './ui/TextField';
-import { colors, radius, spacing } from '../theme';
+import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
 
 interface PasswordModalProps {
   visible: boolean;
@@ -35,7 +35,7 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({
   };
 
   return (
-    <Modal testID="password-modal" visible={visible} transparent animationType="fade" onRequestClose={handleCancel}>
+    <Modal testID="password-modal" visible={visible} transparent animationType={MODAL_ANIMATION} onRequestClose={handleCancel}>
       <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.dialog}>
           <View style={styles.icon}>

@@ -19,11 +19,12 @@ import {
   RelayError,
   RelayOperation,
   REQUEST_ID_BYTES,
+  LEGACY_OPERATIONS,
   ServerMessage,
 } from './relay.protocol';
 
 export class RelayRequestError extends Error {
-  constructor(public readonly code: RelayError['code'] | 'DEVICE_OFFLINE' | 'TIMEOUT', message: string) {
+  constructor(public readonly code: RelayError['code'] | 'DEVICE_OFFLINE' | 'TIMEOUT' | 'AGENT_OUTDATED', message: string) {
     super(message);
     this.name = 'RelayRequestError';
   }
@@ -51,7 +52,8 @@ export class AgentConnection {
   constructor(
     public readonly deviceId: string,
     private readonly socket: WebSocket,
-    private readonly timeoutMs = DEFAULT_TIMEOUT_MS
+    private readonly timeoutMs = DEFAULT_TIMEOUT_MS,
+    public readonly capabilities: ReadonlySet<string> = new Set(LEGACY_OPERATIONS)
   ) {
     socket.on('message', (data, isBinary) => this.onMessage(data as Buffer, isBinary));
     socket.on('close', () => this.onClose());
@@ -110,6 +112,14 @@ export class AgentConnection {
   private send<T>(id: string, operation: RelayOperation, timeoutMs = this.timeoutMs): Promise<T> {
     if (!this.isOpen) {
       return Promise.reject(new RelayRequestError('DEVICE_OFFLINE', 'Device is offline'));
+    }
+    if (!this.capabilities.has(operation.op)) {
+      return Promise.reject(
+        new RelayRequestError(
+          'AGENT_OUTDATED',
+          'The PCS agent on this computer is out of date. Restart it (npm run agent) to use this feature.'
+        )
+      );
     }
 
     return new Promise<T>((resolve, reject) => {

@@ -1,15 +1,21 @@
 # PCS: Current Project Status
 
-**Date**: December 23, 2026
+**Date**: December 24, 2026
 **Supersedes**: the PHASE_*, SESSION_*, and "100% complete" reports in this folder. Those were written from mocked unit tests and don't match the code. This file is based on running the system.
 
 ---
 
 ## Where things stand
 
+**Next up:** (1) storage devices (internal/external disks) registered from the app and linked to the account, with hot-plug detection and optional per-drive passwords; (2) Google Drive-style uploads (chunked, parallel, pause/resume/cancel, progress + history, gallery upload on phones). Design notes: `docs/AI_AGENT_CONTEXT.md` §8.
+
+**After updating the code, restart the backend and the agent.** The backend now applies any new database migrations itself on startup, and if the agent is older than the backend the app says "restart the agent" instead of failing (this was why new folder / copy / move / sharing all failed on 2026-12-24: the database was missing the sharing table and the running agent predated file operations). File operations use Node's file APIs only, so they work the same on Windows, macOS and Linux.
+
 **Verified running locally on Windows 11 (2026-12-23)** without admin rights or Docker: `npm run db` (embedded Postgres), backend, Expo web app, and the agent; sign-up and the web UI work in the browser, including from other devices on the same Wi-Fi (see "Running it locally").
 
 **File viewer (2026-12-23):** tapping a file opens it in the app. Video and audio stream with seeking (HTTP Range through signed links, like Google Drive), and images, PDFs, Word (.docx), and text/code are previewed. Anything else can be opened in another app or downloaded. Verified in real Chrome against the full stack (see `docs/AI_AGENT_CONTEXT.md` → "File viewing and streaming").
+
+**File sharing (2026-12-24):** select files/folders → **Share** → choose *Only people I invite* (they sign in with that email) or *Anyone with the link*, allow or block downloads, optional expiry; copy the link (`/s/<token>`). The **Shared** button on My Devices lists links you shared (copy, manage access, stop sharing) and links shared with you. Invites are emailed when SMTP is configured (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`); set `APP_URL` to the site address used in emails. Without SMTP, copy the link and send it yourself.
 
 **Multi-select and file operations (2026-12-24):** long-press or **Select** to pick several files/folders in any layout, then Download, Copy to, Move to, Rename, Properties (sizes, including folder contents) or Delete; **New folder** in the toolbar. Changes happen on the PC by the agent and are confined to shared folders. Clashes become "name (1)" (never overwrite). Delete is permanent after a confirmation. Set `PCS_READ_ONLY=true` on the agent to turn all changes off.
 
@@ -22,16 +28,20 @@
 Verified by `npm run e2e:smoke`, which runs everything for real (Postgres, backend, agent processes) with nothing mocked:
 
 ```
-✓ 1. Postgres started and all migrations applied
-✓ 2. Backend started
+✓ 1. Postgres started (empty database)
+✓ 2. Backend started and applied all migrations itself
 ✓ 3. User registered, logged in; unauthenticated and refresh-token access rejected
 ✓ 4. Agent showed pairing code
 ✓ 5. User confirmed code; agent received device token and connected to relay
 ✓ 6. Device shows online in the device list
 ✓ 7. Listed drives and folders on the PC
 ✓ 8. Downloaded 5.0 MB byte-identical; Range request returned 206
-✓ 9. Path traversal blocked (403); another user can't access the device (403)
-✓ 10. Deleting the device disconnected the agent and revoked access
+✓ 9. Shared a folder from the app (detected drives, folder picker, browsable at once)
+✓ 10. Share survived an agent restart; removed from the app; SHARE_PATHS share protected
+✓ 11. File operations on real files: new folder, copy (clash → "(1)"), rename, move, properties, delete
+✓ 12. Sharing: invited-only links (sign-in, invite check, case-insensitive email), anyone-links, no-download, revoke
+✓ 13. Path traversal blocked (403); another user can't access the device (403)
+✓ 14. Deleting the device disconnected the agent and revoked access
 ```
 
 ## How it works
@@ -70,10 +80,10 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 
 | Package | Result |
 |---|---|
-| backend | 147 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
+| backend | 163 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
 | client-service | 187 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
-| frontend | 69 pass |
-| end-to-end | `npm run e2e:smoke` passes (13/13); real-browser UI check passes (see `docs/AI_AGENT_CONTEXT.md` §6) |
+| frontend | 83 pass |
+| end-to-end | `npm run e2e:smoke` passes (14/14); real-browser UI check passes 21/21 (see `docs/AI_AGENT_CONTEXT.md` §6) |
 
 ## Legacy code no longer used (candidates for removal)
 
@@ -91,7 +101,7 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 4. **Agent packaging**: run as a background service (Windows service / launchd / systemd) with an installer, instead of `npm run agent`.
 5. **Scale-out**: pairings and relay connections live in one process's memory. Multiple backend instances need Redis plus sticky routing by device.
 6. **Session revocation**: logout is client-side only. Add a token denylist or session table.
-7. **Uploads and a recycle bin**: copy/move/rename/delete/new folder exist; uploading from the phone/browser and a recycle bin for deletes do not yet.
+7. **Recycle bin** for deletes (uploads and storage devices are the next two features, above).
 8. Remove the legacy code listed above once you're happy with the new path.
 
 ## Running it locally
@@ -102,8 +112,7 @@ npm run db        # local Postgres, no install/admin needed (data in .local/pgda
                   # or any Postgres 13+ / docker compose -f docker-compose.dev.yml up -d postgres
 export DATABASE_URL=postgresql://pcs_user:pcs_password@localhost:5432/pcs_dev
 export JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
-npm run migrate
-npm run dev:backend                        # API + relay on :3001
+npm run dev:backend                        # API + relay on :3001; applies pending migrations on startup
 npm run agent                              # on the PC; prints a pairing code (then share folders from the app, or set SHARE_PATHS)
 npm run dev:frontend                       # Expo web; sign up, then "+" to add the device
 ```

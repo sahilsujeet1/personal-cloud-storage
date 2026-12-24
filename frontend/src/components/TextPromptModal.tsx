@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useLayoutEffect, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { Button } from './ui/Button';
 import { TextField } from './ui/TextField';
-import { colors, radius, spacing } from '../theme';
+import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
 
 interface TextPromptModalProps {
   visible: boolean;
@@ -33,7 +33,8 @@ export const TextPromptModal: React.FC<TextPromptModalProps> = ({
 }) => {
   const [value, setValue] = useState(initialValue);
 
-  useEffect(() => {
+  // Reset before paint, so text typed right after opening is never wiped
+  useLayoutEffect(() => {
     if (visible) setValue(initialValue);
   }, [visible, initialValue]);
 
@@ -42,7 +43,7 @@ export const TextPromptModal: React.FC<TextPromptModalProps> = ({
   const submit = () => value.trim() && onSubmit(value.trim());
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel} testID="text-prompt">
+    <Modal visible={visible} transparent animationType={MODAL_ANIMATION} onRequestClose={onCancel} testID="text-prompt">
       <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.dialog}>
           <Text style={styles.title}>{title}</Text>

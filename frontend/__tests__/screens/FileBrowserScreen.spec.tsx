@@ -6,6 +6,7 @@ import { deviceService } from '../../src/services/device.service';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert } from 'react-native';
 import { resetPreferencesForTests } from '../../src/state/preferences';
+import { sharingService } from '../../src/services/sharing.service';
 
 /**
  * SPEC 8.3: FileBrowserScreen — live browsing through the relay
@@ -324,6 +325,35 @@ describe('FileBrowserScreen', () => {
       fireEvent.changeText(await screen.findByTestId('text-prompt-input'), 'Invoices');
       fireEvent.press(screen.getByTestId('text-prompt-confirm'));
       await waitFor(() => expect(mkdir).toHaveBeenCalledWith('dev-1', 'root-d', '', 'Invoices'));
+    });
+
+    it('shares the selected items with their paths and types', async () => {
+      const create = jest.spyOn(sharingService, 'create').mockResolvedValue({
+        share: {
+          id: 's1', token: 'tok_abcdefghijklmnopqrstuvwxyz', url: 'http://app/s/tok', title: 'Docs and 1 more', deviceId: 'dev-1',
+          access: 'anyone', allowDownload: true, expiresAt: null, createdAt: '', items: [], recipients: [],
+        },
+        emailed: false,
+      });
+      await openFolder();
+      fireEvent(screen.getByTestId('folder-button-Docs'), 'longPress');
+      fireEvent.press(screen.getByTestId('file-button-a.txt'));
+      fireEvent.press(screen.getByTestId('action-share'));
+
+      fireEvent.press(await screen.findByTestId('access-anyone'));
+      fireEvent.press(screen.getByTestId('share-submit'));
+
+      await waitFor(() =>
+        expect(create).toHaveBeenCalledWith(
+          'dev-1',
+          [
+            { root: 'root-d', path: 'Docs', name: 'Docs', type: 'dir' },
+            { root: 'root-d', path: 'a.txt', name: 'a.txt', type: 'file' },
+          ],
+          { access: 'anyone', emails: [], allowDownload: true, expiresInDays: null }
+        )
+      );
+      expect(await screen.findByTestId('share-result')).toBeTruthy();
     });
 
     it('downloads selected files and skips folders', async () => {
