@@ -11,6 +11,8 @@
 
 **Viewer, search and speed (2026-12-24):** iPhone HEIC photos open in every browser and on Android: the computer converts them. Thumbnails and the viewer load small previews made on the computer, and the original only when you zoom in, so browsing photos over the internet (e.g. a Cloudflare tunnel) is much faster. Videos and audio start without competing downloads and say so when the computer's upload speed is slow, or when the browser can't play the format (iPhone HEVC outside Safari). The viewer's arrows stay centred on the screen. A search bar in the file browser finds files and folders in the open folder and everything below as you type. The breadcrumb, toolbar and search stay at the top while scrolling. Disk and device status refresh every 15 seconds. Uploads from iPhone/iPad Safari check every piece before sending; if iOS releases a picked video, the upload asks you to choose the file again and continues where it stopped.
 
+**Sort, group, filter and folder sizes (2026-12-25):** in a folder, **Sort** sorts by name, date modified, size or type, ascending or descending, with folders first. It groups by type, date (Today, Yesterday, Earlier this week…) or size (Tiny, Small, Medium…), and filters by type, date and size, like Windows Explorer. Sort and grouping are remembered; filters clear when you open another folder. Search starts with "This folder". Shared folders now show their own size (measured in the background) instead of their disk's capacity.
+
 **Header (2026-12-24):** Uploads, Shared and Sign out (and My devices away from home) are on every screen; on phones they're in a menu (☰) at the top right. My Devices updates online status by itself every few seconds.
 
 **Uploads (2026-12-24):** open a folder → **Upload** → Files, Folder (web) or Photos & videos (gallery on phones); on the web you can also drag files or whole folders onto the page. Files go up in 4 MB chunks, several at a time, straight to the computer; a panel at the bottom right shows progress, speed and time left, with pause, resume and cancel for each file. Paused uploads continue where they stopped (the computer keeps what it already received, even across restarts); after closing the browser, choose the same file again under **Uploads** to resume. Nothing is overwritten: a clash becomes "name (1)". **Uploads** in the My Devices header shows the history. Storage passwords and the computer password apply to uploads too.
@@ -94,7 +96,7 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 |---|---|
 | backend | 190 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
 | client-service | 227 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
-| frontend | 131 pass |
+| frontend | 145 pass |
 | end-to-end | `npm run e2e:smoke` passes (18/18); real-browser UI check passes 28/28 (see `docs/AI_AGENT_CONTEXT.md` §6) |
 
 ## Legacy code no longer used (candidates for removal)

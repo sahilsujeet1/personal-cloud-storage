@@ -4,6 +4,7 @@ import {
   Text,
   FlatList,
   Modal,
+  SectionList,
   TextInput,
   Pressable,
   StyleSheet,
@@ -32,7 +33,9 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { Screen } from '../components/ui/Screen';
 import { LayoutSwitcher } from '../components/LayoutSwitcher';
 import { FileTile } from '../components/FileTile';
-import { useFileLayout } from '../state/preferences';
+import { useFileLayout, useGroupBy, useSortOrder } from '../state/preferences';
+import { arrange, CATEGORY_LABELS, DATE_LABELS, Filters, filtersActive, NO_FILTERS, SIZE_BUCKETS } from '../utils/arrange';
+import { ArrangeMenu } from '../components/ArrangeMenu';
 import { fileKind } from '../utils/fileKind';
 import { confirmAction, notify } from '../utils/confirm';
 import { SelectionBar, SelectionAction } from '../components/SelectionBar';
@@ -226,8 +229,21 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       ]
     : [];
 
-  const files = useMemo(() => entries.filter((e) => e.type === 'file'), [entries]);
-  const folderCount = entries.length - files.length;
+  // Sort and grouping are app-wide preferences; filters apply to the open folder only
+  const [sort, setSort] = useSortOrder();
+  const [groupBy, setGroupBy] = useGroupBy();
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [arrangeOpen, setArrangeOpen] = useState(false);
+  const folderKey = `${drive?.id ?? ''}/${joinPath(segments)}`;
+  useEffect(() => setFilters(NO_FILTERS), [folderKey]);
+  const arranged = useMemo(() => arrange(entries, sort, groupBy, filters), [entries, sort, groupBy, filters]);
+  const visibleEntries = arranged.visible;
+  const filtered = filtersActive(filters);
+
+  // Files in the order shown (the viewer's previous/next follows it)
+  const files = useMemo(() => visibleEntries.filter((e) => e.type === 'file'), [visibleEntries]);
+  const allFileCount = useMemo(() => entries.filter((e) => e.type === 'file').length, [entries]);
+  const folderCount = entries.length - allFileCount;
 
   // Layout (List / Icons / Thumbnails) is an app-wide preference
   const [layout, setLayout] = useFileLayout();
@@ -904,11 +920,65 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       );
     }
     const footer = truncated ? <Text style={styles.truncated}>Showing the first 5,000 items</Text> : null;
+    if (filtered && visibleEntries.length === 0) {
+      return (
+        <EmptyState icon="funnel-outline" title="No items match the filters" message={`${entries.length} item${entries.length === 1 ? '' : 's'} hidden by the filters.`}>
+          <Button title="Clear filters" icon="close" variant="secondary" onPress={() => setFilters(NO_FILTERS)} testID="empty-clear-filters" />
+        </EmptyState>
+      );
+    }
+    const sectionHeader = ({ section }: { section: { title: string; data: unknown[]; count: number } }) =>
+      section.title ? (
+        <View style={styles.groupHeader} testID={`group-header-${section.title}`}>
+          <Text style={styles.groupTitle}>{section.title}</Text>
+          <Text style={styles.groupCount}>{section.count}</Text>
+          <View style={styles.groupRule} />
+        </View>
+      ) : null;
+    if (groupBy !== 'none' && layout === 'list') {
+      return (
+        <SectionList
+          key="list-grouped"
+          sections={arranged.sections.map((sec) => ({ ...sec, count: sec.data.length }))}
+          keyExtractor={(item) => `${item.type}:${item.name}`}
+          renderItem={renderEntry}
+          renderSectionHeader={sectionHeader as any}
+          stickySectionHeadersEnabled={false}
+          refreshControl={refresh}
+          contentContainerStyle={styles.entriesList}
+          ItemSeparatorComponent={() => <View style={styles.separator} />}
+          ListFooterComponent={footer}
+          testID="file-list"
+        />
+      );
+    }
+    if (groupBy !== 'none') {
+      // Grids: each group's items in rows of `columns` tiles
+      const sections = arranged.sections.map((sec) => {
+        const rows: Entry[][] = [];
+        for (let i = 0; i < sec.data.length; i += columns) rows.push(sec.data.slice(i, i + columns));
+        return { key: sec.key, title: sec.title, count: sec.data.length, data: rows };
+      });
+      return (
+        <SectionList
+          key={`grid-grouped-${layout}-${columns}`}
+          sections={sections}
+          keyExtractor={(row) => row.map((e) => `${e.type}:${e.name}`).join('|')}
+          renderItem={({ item: row }) => <View style={styles.gridRow}>{row.map((entry) => <React.Fragment key={`${entry.type}:${entry.name}`}>{renderTile({ item: entry })}</React.Fragment>)}</View>}
+          renderSectionHeader={sectionHeader as any}
+          stickySectionHeadersEnabled={false}
+          refreshControl={refresh}
+          contentContainerStyle={styles.grid}
+          ListFooterComponent={footer}
+          testID="file-grid"
+        />
+      );
+    }
     if (layout === 'list') {
       return (
         <FlatList
           key="list"
-          data={entries}
+          data={visibleEntries}
           keyExtractor={(item) => `${item.type}:${item.name}`}
           renderItem={renderEntry}
           refreshControl={refresh}
@@ -922,7 +992,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     return (
       <FlatList
         key={`grid-${layout}-${columns}`} // FlatList can't change numColumns in place
-        data={entries}
+        data={visibleEntries}
         numColumns={columns}
         keyExtractor={(item) => `${item.type}:${item.name}`}
         renderItem={renderTile}
@@ -934,9 +1004,18 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     );
   };
 
-  const summary = [
-    folderCount > 0 ? `${folderCount} folder${folderCount !== 1 ? 's' : ''}` : '',
-    files.length > 0 ? `${files.length} file${files.length !== 1 ? 's' : ''}` : '',
+  const summary = filtered
+    ? `${visibleEntries.length} of ${entries.length} items`
+    : [
+        folderCount > 0 ? `${folderCount} folder${folderCount !== 1 ? 's' : ''}` : '',
+        allFileCount > 0 ? `${allFileCount} file${allFileCount !== 1 ? 's' : ''}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+  const filterSummary = [
+    filters.categories.map((c) => CATEGORY_LABELS[c]).join(', '),
+    filters.modified !== 'any' ? DATE_LABELS[filters.modified] : '',
+    filters.size !== 'any' ? SIZE_BUCKETS.find((b) => b.key === filters.size)?.label : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -957,7 +1036,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           count={selected.size}
           total={entries.length}
           onClose={clearSelection}
-          onSelectAll={() => setSelected(new Set(entries.map((e) => e.name)))}
+          onSelectAll={() => setSelected(new Set(visibleEntries.map((e) => e.name)))}
           actions={selectionActions}
         />
       )}
@@ -983,6 +1062,14 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
               setPrompt({ kind: 'mkdir', initial: '' });
             }}
             testID="new-folder-button"
+          />
+          <ToolbarButton
+            icon={filtered ? 'funnel' : 'swap-vertical-outline'}
+            label={filtered ? 'Filtered' : 'Sort'}
+            compact={windowWidth < 640}
+            onPress={() => setArrangeOpen(true)}
+            disabled={entries.length === 0}
+            testID="arrange-button"
           />
           <ToolbarButton
             icon="checkmark-circle-outline"
@@ -1044,9 +1131,30 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           ) : null}
         </View>
       )}
+      {drive && !error && !selectionMode && filtered && !searching && (
+        <View style={styles.filterBar} testID="filter-bar">
+          <Ionicons name="funnel" size={14} color={colors.primary} />
+          <Text style={styles.filterBarText} numberOfLines={1}>
+            Filtered: {filterSummary}
+          </Text>
+          <Pressable onPress={() => setFilters(NO_FILTERS)} hitSlop={8} accessibilityLabel="Clear filters" testID="filter-bar-clear">
+            <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+          </Pressable>
+        </View>
+      )}
       </View>
       {renderBody()}
       {transferOverlay}
+      <ArrangeMenu
+        visible={arrangeOpen}
+        sort={sort}
+        onSort={setSort}
+        groupBy={groupBy}
+        onGroupBy={setGroupBy}
+        filters={filters}
+        onFilters={setFilters}
+        onClose={() => setArrangeOpen(false)}
+      />
       <Modal visible={!!scopeMenu} transparent animationType={MODAL_ANIMATION} onRequestClose={() => setScopeMenu(null)}>
         <Pressable style={styles.scopeBackdrop} onPress={() => setScopeMenu(null)}>
           <View style={[styles.scopeMenu, scopeMenu ? { top: scopeMenu.y, left: scopeMenu.x } : null]} testID="search-scope-menu">
@@ -1294,6 +1402,47 @@ const styles = StyleSheet.create({
   },
   sectionTitleInline: {
     marginBottom: 0,
+  },
+  groupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xs,
+  },
+  groupTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  groupCount: {
+    fontSize: 12,
+    color: colors.textFaint,
+  },
+  groupRule: {
+    flex: 1,
+    height: 1,
+    backgroundColor: colors.border,
+  },
+  gridRow: {
+    flexDirection: 'row',
+  },
+  filterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.md,
+    backgroundColor: colors.primarySoft,
+  },
+  filterBarText: {
+    flex: 1,
+    fontSize: 13,
+    color: colors.text,
   },
   stickyHeader: {
     backgroundColor: colors.background,
