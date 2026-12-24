@@ -20,6 +20,7 @@ import {
 } from './relay.protocol';
 import { PathError } from './safe-path';
 import { AddShareOptions, ShareResolver } from './shares';
+import { UPLOAD_PREFIX } from './uploads';
 
 const MAX_ENTRIES = 5000;
 const READ_CHUNK_BYTES = 256 * 1024;
@@ -69,6 +70,7 @@ export class FsHandler {
 
     const entries: DirectoryEntry[] = [];
     for (const dirent of dirents.slice(0, MAX_ENTRIES)) {
+      if (dirent.name.startsWith(UPLOAD_PREFIX)) continue; // uploads in progress
       try {
         const entryStats = await fsp.stat(path.join(dir, dirent.name));
         if (!entryStats.isDirectory() && !entryStats.isFile()) continue; // sockets, devices…
