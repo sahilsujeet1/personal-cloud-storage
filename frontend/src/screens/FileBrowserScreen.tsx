@@ -175,6 +175,11 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     navigation.setOptions({ title: deviceName });
   }, [navigation, deviceName]);
 
+  // Browser tab: the open folder (or drive), else the computer
+  useEffect(() => {
+    navigation.setOptions({ tabTitle: segments[segments.length - 1] || drive?.name || deviceName } as any);
+  }, [navigation, segments, drive, deviceName]);
+
   const goUp = useCallback((): boolean => {
     if (!drive) return false;
     load(segments.length ? drive : null, segments.slice(0, -1));

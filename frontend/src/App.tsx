@@ -37,6 +37,16 @@ if (Platform.OS === 'web' && typeof document !== 'undefined' && !document.getEle
 }
 
 const Stack = createStackNavigator();
+
+/** Browser tab title: "PCS - My Devices", "PCS - <computer>", "PCS - <folder>", "PCS - <file>". */
+const PAGE_NAMES: Record<string, string> = { DeviceList: 'My Devices', Login: 'Sign in', FileViewer: 'Viewer' };
+const documentTitle = {
+  formatter: (options: Record<string, any> | undefined, route: { name: string } | undefined) => {
+    // Screens can name the page more precisely than their header (e.g. the open folder)
+    const page = options?.tabTitle || (route && PAGE_NAMES[route.name]) || options?.title || route?.name;
+    return page ? `PCS - ${page}` : 'PCS';
+  },
+};
 const navigationRef = createNavigationContainerRef<any>();
 
 /**
@@ -139,7 +149,7 @@ const App: React.FC = () => {
             <ActivityIndicator size="large" color={colors.primary} />
           </View>
         ) : (
-          <NavigationContainer theme={navigationTheme} linking={linking} ref={navigationRef}>
+          <NavigationContainer theme={navigationTheme} linking={linking} ref={navigationRef} documentTitle={documentTitle}>
             <Stack.Navigator screenOptions={screenOptions}>
               {userToken == null ? (
                 <Stack.Group>
