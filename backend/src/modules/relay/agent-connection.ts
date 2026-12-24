@@ -7,9 +7,12 @@
  * - openRead(): metadata + a Readable of file bytes, with flow control
  *   (pause/resume sent to the agent when the HTTP client is slow) and
  *   cancellation when the consumer goes away.
+ *
+ * Events: 'storage' (StorageEvent) — disks/shares snapshot pushed by the agent.
  */
 
 import { randomUUID } from 'crypto';
+import { EventEmitter } from 'events';
 import { Readable } from 'stream';
 import WebSocket from 'ws';
 import {
@@ -21,6 +24,7 @@ import {
   REQUEST_ID_BYTES,
   LEGACY_OPERATIONS,
   ServerMessage,
+  StorageEvent,
 } from './relay.protocol';
 
 export class RelayRequestError extends Error {
@@ -44,7 +48,7 @@ interface ActiveStream {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const STREAM_HIGH_WATER_MARK = 4 * 1024 * 1024;
 
-export class AgentConnection {
+export class AgentConnection extends EventEmitter {
   private pending = new Map<string, PendingRequest>();
   private streams = new Map<string, ActiveStream>();
   private closed = false;
@@ -55,6 +59,7 @@ export class AgentConnection {
     private readonly timeoutMs = DEFAULT_TIMEOUT_MS,
     public readonly capabilities: ReadonlySet<string> = new Set(LEGACY_OPERATIONS)
   ) {
+    super();
     socket.on('message', (data, isBinary) => this.onMessage(data as Buffer, isBinary));
     socket.on('close', () => this.onClose());
     socket.on('error', () => this.onClose());
@@ -181,6 +186,9 @@ export class AgentConnection {
         }
         return;
       }
+      case 'event':
+        if (message.event === 'storage') this.emit('storage', message as StorageEvent);
+        return;
     }
   }
 

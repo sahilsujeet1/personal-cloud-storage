@@ -3,6 +3,8 @@
  *
  *   embedded Postgres → migrations → backend (NestJS) → PC agent (pairs via code)
  *   → user lists drives / folders and downloads a file through the relay
+ *   → shared folders, file operations, share links, storage devices (fake disk),
+ *     the server's own disks (built-in agent)
  *
  * Usage (from repo root):  node scripts/e2e-smoke.mjs
  * Requires: npm install (backend devDependency embedded-postgres)
@@ -23,7 +25,7 @@ const EmbeddedPostgres = require(require.resolve('embedded-postgres', { paths: [
 const PG_PORT = 54331;
 const API_PORT = 3901;
 const API = `http://127.0.0.1:${API_PORT}/api`;
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pcs-e2e-'));
+const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pcs-e2e-')));
 const share = path.join(work, 'share');
 const children = [];
 let pg;
@@ -91,10 +93,13 @@ async function main() {
   const DATABASE_URL = `postgresql://pcs:pcs@127.0.0.1:${PG_PORT}/pcs_e2e`;
   ok('Postgres started (empty database)');
 
-  // Backend
+  // Backend (it also runs an agent for its own computer; that one gets fake disks from hostVolumesFile)
+  const hostVolumesFile = path.join(work, 'host-volumes.json');
+  fs.writeFileSync(hostVolumesFile, '[]');
   const tsNode = require.resolve('ts-node/dist/bin.js', { paths: [ROOT] });
   const backend = start('backend', path.join(ROOT, 'backend'), [tsNode, '--transpile-only', 'src/main.ts'], {
     DATABASE_URL, PORT: String(API_PORT), JWT_SECRET: randomBytes(32).toString('hex'), NODE_ENV: 'development',
+    HOST_STORAGE_TEST_VOLUMES: hostVolumesFile, PCS_VOLUME_POLL_MS: '300',
   });
   await waitFor(() => backend.output.includes('Backend API running'), 'backend start');
   // The backend applies pending migrations itself on startup
@@ -121,7 +126,17 @@ async function main() {
   ok('User registered, logged in; unauthenticated and refresh-token access rejected');
 
   // Agent pairs
-  const agentEnv = { PCS_SERVER_URL: `http://127.0.0.1:${API_PORT}`, SHARE_PATHS: share, PCS_AGENT_CONFIG: path.join(work, 'agent.json') };
+  // NODE_ENV=test lets the agent read fake disks from PCS_TEST_VOLUMES_FILE
+  const volumesFile = path.join(work, 'volumes.json');
+  fs.writeFileSync(volumesFile, '[]');
+  const agentEnv = {
+    PCS_SERVER_URL: `http://127.0.0.1:${API_PORT}`,
+    SHARE_PATHS: share,
+    PCS_AGENT_CONFIG: path.join(work, 'agent.json'),
+    NODE_ENV: 'test',
+    PCS_TEST_VOLUMES_FILE: volumesFile,
+    PCS_VOLUME_POLL_MS: '300',
+  };
   const startAgent = () => start('agent', path.join(ROOT, 'client-service'), [tsNode, '--transpile-only', 'src/index.ts'], agentEnv);
   let agent = startAgent();
   let code;
@@ -135,7 +150,8 @@ async function main() {
   ok('User confirmed code; agent received device token and connected to relay');
 
   const devices = await api('GET', '/v1/devices', { token });
-  assert(devices.data.length === 1 && devices.data[0].isActive === true, 'device listed as online');
+  const paired = devices.data.filter((d) => !d.isHost); // the server's own computer is listed too (first account)
+  assert(paired.length === 1 && paired[0].isActive === true, 'device listed as online');
   ok('Device shows online in the device list');
 
   // Browse
@@ -265,6 +281,106 @@ async function main() {
   assert((await api('GET', sharedLink.data.url, { headers: { Range: 'bytes=0-9' } })).status === 410, 'existing stream links stop working');
   assert((await api('DELETE', `/v1/shares/${open.data.share.id}`, { token: friend.token })).status === 404, "can't revoke someone else's share");
   ok('Sharing: invited-only links (sign-in, invite check, case-insensitive email), anyone-links, no-download, revoke');
+
+  // Storage devices: a disk is attached → offered → registered with a password → locked
+  // until unlocked → moved to another place → still the same storage → removed
+  const diskA = path.join(work, 'DiskA');
+  fs.mkdirSync(path.join(diskA, 'Private'), { recursive: true });
+  fs.writeFileSync(path.join(diskA, 'photo.jpg'), 'jpeg bytes');
+  fs.writeFileSync(volumesFile, JSON.stringify([{ key: 'test:DISK-1', mountPath: diskA, label: 'Backup Drive' }]));
+  let overview;
+  await waitFor(async () => {
+    overview = (await api('GET', '/v1/storage', { token })).data;
+    return overview.available?.some((v) => v.key === 'test:DISK-1');
+  }, 'attached disk offered in the app', 30_000);
+  const offered = overview.available.find((v) => v.key === 'test:DISK-1');
+  assert(offered.registrable && offered.removable && offered.name === 'Backup Drive' && offered.deviceId === deviceId, `offered ${JSON.stringify(offered)}`);
+  assert(overview.storages.some((s) => s.rootId === root && s.source === 'env'), 'SHARE_PATHS folder listed as storage');
+
+  const registered = await api('POST', '/v1/storage', { token, body: { deviceId, volumeKey: 'test:DISK-1', name: 'My Backup', password: 'disk-pass' } });
+  assert(registered.status === 201 && registered.data.isPasswordProtected && registered.data.rootId.startsWith('r_'), `register → ${registered.status} ${JSON.stringify(registered.data)}`);
+  const { id: storageId, rootId: diskRoot } = registered.data;
+  assert((await api('POST', '/v1/storage', { token, body: { deviceId, volumeKey: 'test:DISK-1' } })).status === 409, 'registering twice → 409');
+  const afterRegister = (await api('GET', '/v1/storage', { token })).data;
+  assert(!afterRegister.available.some((v) => v.key === 'test:DISK-1'), 'registered disk no longer offered');
+  assert(afterRegister.storages.some((s) => s.id === storageId && s.name === 'My Backup' && s.status === 'available'), 'registered disk listed');
+
+  const files = (headers = {}) => api('GET', `/v1/devices/${deviceId}/files?root=${diskRoot}&path=`, { token, headers });
+  const lockedList = await files();
+  assert(lockedList.status === 403 && lockedList.data.code === 'STORAGE_LOCKED' && lockedList.data.storageId === storageId, `locked → ${lockedList.status} ${JSON.stringify(lockedList.data)}`);
+  const lockedDrive = (await api('GET', `/v1/devices/${deviceId}/drives`, { token })).data.drives.find((d) => d.id === diskRoot);
+  assert(lockedDrive.locked === true && lockedDrive.lockedBy.id === storageId && lockedDrive.name === 'My Backup', 'drive shows locked');
+  const wrong = await api('POST', `/v1/storage/${storageId}/unlock`, { token, body: { password: 'nope' } });
+  assert(wrong.status === 403 && wrong.data.code === 'STORAGE_PASSWORD_INVALID', `wrong password → ${wrong.status}`);
+  const unlocked = await api('POST', `/v1/storage/${storageId}/unlock`, { token, body: { password: 'disk-pass' } });
+  assert(unlocked.status === 200, `unlock → ${unlocked.status}`);
+  const key1 = { 'X-Storage-Unlock': unlocked.data.unlockToken };
+  const openList = await files(key1);
+  assert(openList.status === 200 && openList.data.entries.some((e) => e.name === 'photo.jpg'), `unlocked list → ${openList.status}`);
+  const diskLink = await api('POST', `/v1/devices/${deviceId}/files/link`, { token, headers: key1, body: { root: diskRoot, path: 'photo.jpg' } });
+  assert((await api('GET', diskLink.data.url)).data.toString() === 'jpeg bytes', 'stream link works while unlocked');
+
+  // Every other way into the disk needs its password too
+  const bypasses = [
+    ['share a folder inside it', api('POST', `/v1/devices/${deviceId}/shared-folders`, { token, body: { path: path.join(diskA, 'Private') } })],
+    ['folder picker inside it', api('GET', `/v1/devices/${deviceId}/local-folders?path=${encodeURIComponent(diskA)}`, { token })],
+    ['copy into it', api('POST', `/v1/devices/${deviceId}/files/copy`, { token, body: { root, paths: ['readme.txt'], destRoot: diskRoot, destPath: '' } })],
+    ['share a link to it', api('POST', '/v1/shares', { token, body: { deviceId, items: [{ root: diskRoot, path: 'photo.jpg', name: 'photo.jpg', type: 'file' }], access: 'anyone' } })],
+    ['stop sharing it via Manage', api('DELETE', `/v1/devices/${deviceId}/shared-folders/${diskRoot}`, { token })],
+    ['remove it', api('DELETE', `/v1/storage/${storageId}`, { token })],
+  ];
+  for (const [label, request] of bypasses) {
+    const res = await request;
+    assert(res.status === 403 && res.data.code === 'STORAGE_LOCKED', `${label} without the password → ${res.status} ${JSON.stringify(res.data)}`);
+  }
+
+  // Changing the password ends old unlocks and links
+  const badChange = await api('PATCH', `/v1/storage/${storageId}`, { token, body: { password: 'new-pass', currentPassword: 'wrong' } });
+  assert(badChange.status === 403, `change with the wrong current password → ${badChange.status}`);
+  const changed = await api('PATCH', `/v1/storage/${storageId}`, { token, body: { password: 'new-pass', currentPassword: 'disk-pass' } });
+  assert(changed.status === 200 && changed.data.storage.isPasswordProtected, `change password → ${changed.status}`);
+  assert((await files(key1)).status === 403, 'old unlock token stops working');
+  assert((await api('GET', diskLink.data.url)).status === 403, 'old stream link stops working');
+  const key2 = { 'X-Storage-Unlock': (await api('POST', `/v1/storage/${storageId}/unlock`, { token, body: { password: 'new-pass' } })).data.unlockToken };
+
+  // Unplugged, then plugged in somewhere else: same storage, same id
+  fs.writeFileSync(volumesFile, '[]');
+  await waitFor(async () => (await api('GET', '/v1/storage', { token })).data.storages.some((s) => s.id === storageId && s.status === 'detached'), 'disk shown as not connected', 30_000);
+  assert((await files(key2)).status === 404, 'detached disk cannot be opened');
+  const diskB = path.join(work, 'DiskB-elsewhere');
+  fs.renameSync(diskA, diskB);
+  fs.writeFileSync(volumesFile, JSON.stringify([{ key: 'test:DISK-1', mountPath: diskB, label: 'Backup Drive' }]));
+  await waitFor(async () => (await api('GET', '/v1/storage', { token })).data.storages.some((s) => s.id === storageId && s.status === 'available' && s.path === diskB), 'disk back at its new place', 30_000);
+  const moved = await files(key2);
+  assert(moved.status === 200 && moved.data.entries.some((e) => e.name === 'photo.jpg'), `re-attached disk browsable → ${moved.status}`);
+
+  const unregistered = await api('DELETE', `/v1/storage/${storageId}`, { token, headers: key2 });
+  assert(unregistered.status === 200, `unregister → ${unregistered.status}`);
+  await waitFor(async () => (await api('GET', '/v1/storage', { token })).data.available.some((v) => v.key === 'test:DISK-1'), 'removed disk offered again', 30_000);
+  ok('Storage devices: attached disk offered, registered with a password, locked everywhere until unlocked, password change ends old access, found again at a new place, removed');
+
+  // The server's own computer: its disks are offered with no agent setup or pairing code
+  const serverDisk = path.join(work, 'ServerDisk');
+  fs.mkdirSync(serverDisk);
+  fs.writeFileSync(path.join(serverDisk, 'server-file.txt'), 'on the server');
+  fs.writeFileSync(hostVolumesFile, JSON.stringify([{ key: 'test:HOST-1', mountPath: serverDisk, label: 'Server Disk' }]));
+  let hostView;
+  await waitFor(async () => {
+    hostView = (await api('GET', '/v1/storage', { token })).data;
+    return hostView.host?.online && hostView.available.some((v) => v.key === 'test:HOST-1');
+  }, "server's own disk offered", 90_000);
+  const hostId = hostView.host.deviceId;
+  assert(hostView.available.find((v) => v.key === 'test:HOST-1').deviceId === hostId, 'offered on the server computer');
+  const listed = (await api('GET', '/v1/devices', { token })).data.find((d) => d.id === hostId);
+  assert(listed?.isHost && listed.isActive && listed.name.includes('(this server)'), `server listed as a computer ${JSON.stringify(listed)}`);
+  const hostReg = await api('POST', '/v1/storage', { token, body: { deviceId: hostId, volumeKey: 'test:HOST-1', name: 'Server disk' } });
+  assert(hostReg.status === 201, `register server disk → ${hostReg.status} ${JSON.stringify(hostReg.data)}`);
+  const hostFiles = await api('GET', `/v1/devices/${hostId}/files?root=${hostReg.data.rootId}&path=`, { token });
+  assert(hostFiles.status === 200 && hostFiles.data.entries.some((e) => e.name === 'server-file.txt'), `browse server disk → ${hostFiles.status}`);
+  const strangerStorage = (await api('GET', '/v1/storage', { token: stranger.token })).data;
+  assert(strangerStorage.host === null && !strangerStorage.available.some((v) => v.deviceId === hostId), "other accounts don't get the server's disks");
+  assert((await api('GET', `/v1/devices/${hostId}/drives`, { token: stranger.token })).status === 403, "other accounts can't open the server's computer");
+  ok("Server storage: the server's own disks offered to its owner without pairing, registered and browsed; hidden from other accounts");
 
   // Security
   const escape = await api('GET', `/v1/devices/${deviceId}/files/content?root=${root}&path=../outside-secret.txt`, { token });

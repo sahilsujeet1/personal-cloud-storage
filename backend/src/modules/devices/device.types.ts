@@ -74,6 +74,7 @@ export interface GetDeviceResponse {
   type: DeviceType;
   isActive: boolean; // agent currently connected to the relay
   isPasswordProtected: boolean;
+  isHost: boolean; // the computer running the PCS server (no agent setup needed)
   lastSeenAt?: Date;
   createdAt: Date;
 }
