@@ -40,6 +40,8 @@ export interface ByteRange {
 export type RelayOperation =
   | { op: 'drives' }
   | { op: 'list'; root: string; path: string }
+  // Files and folders whose name contains every word of `query`, anywhere below `path`
+  | { op: 'search'; root: string; path: string; query: string; limit?: number }
   | { op: 'read'; root: string; path: string; range?: ByteRange }
   // JPEG preview of a photo (answered like `read`: res meta, binary chunks, end)
   | { op: 'preview'; root: string; path: string; size: number }
@@ -165,6 +167,16 @@ export interface ListResult {
   path: string;
   entries: DirectoryEntry[];
   truncated: boolean;
+}
+
+/** One search hit; path is relative to the share root, with "/" separators. */
+export interface SearchHit extends DirectoryEntry {
+  path: string;
+}
+
+export interface SearchResult {
+  results: SearchHit[];
+  truncated: boolean; // stopped at the result limit, the folder limit, or the time limit
 }
 
 export interface ReadMeta {

@@ -16,6 +16,8 @@ import {
   ListResult,
   LocalFolderListing,
   ReadMeta,
+  SearchHit,
+  SearchResult,
   StorageEvent,
 } from './relay.protocol';
 import { PathError } from './safe-path';
@@ -23,6 +25,10 @@ import { AddShareOptions, ShareResolver } from './shares';
 import { UPLOAD_PREFIX } from './uploads';
 
 const MAX_ENTRIES = 5000;
+const SEARCH_DEFAULT_LIMIT = 200;
+const SEARCH_MAX_LIMIT = 500;
+const SEARCH_MAX_FOLDERS = 50_000;
+const SEARCH_DEADLINE_MS = 10_000;
 const READ_CHUNK_BYTES = 256 * 1024;
 
 export class FsHandler {
@@ -56,6 +62,69 @@ export class FsHandler {
   async storageSnapshot(): Promise<Omit<StorageEvent, 't' | 'event'>> {
     const [volumes, shares] = await Promise.all([this.shares.volumes(), this.shares.describe()]);
     return { volumes, shares };
+  }
+
+  /**
+   * Files and folders below a folder whose name contains every word of the query
+   * (case-insensitive). Breadth-first, so nearer matches come first; bounded by a
+   * result limit, a folder limit and a time limit. Doesn't follow symbolic links,
+   * walk into other registered disks, or show uploads in progress.
+   */
+  async search(root: string, remotePath: string, query: string, limit = SEARCH_DEFAULT_LIMIT): Promise<SearchResult> {
+    const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length === 0) throw new PathError('BAD_REQUEST', 'Enter something to search for');
+    const max = Math.max(1, Math.min(SEARCH_MAX_LIMIT, Math.floor(limit) || SEARCH_DEFAULT_LIMIT));
+    const { share, target } = await this.shares.resolve(root, remotePath);
+    if (!(await fsp.stat(target)).isDirectory()) throw new PathError('NOT_A_DIRECTORY', 'Not a folder');
+    const shareRoot = await fsp.realpath(share.path);
+    const foreign = new Set(await this.shares.foreignDiskMounts(share));
+    const deadline = Date.now() + SEARCH_DEADLINE_MS;
+
+    const results: SearchHit[] = [];
+    const queue: string[] = [target];
+    let folders = 0;
+    let truncated = false;
+    while (queue.length) {
+      if (results.length >= max || folders >= SEARCH_MAX_FOLDERS || Date.now() > deadline) {
+        truncated = true;
+        break;
+      }
+      const dir = queue.shift()!;
+      folders++;
+      let dirents;
+      try {
+        dirents = await fsp.readdir(dir, { withFileTypes: true });
+      } catch {
+        continue; // no permission (e.g. system folders): skip
+      }
+      for (const dirent of dirents) {
+        if (dirent.name.startsWith(UPLOAD_PREFIX) || dirent.isSymbolicLink()) continue;
+        const full = path.join(dir, dirent.name);
+        const isDir = dirent.isDirectory();
+        if (isDir && !foreign.has(this.shares.pathKey(full))) queue.push(full);
+        if (!isDir && !dirent.isFile()) continue;
+        const lower = dirent.name.toLowerCase();
+        if (!words.every((w) => lower.includes(w))) continue;
+        let size = 0;
+        let modifiedAt = '';
+        try {
+          const stats = await fsp.stat(full);
+          size = stats.isFile() ? stats.size : 0;
+          modifiedAt = stats.mtime.toISOString();
+        } catch {
+          continue;
+        }
+        results.push({
+          name: dirent.name,
+          type: isDir ? 'dir' : 'file',
+          size,
+          modifiedAt,
+          path: path.relative(shareRoot, full).split(path.sep).join('/'),
+        });
+        if (results.length >= max) break;
+      }
+    }
+    return { results, truncated };
   }
 
   async list(root: string, remotePath: string): Promise<ListResult> {

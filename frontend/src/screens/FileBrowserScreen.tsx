@@ -4,6 +4,7 @@ import {
   Text,
   FlatList,
   Modal,
+  TextInput,
   Pressable,
   StyleSheet,
   ActivityIndicator,
@@ -14,7 +15,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { fileService, Drive, Entry, joinPath, PropertiesResult, PREVIEW_TILE, withPreview } from '../services/file.service';
+import { fileService, Drive, Entry, joinPath, PropertiesResult, PREVIEW_TILE, SearchHit, SearchResult, withPreview } from '../services/file.service';
 import { deviceService } from '../services/device.service';
 import { storageService } from '../services/storage.service';
 import { storageIcon } from '../components/StorageCard';
@@ -48,6 +49,9 @@ import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
  * Browse a device's drives live through the relay.
  * Location = selected drive + path segments inside it.
  */
+const SEARCH_MIN_CHARS = 2;
+const SEARCH_DEBOUNCE_MS = 350;
+
 const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const { deviceId, deviceName, isPasswordProtected, initialRootId } = route.params;
 
@@ -269,6 +273,61 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     },
     [navigation, deviceId, drive, segments, files]
   );
+
+  // ---- search (recursive, below the open folder) ------------------------------
+
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState<{ result: SearchResult | null; loading: boolean; error: string | null }>({
+    result: null,
+    loading: false,
+    error: null,
+  });
+  const searchTerm = query.trim();
+  const searching = !!drive && searchTerm.length >= SEARCH_MIN_CHARS;
+
+  // A new folder clears the search
+  const here = `${drive?.id ?? ''}/${joinPath(segments)}`;
+  useEffect(() => setQuery(''), [here]);
+
+  // Search as you type (debounced; an older request is cancelled)
+  useEffect(() => {
+    if (!searching || !drive) {
+      setSearch({ result: null, loading: false, error: null });
+      return undefined;
+    }
+    const controller = new AbortController();
+    setSearch((current) => ({ ...current, loading: true, error: null }));
+    const timer = setTimeout(() => {
+      fileService
+        .search(deviceId, drive.id, joinPath(segments), searchTerm, controller.signal)
+        .then((result) => setSearch({ result, loading: false, error: null }))
+        .catch((err) => {
+          if (controller.signal.aborted) return;
+          setSearch({ result: null, loading: false, error: errorMessage(err, 'Search failed') });
+        });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchTerm, searching, here, deviceId]);
+
+  const openSearchHit = (hit: SearchHit) => {
+    if (!drive) return;
+    const parts = hit.path.split('/').filter(Boolean);
+    if (hit.type === 'dir') {
+      load(drive, parts);
+      return;
+    }
+    navigation.navigate('FileViewer', {
+      deviceId,
+      root: drive.id,
+      folder: parts.slice(0, -1).join('/'),
+      files: [{ name: hit.name, size: hit.size }],
+      index: 0,
+    });
+  };
 
   // ---- uploads -------------------------------------------------------------
 
@@ -703,6 +762,55 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const refresh = <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />;
 
   const renderBody = () => {
+    if (searching) {
+      const result = search.result;
+      return (
+        <FlatList
+          data={result?.results || []}
+          keyExtractor={(hit) => hit.path}
+          contentContainerStyle={styles.entriesList}
+          testID="search-results"
+          ListHeaderComponent={
+            <View style={styles.searchSummary}>
+              {search.loading && <ActivityIndicator size="small" color={colors.primary} />}
+              <Text style={styles.searchSummaryText} testID="search-summary">
+                {search.error
+                  ? search.error
+                  : !result
+                    ? `Searching in ${segments[segments.length - 1] || drive?.name}…`
+                    : `${result.results.length}${result.truncated ? '+' : ''} result${result.results.length === 1 ? '' : 's'} for “${searchTerm}” in ${segments[segments.length - 1] || drive?.name}`}
+              </Text>
+            </View>
+          }
+          ListEmptyComponent={
+            result && !search.loading ? <EmptyState icon="search-outline" title="Nothing found" message="Try another word, or search from a folder higher up." /> : null
+          }
+          ItemSeparatorComponent={() => <View style={styles.separator} />}
+          renderItem={({ item: hit }) => {
+            const parent = hit.path.split('/').slice(0, -1).join(' › ');
+            return (
+              <Pressable
+                style={({ pressed }) => [styles.searchHit, pressed && styles.pressed]}
+                onPress={() => openSearchHit(hit)}
+                testID={`search-hit-${hit.path}`}
+              >
+                <Ionicons name={hit.type === 'dir' ? 'folder' : 'document-outline'} size={22} color={hit.type === 'dir' ? '#d97706' : colors.textMuted} />
+                <View style={styles.searchHitText}>
+                  <Text style={styles.searchHitName} numberOfLines={1}>
+                    {hit.name}
+                  </Text>
+                  <Text style={styles.searchHitPath} numberOfLines={1}>
+                    {[drive?.name, parent].filter(Boolean).join(' › ')}
+                    {hit.type === 'file' ? ` · ${formatFileSize(hit.size)}` : ''}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+              </Pressable>
+            );
+          }}
+        />
+      );
+    }
     if (loading && !refreshing) {
       return (
         <View style={styles.centered} testID="loading-indicator">
@@ -796,6 +904,8 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
 
   return (
     <Screen>
+      {/* Stays at the top while the list scrolls (on web the page itself may scroll) */}
+      <View style={styles.stickyHeader}>
       {offline && (
         <View style={styles.offlineBar}>
           <Ionicons name="cloud-offline-outline" size={16} color={colors.warning} />
@@ -863,6 +973,28 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           <Text style={styles.statusText}>{status.text}</Text>
         </View>
       )}
+      {drive && !error && !selectionMode && (
+        <View style={styles.searchBar}>
+          <Ionicons name="search" size={18} color={colors.textMuted} />
+          <TextInput
+            style={styles.searchInput}
+            value={query}
+            onChangeText={setQuery}
+            placeholder={`Search in ${segments[segments.length - 1] || drive.name}`}
+            placeholderTextColor={colors.textFaint}
+            autoCorrect={false}
+            autoCapitalize="none"
+            returnKeyType="search"
+            testID="search-input"
+          />
+          {query ? (
+            <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search" testID="search-clear">
+              <Ionicons name="close-circle" size={18} color={colors.textFaint} />
+            </Pressable>
+          ) : null}
+        </View>
+      )}
+      </View>
       {renderBody()}
       {transferOverlay}
       <Modal visible={uploadMenu} transparent animationType={MODAL_ANIMATION} onRequestClose={() => setUploadMenu(false)}>
@@ -1084,6 +1216,64 @@ const styles = StyleSheet.create({
   },
   sectionTitleInline: {
     marginBottom: 0,
+  },
+  stickyHeader: {
+    backgroundColor: colors.background,
+    zIndex: 5,
+    ...(Platform.OS === 'web' ? ({ position: 'sticky', top: 0 } as any) : {}),
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.sm,
+    paddingHorizontal: spacing.md,
+    height: 40,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 15,
+    color: colors.text,
+    paddingVertical: 0,
+    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
+  },
+  searchSummary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingBottom: spacing.sm,
+  },
+  searchSummaryText: {
+    fontSize: 13,
+    color: colors.textMuted,
+  },
+  searchHit: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+  },
+  searchHitText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  searchHitName: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: colors.text,
+  },
+  searchHitPath: {
+    fontSize: 12,
+    color: colors.textMuted,
+    marginTop: 2,
   },
   menuOverlay: {
     flex: 1,

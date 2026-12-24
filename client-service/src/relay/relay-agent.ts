@@ -20,7 +20,7 @@ import { AgentMessage, CAPABILITIES_HEADER, REQUEST_ID_BYTES, RelayError, Server
 export const SUPPORTED_OPERATIONS = [
   'drives', 'list', 'read', 'detect', 'localList', 'addShare', 'removeShare',
   'mkdir', 'rename', 'delete', 'copy', 'move', 'stat',
-  'uploadStart', 'uploadChunk', 'uploadComplete', 'uploadCancel', 'preview',
+  'uploadStart', 'uploadChunk', 'uploadComplete', 'uploadCancel', 'preview', 'search',
   VOLUMES_CAPABILITY, // sends storage events (disks attached, shares)
 ];
 
@@ -214,6 +214,8 @@ export class RelayAgent extends EventEmitter {
         case 'preview':
           if (!this.previews) throw new PathError('BAD_REQUEST', 'Previews are not available on this computer');
           return this.startStream(id, await this.previews.preview(message.root, message.path, message.size));
+        case 'search':
+          return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.search(message.root, message.path, message.query, message.limit) });
         case 'detect':
           return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.detect() });
         case 'localList':
