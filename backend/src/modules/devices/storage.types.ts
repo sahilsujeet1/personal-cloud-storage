@@ -22,6 +22,9 @@ export interface StorageItem {
   path?: string;
   totalBytes?: number;
   freeBytes?: number;
+  usedBytes?: number; // folders: what the folder holds (totalBytes/freeBytes are its disk's)
+  usedComplete?: boolean;
+  sizePending?: boolean;
 }
 
 /** A disk attached to one of the user's computers that is not registered yet. */

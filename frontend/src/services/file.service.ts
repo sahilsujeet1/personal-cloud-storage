@@ -39,6 +39,9 @@ export interface Drive {
   isPasswordProtected?: boolean;
   locked?: boolean; // its storage password (or that of the disk it is on) is needed
   lockedBy?: { id: string; name: string };
+  usedBytes?: number; // folders: what the folder holds (totalBytes/freeBytes are its disk's)
+  usedComplete?: boolean;
+  sizePending?: boolean;
 }
 
 export interface SharedFolder extends Drive {
