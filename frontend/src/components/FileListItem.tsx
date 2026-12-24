@@ -14,6 +14,7 @@ interface FileListItemProps {
   onLongPress?: (fileName: string) => void;
   selectionMode?: boolean;
   selected?: boolean;
+  showDownload?: boolean; // hidden for shared links without download permission
 }
 
 export const FileListItem: React.FC<FileListItemProps> = ({
@@ -23,6 +24,7 @@ export const FileListItem: React.FC<FileListItemProps> = ({
   onLongPress,
   selectionMode = false,
   selected = false,
+  showDownload = true,
 }) => (
   <View style={[styles.row, selected && styles.selected]}>
     <Pressable
@@ -38,11 +40,13 @@ export const FileListItem: React.FC<FileListItemProps> = ({
           {file.name}
         </Text>
         <Text style={styles.meta} numberOfLines={1}>
-          {formatFileSize(file.size)} · {formatDate(file.modifiedAt)}
+          {[file.size > 0 || file.modifiedAt ? formatFileSize(file.size) : 'File', file.modifiedAt ? formatDate(file.modifiedAt) : '']
+            .filter(Boolean)
+            .join(' · ')}
         </Text>
       </View>
     </Pressable>
-    {!selectionMode && (
+    {!selectionMode && showDownload && (
     <Pressable
       testID={`download-button-${file.name}`}
       onPress={() => onDownload(file.name)}

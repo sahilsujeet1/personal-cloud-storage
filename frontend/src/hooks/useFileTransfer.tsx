@@ -13,12 +13,12 @@ interface Transfer {
  * Download / "open in another app" with a progress overlay.
  * On web the browser handles transfers itself, so no overlay is shown there.
  */
-export function useFileTransfer(deviceId: string) {
+export function useFileTransfer(deviceId = '') {
   const [transfer, setTransfer] = useState<Transfer | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const run = useCallback(
-    async (mode: 'download' | 'open', root: string, path: string, size = 0) => {
+    async (mode: 'download' | 'open', root: string, path: string, size = 0, url?: string) => {
       const name = path.split('/').pop() || 'file';
       const abort = new AbortController();
       abortRef.current = abort;
@@ -30,7 +30,11 @@ export function useFileTransfer(deviceId: string) {
         setTransfer((prev) => (prev ? { ...prev, progress } : prev));
 
       try {
-        if (mode === 'download') {
+        if (url) {
+          // Already-signed URL (e.g. a file opened through a share link)
+          if (mode === 'download') await fileService.downloadFromUrl(url, name, onProgress, abort.signal);
+          else await fileService.openUrlExternally(url, name, onProgress, abort.signal);
+        } else if (mode === 'download') {
           await fileService.download(deviceId, root, path, onProgress, abort.signal);
         } else {
           await fileService.openExternally(deviceId, root, path, onProgress, abort.signal);
@@ -61,6 +65,8 @@ export function useFileTransfer(deviceId: string) {
   return {
     download: (root: string, path: string, size?: number) => run('download', root, path, size),
     openExternally: (root: string, path: string, size?: number) => run('open', root, path, size),
+    downloadUrl: (url: string, name: string, size?: number) => run('download', '', name, size, url),
+    openUrl: (url: string, name: string, size?: number) => run('open', '', name, size, url),
     overlay,
   };
 }

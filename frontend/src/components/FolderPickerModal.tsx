@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { fileService, LocalFolderListing } from '../services/file.service';
 import { errorMessage } from '../services/api';
 import { Button } from './ui/Button';
-import { colors, radius, spacing } from '../theme';
+import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
 
 interface FolderPickerModalProps {
   visible: boolean;
@@ -41,7 +41,7 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ visible, d
   const atStart = !listing || listing.path === '';
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel} testID="folder-picker">
+    <Modal visible={visible} transparent animationType={MODAL_ANIMATION} onRequestClose={onCancel} testID="folder-picker">
       <View style={styles.overlay}>
         <View style={styles.dialog}>
           <View style={styles.header}>

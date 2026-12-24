@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fileService } from '../services/file.service';
+import { sharingService } from '../services/sharing.service';
 import { errorCode, errorMessage } from '../services/api';
 import { fileKind, FileKind } from '../utils/fileKind';
 import { formatFileSize } from '../utils/format';
@@ -19,6 +20,9 @@ import { colors, radius, spacing } from '../theme';
 interface ViewerFile {
   name: string;
   size: number;
+  // set when opened from a share link
+  shareIndex?: number;
+  sharePath?: string;
 }
 
 // Kinds whose content scrolls or captures pointer input; they use buttons/keys instead of swipes
@@ -33,10 +37,13 @@ const SWIPE_VELOCITY = 600;
  * (side buttons, swipe, ←/→ keys) and zoom (pinch, double-tap, wheel, +/− buttons/keys).
  *
  * Route params: { deviceId, root, folder, files: [{name,size}], index }
+ *   or, from a share link: { share: {token, allowDownload}, files: [{name,size,shareIndex,sharePath}], index }
  * (legacy single-file params { deviceId, root, path, name, size } are also accepted)
  */
 const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
   const params = route.params;
+  const share: { token: string; allowDownload: boolean } | undefined = params.share;
+  const canDownload = !share || share.allowDownload;
   const deviceId: string = params.deviceId;
   const root: string = params.root;
   const folder: string = params.folder ?? String(params.path || '').split('/').slice(0, -1).join('/');
@@ -53,15 +60,24 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
-  const { download, openExternally, overlay } = useFileTransfer(deviceId);
+  const { download, openExternally, downloadUrl, openUrl, overlay } = useFileTransfer(deviceId);
   const insets = useSafeAreaInsets();
   const swipeX = useRef(new Animated.Value(0)).current;
+
+  const resolveUrl = useCallback(
+    (target: ViewerFile, targetPath: string) =>
+      share
+        ? sharingService.getLink(share.token, target.shareIndex ?? 0, target.sharePath ?? '')
+        : fileService.getStreamUrl(deviceId, root, targetPath),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [share?.token, deviceId, root]
+  );
 
   const load = useCallback(async () => {
     setLoadError(null);
     setUrl(null);
     try {
-      setUrl(await fileService.getStreamUrl(deviceId, root, path));
+      setUrl(await resolveUrl(file, path));
     } catch (err) {
       setLoadError(
         errorCode(err) === 'DEVICE_OFFLINE'
@@ -69,7 +85,8 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
           : errorMessage(err, 'Could not open this file')
       );
     }
-  }, [deviceId, root, path]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolveUrl, path, index]);
 
   // New file: reset zoom/errors and fetch its link
   useEffect(() => {
@@ -84,14 +101,13 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
     for (const neighbour of [files[index - 1], files[index + 1]]) {
       if (!neighbour) continue;
       const neighbourPath = folder ? `${folder}/${neighbour.name}` : neighbour.name;
-      fileService
-        .getStreamUrl(deviceId, root, neighbourPath)
+      resolveUrl(neighbour, neighbourPath)
         .then((neighbourUrl) => {
           if (fileKind(neighbour.name) === 'image') prefetchImage(neighbourUrl);
         })
         .catch(() => {});
     }
-  }, [index, files, folder, deviceId, root]);
+  }, [index, files, folder, resolveUrl]);
 
   const goTo = useCallback(
     (next: number) => {
@@ -109,11 +125,15 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
   const zoomOut = useCallback(() => setZoom((z) => Math.max(minZoom, z / ZOOM_STEP)), [minZoom]);
   const zoomReset = useCallback(() => setZoom(1), []);
 
-  const handleDownload = useCallback(() => download(root, path, file.size), [download, root, path, file.size]);
-  const handleOpenExternally = useCallback(
-    () => openExternally(root, path, file.size),
-    [openExternally, root, path, file.size]
-  );
+  const handleDownload = useCallback(() => {
+    if (!canDownload) return;
+    if (share && url) downloadUrl(url, file.name, file.size);
+    else download(root, path, file.size);
+  }, [canDownload, share, url, downloadUrl, download, root, path, file.name, file.size]);
+  const handleOpenExternally = useCallback(() => {
+    if (share && url) openUrl(url, file.name, file.size);
+    else openExternally(root, path, file.size);
+  }, [share, url, openUrl, openExternally, root, path, file.name, file.size]);
   const handlePreviewError = useCallback((message: string) => setPreviewError(message), []);
 
   // Keyboard shortcuts on web
@@ -184,6 +204,7 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
           message={`${previewError}. You can open it in another app or download it.`}
           onOpenExternally={handleOpenExternally}
           onDownload={handleDownload}
+          canDownload={canDownload}
         />
       );
     }
@@ -196,6 +217,7 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
       onError: handlePreviewError,
       onOpenExternally: handleOpenExternally,
       onDownload: handleDownload,
+      canDownload,
     };
     switch (kind) {
       case 'video':
@@ -216,6 +238,7 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
             size={file.size}
             onOpenExternally={handleOpenExternally}
             onDownload={handleDownload}
+            canDownload={canDownload}
           />
         );
     }
@@ -253,7 +276,9 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
           onPress={handleOpenExternally}
           testID="viewer-open-button"
         />
-        <IconButton icon="download-outline" label="Download" onPress={handleDownload} testID="viewer-download-button" />
+        {canDownload && (
+          <IconButton icon="download-outline" label="Download" onPress={handleDownload} testID="viewer-download-button" />
+        )}
       </View>
 
       <GestureDetector gesture={swipe}>

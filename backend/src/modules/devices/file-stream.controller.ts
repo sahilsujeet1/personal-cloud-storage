@@ -9,7 +9,7 @@
  * so removing the device (or losing access) stops existing links.
  */
 
-import { Controller, Get, Headers, Param, Query, Res, UnauthorizedException } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Headers, HttpException, HttpStatus, NotFoundException, Param, Query, Res, UnauthorizedException } from '@nestjs/common';
 import { Response } from 'express';
 import { verifyToken } from '../auth/tokens';
 import { RelayRegistry } from '../relay/relay.registry';
@@ -17,19 +17,25 @@ import { DeviceService } from './device.service';
 import { toHttpException } from './device-errors';
 import { streamFile } from './file-stream';
 import { validateFile } from './remote-fs.controller';
+import { DatabaseService } from '../../database/database.service';
+import { assertShareActive } from '../sharing/share-access';
+import { ShareGoneError } from '../sharing/sharing.types';
 
 interface FileAccessClaims {
   sub: string;
   deviceId: string;
   root: string;
   path: string;
+  shareId?: string; // set for links opened through a share
+  dl?: boolean; // false when the share doesn't allow downloads
 }
 
 @Controller('v1/files/stream')
 export class FileStreamController {
   constructor(
     private deviceService: DeviceService,
-    private relay: RelayRegistry
+    private relay: RelayRegistry,
+    private db: DatabaseService
   ) {}
 
   // :name only makes the URL end in the real file name (nicer for players and downloads)
@@ -47,6 +53,19 @@ export class FileStreamController {
       await this.deviceService.assertOwnsDevice(claims.sub, claims.deviceId);
     } catch (error) {
       throw toHttpException(error);
+    }
+
+    // Links from a share stop working as soon as it is revoked or expires
+    if (claims.shareId) {
+      try {
+        await assertShareActive(this.db, claims.shareId);
+      } catch (error) {
+        const body = { error: (error as Error).message, code: (error as any).code };
+        throw error instanceof ShareGoneError ? new HttpException(body, HttpStatus.GONE) : new NotFoundException(body);
+      }
+      if (claims.dl === false && download) {
+        throw new ForbiddenException({ error: 'The owner turned off downloads for this link', code: 'DOWNLOAD_DISABLED' });
+      }
     }
 
     await streamFile({

@@ -58,3 +58,5 @@ jest.mock('@expo/vector-icons', () => {
 
 // The default 1 s wait is too tight on a busy machine (first renders load icon fonts etc.)
 require('@testing-library/react-native').configure({ asyncUtilTimeout: 5000 });
+
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(() => Promise.resolve(true)) }));

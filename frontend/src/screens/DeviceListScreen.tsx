@@ -47,10 +47,16 @@ const DeviceListScreen: React.FC = () => {
   useEffect(() => {
     navigation.setOptions?.({
       headerRight: () => (
-        <Pressable onPress={() => authService.logout()} style={styles.headerAction} testID="logout-button" hitSlop={8}>
-          <Ionicons name="log-out-outline" size={20} color={colors.textMuted} />
-          <Text style={styles.headerActionText}>Sign out</Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable onPress={() => navigation.navigate('SharedLinks')} style={styles.headerAction} testID="shared-links-button" hitSlop={8}>
+            <Ionicons name="share-social-outline" size={20} color={colors.primary} />
+            <Text style={[styles.headerActionText, { color: colors.primary }]}>Shared</Text>
+          </Pressable>
+          <Pressable onPress={() => authService.logout()} style={styles.headerAction} testID="logout-button" hitSlop={8}>
+            <Ionicons name="log-out-outline" size={20} color={colors.textMuted} />
+            <Text style={styles.headerActionText}>Sign out</Text>
+          </Pressable>
+        </View>
       ),
     });
   }, [navigation]);
@@ -210,11 +216,15 @@ const styles = StyleSheet.create({
     color: colors.textFaint,
     marginTop: spacing.xl,
   },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   headerAction: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md,
   },
   headerActionText: {
     color: colors.textMuted,

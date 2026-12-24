@@ -11,10 +11,11 @@ interface FallbackViewerProps {
   message?: string;
   onOpenExternally: () => void;
   onDownload: () => void;
+  canDownload?: boolean;
 }
 
 /** For formats with no in-app preview: open in another app/tab, or download. */
-export const FallbackViewer: React.FC<FallbackViewerProps> = ({ name, size, message, onOpenExternally, onDownload }) => (
+export const FallbackViewer: React.FC<FallbackViewerProps> = ({ name, size, message, onOpenExternally, onDownload, canDownload = true }) => (
   <View style={styles.container} testID="fallback-viewer">
     <View style={styles.card}>
       <FileIcon name={name} size={72} />
@@ -32,14 +33,16 @@ export const FallbackViewer: React.FC<FallbackViewerProps> = ({ name, size, mess
         <Ionicons name={Platform.OS === 'web' ? 'open-outline' : 'share-outline'} size={18} color="#fff" />
         <Text style={styles.primaryText}>{Platform.OS === 'web' ? 'Open in new tab' : 'Open in another app'}</Text>
       </Pressable>
-      <Pressable
-        style={({ pressed }) => [styles.secondary, pressed && styles.secondaryPressed]}
-        onPress={onDownload}
-        testID="fallback-download-button"
-      >
-        <Ionicons name="download-outline" size={18} color="#fff" />
-        <Text style={styles.secondaryText}>Download</Text>
-      </Pressable>
+      {canDownload && (
+        <Pressable
+          style={({ pressed }) => [styles.secondary, pressed && styles.secondaryPressed]}
+          onPress={onDownload}
+          testID="fallback-download-button"
+        >
+          <Ionicons name="download-outline" size={18} color="#fff" />
+          <Text style={styles.secondaryText}>Download</Text>
+        </Pressable>
+      )}
     </View>
   </View>
 );

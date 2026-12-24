@@ -34,7 +34,7 @@ export const FolderItem: React.FC<FolderItemProps> = ({
       <Text style={styles.name} numberOfLines={1}>
         {folder.name}
       </Text>
-      <Text style={styles.meta}>Folder · {formatDate(folder.modifiedAt)}</Text>
+      <Text style={styles.meta}>{folder.modifiedAt ? `Folder · ${formatDate(folder.modifiedAt)}` : 'Folder'}</Text>
     </View>
     {!selectionMode && <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />}
   </Pressable>

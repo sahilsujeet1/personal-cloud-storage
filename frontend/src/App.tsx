@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, View, StyleSheet } from 'react-native';
-import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
+import { NavigationContainer, DefaultTheme, createNavigationContainerRef, LinkingOptions } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -11,9 +11,31 @@ import FileBrowserScreen from './screens/FileBrowserScreen';
 import AddDeviceScreen from './screens/AddDeviceScreen';
 import FileViewerScreen from './screens/FileViewerScreen';
 import ManageSharesScreen from './screens/ManageSharesScreen';
+import SharedViewScreen from './screens/SharedViewScreen';
+import SharedLinksScreen from './screens/SharedLinksScreen';
+import { takePendingShare } from './state/pendingShare';
 import { colors } from './theme';
 
 const Stack = createStackNavigator();
+const navigationRef = createNavigationContainerRef<any>();
+
+/**
+ * Share links: /s/<token> on web, pcs://s/<token> in the apps.
+ * Only the share page gets a URL; other screens keep "/" so long route params
+ * (file lists etc.) never end up in the address bar.
+ */
+const linking: LinkingOptions<any> = {
+  prefixes: ['pcs://'],
+  config: { screens: { SharedView: 's/:token' } },
+  getPathFromState: (state: any) => {
+    let route = state?.routes?.[state.index ?? state.routes.length - 1];
+    while (route?.state) route = route.state.routes[route.state.index ?? route.state.routes.length - 1];
+    if (route?.name === 'SharedView' && route.params?.token) return `/s/${route.params.token}`;
+    // Viewing a shared file keeps the share's address, so a refresh returns to the share
+    if (route?.name === 'FileViewer' && route.params?.share?.token) return `/s/${route.params.share.token}`;
+    return '/';
+  },
+};
 
 const navigationTheme = {
   ...DefaultTheme,
@@ -50,10 +72,23 @@ const styles = StyleSheet.create({
 const App: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [userToken, setUserToken] = useState<string | null>(null);
+  const [returnToShare, setReturnToShare] = useState<string | null>(null);
+
+  // Runs after the signed-in screens have mounted (navigating earlier would happen in
+  // the signed-out navigator, which is then replaced and lands on My Devices)
+  useEffect(() => {
+    if (!userToken || !returnToShare || !navigationRef.isReady()) return;
+    navigationRef.navigate('SharedView', { token: returnToShare, signedIn: true });
+    setReturnToShare(null);
+  }, [userToken, returnToShare]);
 
   useEffect(() => {
     // Sign-in, sign-up, sign-out and expired sessions all flow through here
-    const unsubscribe = authService.onSessionChange(setUserToken);
+    const unsubscribe = authService.onSessionChange((token) => {
+      setUserToken(token);
+      // Came from a share link that needed sign-in: go back to it once signed in
+      if (token) setReturnToShare(takePendingShare());
+    });
 
     const bootstrapAsync = async () => {
       try {
@@ -80,10 +115,14 @@ const App: React.FC = () => {
             <ActivityIndicator size="large" color={colors.primary} />
           </View>
         ) : (
-          <NavigationContainer theme={navigationTheme}>
+          <NavigationContainer theme={navigationTheme} linking={linking} ref={navigationRef}>
             <Stack.Navigator screenOptions={screenOptions}>
               {userToken == null ? (
-                <Stack.Screen name="Login" component={LoginScreen} options={{ headerShown: false }} />
+                <Stack.Group>
+                  <Stack.Screen name="Login" component={LoginScreen} options={{ headerShown: false }} />
+                  <Stack.Screen name="SharedView" component={SharedViewScreen} options={{ title: 'Shared with you' }} />
+                  <Stack.Screen name="FileViewer" component={FileViewerScreen} options={{ headerShown: false }} />
+                </Stack.Group>
               ) : (
                 <Stack.Group>
                   <Stack.Screen name="DeviceList" component={DeviceListScreen} options={{ title: 'PCS' }} />
@@ -91,6 +130,13 @@ const App: React.FC = () => {
                   <Stack.Screen name="FileViewer" component={FileViewerScreen} options={{ headerShown: false }} />
                   <Stack.Screen name="AddDevice" component={AddDeviceScreen} options={{ title: 'Add Device' }} />
                   <Stack.Screen name="ManageShares" component={ManageSharesScreen} options={{ title: 'Shared folders' }} />
+                  <Stack.Screen name="SharedLinks" component={SharedLinksScreen} options={{ title: 'Shared links' }} />
+                  <Stack.Screen
+                    name="SharedView"
+                    component={SharedViewScreen}
+                    options={{ title: 'Shared' }}
+                    initialParams={{ signedIn: true }}
+                  />
                 </Stack.Group>
               )}
             </Stack.Navigator>
