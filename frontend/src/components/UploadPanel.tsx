@@ -3,6 +3,8 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { Ionicons } from '@expo/vector-icons';
 import { uploadManager, UploadItem, useUploads } from '../state/uploads';
 import { formatFileSize } from '../utils/format';
+import { pickUploads } from '../utils/pickUploads';
+import { notify } from '../utils/confirm';
 import { colors, radius, shadow, spacing } from '../theme';
 
 const ACTIVE = ['queued', 'uploading', 'completing'];
@@ -69,7 +71,24 @@ export const UploadRow: React.FC<{ item: UploadItem }> = ({ item }) => {
           <Ionicons name="pause" size={18} color={colors.textMuted} />
         </Pressable>
       )}
-      {(item.status === 'paused' || item.status === 'failed') && (
+      {item.needsFile && (
+        <Pressable
+          onPress={async () => {
+            try {
+              const [file] = await pickUploads('files');
+              if (file) uploadManager.replaceFile(item.key, file);
+            } catch (err: any) {
+              notify('Can’t continue', err?.message || 'Choose the same file again');
+            }
+          }}
+          hitSlop={8}
+          accessibilityLabel="Choose the file again"
+          testID={`upload-choose-${item.name}`}
+        >
+          <Text style={styles.chooseText}>Choose file</Text>
+        </Pressable>
+      )}
+      {(item.status === 'paused' || item.status === 'failed') && !item.needsFile && (
         <Pressable onPress={() => uploadManager.resume(item.key)} hitSlop={8} accessibilityLabel="Resume" testID={`upload-resume-${item.name}`}>
           <Ionicons name={item.status === 'failed' ? 'refresh' : 'play'} size={18} color={colors.primary} />
         </Pressable>
@@ -205,6 +224,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: colors.text,
+  },
+  chooseText: {
+    color: colors.primary,
+    fontWeight: '600',
+    fontSize: 13,
   },
   rowMeta: {
     fontSize: 12,

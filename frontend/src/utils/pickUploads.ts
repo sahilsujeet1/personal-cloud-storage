@@ -12,6 +12,7 @@ import { PickedFile } from '../state/uploads';
 export type PickKind = 'files' | 'folder' | 'media';
 
 export const canPickFolders = false;
+export const isIOSBrowser = false;
 
 async function sizeOf(uri: string, known?: number | null): Promise<number> {
   if (typeof known === 'number' && known >= 0) return known;
@@ -20,7 +21,7 @@ async function sizeOf(uri: string, known?: number | null): Promise<number> {
 }
 
 /** Resolves with nothing if the user cancels or denies access. */
-export async function pickUploads(kind: PickKind): Promise<PickedFile[]> {
+export async function pickUploads(kind: PickKind, _onPreparing?: () => void): Promise<PickedFile[]> {
   if (kind === 'media') {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) throw new Error('Allow access to your photos to upload them');
