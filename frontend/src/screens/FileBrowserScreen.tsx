@@ -41,7 +41,7 @@ import { PropertiesModal } from '../components/PropertiesModal';
 import { ShareModal } from '../components/ShareModal';
 import { sharingService } from '../services/sharing.service';
 import { PickedFile, uploadManager } from '../state/uploads';
-import { canPickFolders, filesFromDrop, pickUploads, PickKind } from '../utils/pickUploads';
+import { canPickFolders, filesFromDrop, isIOSBrowser, pickUploads, PickKind } from '../utils/pickUploads';
 import { MODAL_ANIMATION } from '../theme';
 import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
 
@@ -384,7 +384,13 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const chooseUploads = async (kind: PickKind) => {
     setUploadMenu(false);
     try {
-      await startUploads(await pickUploads(kind));
+      let preparing = false;
+      const picked = await pickUploads(kind, () => {
+        preparing = true;
+        setStatus({ tone: 'info', text: 'Preparing the selected files… (iPhone may take a moment, especially for videos)' });
+      });
+      if (preparing) setStatus(null);
+      await startUploads(picked);
     } catch (err: any) {
       setStatus({ tone: 'error', text: err?.message || 'Could not open the file picker' });
     }
@@ -1022,7 +1028,13 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
                   <Text style={styles.menuText}>{option.label}</Text>
                 </Pressable>
               ))}
-            {Platform.OS === 'web' && <Text style={styles.menuHint}>Tip: drag files or folders onto the page.</Text>}
+            {isIOSBrowser ? (
+              <Text style={styles.menuHint} testID="ios-upload-hint">
+                Tip: videos chosen from the Photo Library are prepared (and may be compressed) by iOS first. Choose Files → Browse to upload originals faster.
+              </Text>
+            ) : (
+              Platform.OS === 'web' && <Text style={styles.menuHint}>Tip: drag files or folders onto the page.</Text>
+            )}
           </View>
         </Pressable>
       </Modal>

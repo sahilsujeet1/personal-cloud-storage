@@ -49,6 +49,7 @@ export interface UploadItem extends UploadDestination {
   status: UploadStatus;
   speed: number; // bytes per second (recent)
   error?: string;
+  needsFile?: boolean; // the file became unreadable: choose it again to continue
   finalName?: string;
   addedAt: number;
 }
@@ -157,8 +158,36 @@ function updateProgress(entry: Entry): void {
   notify();
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The file can't be read any more (e.g. iOS released the picked photo/video). Not retried by sending. */
+class FileUnreadableError extends Error {
+  constructor() {
+    super('This file can no longer be read on this device (the browser released it). Choose it again under Uploads to resume.');
+  }
+}
+
+/**
+ * Reads one chunk. In browsers the slice is read into memory and its size checked
+ * before sending: iOS hands the page a temporary copy of picked photos/videos that
+ * can become unreadable (or read short) later; sending such a slice would fail on
+ * the server as a wrong-size chunk.
+ */
 async function readChunk(source: UploadSource, start: number, end: number): Promise<ChunkBody> {
-  if (source.kind === 'blob') return { kind: 'binary', data: source.blob.slice(start, end) };
+  if (source.kind === 'blob') {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const slice = source.blob.slice(start, end);
+        const data = typeof (slice as any).arrayBuffer === 'function' ? await (slice as any).arrayBuffer() : null;
+        if (!data) return { kind: 'binary', data: slice }; // very old browsers: send the slice as is
+        if (data.byteLength === end - start) return { kind: 'binary', data };
+      } catch {
+        // NotReadableError and friends: try again shortly
+      }
+      if (attempt >= 2) throw new FileUnreadableError();
+      await sleep(500 * (attempt + 1));
+    }
+  }
   const data = await FileSystem.readAsStringAsync(source.uri, {
     encoding: FileSystem.EncodingType.Base64,
     position: start,
@@ -167,7 +196,6 @@ async function readChunk(source: UploadSource, start: number, end: number): Prom
   return { kind: 'base64', data };
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const isAbort = (err: any) => err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED';
 
 class StalledError extends Error {
@@ -217,6 +245,7 @@ async function sendChunk(entry: Entry, index: number): Promise<void> {
       updateProgress(entry);
       if (item.status !== 'uploading') throw new Error('stopped');
       if (isAbort(err) && !stalled) throw new Error('stopped'); // paused or cancelled
+      if (err instanceof FileUnreadableError) throw err;
       const status = err?.response?.status;
       if (!stalled && NOT_RETRYABLE.has(status)) throw err; // a real error: show it
       if (attempt >= uploadTiming.retries) throw stalled ? new StalledError() : err;
@@ -273,10 +302,12 @@ async function run(entry: Entry): Promise<void> {
     const message =
       errorCode(err) === 'DEVICE_OFFLINE'
         ? `${item.deviceName} went offline. Resume when it is back.`
-        : err instanceof StalledError
-          ? 'The connection keeps stopping. Check the network, then resume.'
+        : err instanceof StalledError || err instanceof FileUnreadableError
+          ? err instanceof StalledError
+            ? 'The connection keeps stopping. Check the network, then resume.'
+            : err.message
           : errorMessage(err, 'Upload failed');
-    setStatus(entry, 'failed', { error: message });
+    setStatus(entry, 'failed', { error: message, needsFile: err instanceof FileUnreadableError });
     stopTransfers(entry);
     entry.item.sent = entry.confirmed;
     if (item.uploadId) uploadService.pause(item.uploadId, message).catch(() => {});
@@ -397,6 +428,16 @@ export const uploadManager = {
     notify(true);
     pump();
     return key;
+  },
+
+  /** Continues a failed upload with the same file chosen again (e.g. after iOS released it). */
+  replaceFile(key: string, file: PickedFile): void {
+    const entry = entries.get(key);
+    if (!entry) return;
+    if (file.size !== entry.item.size) throw new Error(`That isn't the same file (${entry.item.name}, ${entry.item.size} bytes)`);
+    entry.source = file.source;
+    entry.item.needsFile = false;
+    uploadManager.resume(key);
   },
 
   pause(key: string): void {
