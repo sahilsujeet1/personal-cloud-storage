@@ -2,7 +2,12 @@
  * Upload manager — app-wide, survives navigation.
  *
  * Each file is sent in chunks (size chosen by the server), several chunks at a
- * time and a couple of files at a time, with retries on network hiccups.
+ * time and a couple of files at a time. An upload runs to the end by itself:
+ * network drops are retried, and a chunk that stops making progress (a request
+ * that hangs without failing — phones locking the screen, flaky Wi-Fi) is
+ * cancelled and sent again. It stops only on a real error (e.g. storage locked,
+ * disk full), shown on the item. While uploading, the screen is kept awake
+ * where the browser allows it.
  * Pause stops sending (the computer keeps what it has); resume asks the server
  * which chunks are missing and sends only those; cancel throws the upload away.
  * After a reload, interrupted uploads can be resumed by choosing the same file.
@@ -61,8 +66,51 @@ interface Entry {
 
 const MAX_FILES = 2;
 const PARALLEL_CHUNKS = 3;
-const RETRIES = 4;
 const NOT_RETRYABLE = new Set([400, 401, 403, 404, 409, 413]);
+
+/** Timings (adjustable for tests). */
+export const uploadTiming = {
+  retries: 10, // network drops / stalls per chunk before the upload fails (≈ 2 min of outage)
+  backoffMs: 1000, // first wait, doubling…
+  maxBackoffMs: 15_000, // …up to this
+  stallMs: 30_000, // no upload progress for this long while sending → resend
+  replyMs: 90_000, // chunk fully sent but no reply for this long → resend (the server waits up to 60 s for the computer)
+  watchdogMs: 2_000,
+};
+
+/** A chunk request in flight, watched for stalls. */
+interface Transfer {
+  lastActivity: number;
+  bodySent: boolean;
+  stall: () => void;
+}
+const transfers = new Set<Transfer>();
+let watchdog: ReturnType<typeof setInterval> | undefined;
+
+function watch(transfer: Transfer): () => void {
+  transfers.add(transfer);
+  if (!watchdog) {
+    watchdog = setInterval(() => {
+      const now = Date.now();
+      for (const t of transfers) {
+        if (now - t.lastActivity > (t.bodySent ? uploadTiming.replyMs : uploadTiming.stallMs)) t.stall();
+      }
+    }, uploadTiming.watchdogMs);
+  }
+  return () => {
+    transfers.delete(transfer);
+    if (transfers.size === 0) {
+      clearInterval(watchdog);
+      watchdog = undefined;
+    }
+  };
+}
+
+/** Back on the page / back online: resend chunks that went quiet instead of waiting for the watchdog. */
+function kickIdleTransfers(): void {
+  const now = Date.now();
+  for (const t of transfers) if (now - t.lastActivity > 5_000) t.stall();
+}
 
 let counter = 0;
 const entries = new Map<string, Entry>();
@@ -93,6 +141,7 @@ function setStatus(entry: Entry, status: UploadStatus, extra: Partial<UploadItem
   Object.assign(entry.item, { status, ...extra });
   if (status !== 'uploading') entry.item.speed = 0;
   notify(true);
+  updateWakeLock();
 }
 
 function updateProgress(entry: Entry): void {
@@ -121,6 +170,12 @@ async function readChunk(source: UploadSource, start: number, end: number): Prom
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const isAbort = (err: any) => err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED';
 
+class StalledError extends Error {
+  constructor() {
+    super('The connection stopped sending');
+  }
+}
+
 async function sendChunk(entry: Entry, index: number): Promise<void> {
   const { item } = entry;
   const start = index * entry.chunkSize;
@@ -129,12 +184,26 @@ async function sendChunk(entry: Entry, index: number): Promise<void> {
     if (item.status !== 'uploading') throw new Error('stopped');
     const controller = new AbortController();
     entry.controllers.add(controller);
+    let stalled = false;
+    const transfer: Transfer = {
+      lastActivity: Date.now(),
+      bodySent: false,
+      stall: () => {
+        stalled = true;
+        controller.abort();
+      },
+    };
+    const unwatch = watch(transfer);
     try {
       const body = await readChunk(entry.source, start, end);
-      const scale = body.kind === 'base64' ? (end - start) / Math.max(1, body.data.length) : 1; // progress is in sent body bytes
+      const bodySize = body.kind === 'base64' ? body.data.length : end - start;
+      const scale = (end - start) / Math.max(1, bodySize); // progress is in sent body bytes
+      transfer.lastActivity = Date.now();
       await uploadService.sendChunk(item.deviceId, item.uploadId!, index, body, {
         signal: controller.signal,
         onProgress: (loaded) => {
+          transfer.lastActivity = Date.now();
+          if (loaded >= bodySize) transfer.bodySent = true;
           entry.inFlight.set(index, Math.min(end - start, loaded * scale));
           updateProgress(entry);
         },
@@ -145,11 +214,16 @@ async function sendChunk(entry: Entry, index: number): Promise<void> {
       return;
     } catch (err: any) {
       entry.inFlight.delete(index);
-      if (isAbort(err) || item.status !== 'uploading') throw new Error('stopped');
+      updateProgress(entry);
+      if (item.status !== 'uploading') throw new Error('stopped');
+      if (isAbort(err) && !stalled) throw new Error('stopped'); // paused or cancelled
       const status = err?.response?.status;
-      if (NOT_RETRYABLE.has(status) || attempt >= RETRIES) throw err;
-      await sleep(1000 * 2 ** attempt); // network hiccup or computer busy: try again
+      if (!stalled && NOT_RETRYABLE.has(status)) throw err; // a real error: show it
+      if (attempt >= uploadTiming.retries) throw stalled ? new StalledError() : err;
+      // Network drop, server busy, or a request that hung: wait a little and send it again
+      await sleep(Math.min(uploadTiming.maxBackoffMs, uploadTiming.backoffMs * 2 ** attempt));
     } finally {
+      unwatch();
       entry.controllers.delete(controller);
     }
   }
@@ -199,7 +273,9 @@ async function run(entry: Entry): Promise<void> {
     const message =
       errorCode(err) === 'DEVICE_OFFLINE'
         ? `${item.deviceName} went offline. Resume when it is back.`
-        : errorMessage(err, 'Upload failed');
+        : err instanceof StalledError
+          ? 'The connection keeps stopping. Check the network, then resume.'
+          : errorMessage(err, 'Upload failed');
     setStatus(entry, 'failed', { error: message });
     stopTransfers(entry);
     entry.item.sent = entry.confirmed;
@@ -219,6 +295,42 @@ function pump(): void {
       free--;
       void run(entry);
     }
+  }
+}
+
+// ---- keep the screen awake while uploading (web Wake Lock API) ----------------
+
+let wakeLock: { release: () => Promise<void> } | null = null;
+let wakeLockPending = false;
+
+function hasActiveUploads(): boolean {
+  return [...entries.values()].some((e) => ['queued', 'uploading', 'completing'].includes(e.item.status));
+}
+
+function updateWakeLock(): void {
+  if (Platform.OS !== 'web' || typeof navigator === 'undefined') return;
+  const api = (navigator as any).wakeLock;
+  if (!api) return;
+  const want = hasActiveUploads() && (typeof document === 'undefined' || document.visibilityState === 'visible');
+  if (want && !wakeLock && !wakeLockPending) {
+    wakeLockPending = true;
+    api
+      .request('screen')
+      .then((lock: any) => {
+        wakeLock = lock;
+        lock.addEventListener?.('release', () => {
+          if (wakeLock === lock) wakeLock = null;
+        });
+        if (!hasActiveUploads()) updateWakeLock();
+      })
+      .catch(() => {}) // not allowed (battery saver, iframe…): uploads still work
+      .finally(() => {
+        wakeLockPending = false;
+      });
+  } else if (!want && wakeLock) {
+    const lock = wakeLock;
+    wakeLock = null;
+    lock.release().catch(() => {});
   }
 }
 
@@ -354,6 +466,9 @@ export function useUploads(): UploadItem[] {
 /** Test helper. */
 export function resetUploadsForTests(): void {
   entries.forEach(stopTransfers);
+  transfers.clear();
+  clearInterval(watchdog);
+  watchdog = undefined;
   entries.clear();
   listeners.clear();
   completedListeners.clear();
@@ -361,8 +476,16 @@ export function resetUploadsForTests(): void {
   notifyTimer = undefined;
 }
 
-// Phones lose uploads when the app is closed; web shows the browser's "leave page?" prompt
+// Phones lose uploads when the app is closed; web shows the browser's "leave page?" prompt.
+// Coming back to the page or back online resends chunks that went quiet.
 if (Platform.OS === 'web' && typeof window !== 'undefined') {
+  window.addEventListener('online', kickIdleTransfers);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') kickIdleTransfers();
+      updateWakeLock();
+    });
+  }
   window.addEventListener('beforeunload', (event) => {
     if ([...entries.values()].some((e) => ['queued', 'uploading', 'completing'].includes(e.item.status))) {
       event.preventDefault();
