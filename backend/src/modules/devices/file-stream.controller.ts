@@ -16,6 +16,7 @@ import { RelayRegistry } from '../relay/relay.registry';
 import { DeviceService } from './device.service';
 import { toHttpException } from './device-errors';
 import { streamFile } from './file-stream';
+import { StorageDeviceService } from './storage-device.service';
 import { validateFile } from './remote-fs.controller';
 import { DatabaseService } from '../../database/database.service';
 import { assertShareActive } from '../sharing/share-access';
@@ -28,6 +29,7 @@ interface FileAccessClaims {
   path: string;
   shareId?: string; // set for links opened through a share
   dl?: boolean; // false when the share doesn't allow downloads
+  sv?: unknown; // [storageId, passwordVersion][] of protected storages unlocked when the link was made
 }
 
 @Controller('v1/files/stream')
@@ -35,7 +37,8 @@ export class FileStreamController {
   constructor(
     private deviceService: DeviceService,
     private relay: RelayRegistry,
-    private db: DatabaseService
+    private db: DatabaseService,
+    private storage: StorageDeviceService
   ) {}
 
   // :name only makes the URL end in the real file name (nicer for players and downloads)
@@ -65,6 +68,13 @@ export class FileStreamController {
       }
       if (claims.dl === false && download) {
         throw new ForbiddenException({ error: 'The owner turned off downloads for this link', code: 'DOWNLOAD_DISABLED' });
+      }
+    } else {
+      // The owner's own links stop working when a storage password is set or changed
+      try {
+        await this.storage.assertLinkAccess(claims.deviceId, claims.root, claims.sv);
+      } catch (error) {
+        throw toHttpException(error);
       }
     }
 

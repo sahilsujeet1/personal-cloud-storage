@@ -82,8 +82,13 @@ export class SharesController {
 
   @Post()
   @RateLimit(30, 60_000)
-  create(@Request() req: any, @Body() body: CreateShareInput, @Headers('x-device-unlock') unlockToken?: string) {
-    return handle(() => this.sharing.create(req.user.userId, body, unlockToken));
+  create(
+    @Request() req: any,
+    @Body() body: CreateShareInput,
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
+  ) {
+    return handle(() => this.sharing.create(req.user.userId, body, unlockToken, storageUnlock));
   }
 
   @Get()

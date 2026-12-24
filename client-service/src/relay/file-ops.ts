@@ -14,7 +14,7 @@
 
 import { promises as fsp } from 'fs';
 import * as path from 'path';
-import { PathError, resolveInsideRoot } from './safe-path';
+import { PathError } from './safe-path';
 import { ShareResolver } from './shares';
 import { ItemProperties, PropertiesResult } from './relay.protocol';
 
@@ -232,25 +232,18 @@ export class FileOps {
     }
   }
 
-  private async shareRoot(root: string): Promise<string> {
-    const share = await this.shares.find(root);
-    if (!share) throw new PathError('UNKNOWN_ROOT', 'Drive is not shared or not attached');
-    return share.path;
-  }
-
   /** An existing item inside a share; the share's own root is refused unless allowed. */
   private async resolveItem(root: string, itemPath: string, allowRoot = false): Promise<string> {
     if (typeof itemPath !== 'string') throw new PathError('BAD_REQUEST', 'Invalid path');
-    const shareRoot = await this.shareRoot(root);
-    const resolved = await resolveInsideRoot(shareRoot, itemPath);
-    if (!allowRoot && samePath(resolved, await fsp.realpath(shareRoot))) {
+    const { share, target: resolved } = await this.shares.resolve(root, itemPath);
+    if (!allowRoot && samePath(resolved, await fsp.realpath(share.path))) {
       throw new PathError('BAD_REQUEST', 'A shared folder itself can’t be changed here; use Manage shared folders');
     }
     return resolved;
   }
 
   private async resolveDir(root: string, dirPath: string): Promise<string> {
-    const resolved = await resolveInsideRoot(await this.shareRoot(root), dirPath || '');
+    const { target: resolved } = await this.shares.resolve(root, dirPath || '');
     if (!(await fsp.stat(resolved)).isDirectory()) throw new PathError('NOT_A_DIRECTORY', 'Not a folder');
     return resolved;
   }

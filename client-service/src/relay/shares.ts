@@ -1,32 +1,48 @@
 /**
- * Shares — which folders/drives this agent exposes.
+ * Shares — which disks and folders this agent exposes.
  *
- * Two sources:
+ * Sources:
  * - 'env': SHARE_PATHS (comma separated) from the agent's settings; fixed, not
  *   removable from the app
- * - 'ui':  folders the owner registered from the app; persisted in the agent's
- *   config file (see agent-config.ts)
+ * - 'ui':  disks and folders the owner registered from the app; persisted in the
+ *   agent's config file (see agent-config.ts)
  *
- * Nothing is shared automatically. detect() offers the drives and common folders
+ * A registered disk ("volume share") is stored by its volume identity, so it is
+ * found again after it is re-attached at another drive letter or mount point,
+ * and keeps the same id. While it is not attached it is listed as 'detached'.
+ * A registered disk is reachable only through its own share: another share
+ * that contains its mount point (C:\ with a mounted folder, "/" on Linux/macOS)
+ * can't be used to walk into it.
+ *
+ * Nothing is shared automatically. detect() offers the disks and common folders
  * on this PC so the owner can choose what to share.
  */
 
+import { randomBytes } from 'crypto';
 import { promises as fsp } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { DetectedLocation, DriveInfo, LocalFolderListing } from './relay.protocol';
-import { PathError } from './safe-path';
+import { DetectedLocation, DriveInfo, LocalFolderListing, VolumeInfo } from './relay.protocol';
+import { PathError, resolveInsideRoot } from './safe-path';
+import { Volume } from './volumes';
 
 export interface Share {
-  id: string; // opaque, stable across restarts
+  id: string; // opaque, stable across restarts (and, for disks, across letter changes)
   name: string;
-  path: string;
+  path: string; // where it is now (last known location when detached)
   source: 'env' | 'ui';
+  kind: 'volume' | 'folder';
+  volumeKey?: string; // set for registered disks
+  status: 'available' | 'detached';
+  containingVolumeKey?: string; // registered disk this share lives on
+  nestedVolumeKeys: string[]; // registered disks mounted inside this share
 }
 
 export interface StoredShare {
   path: string;
   name: string;
+  rootId?: string; // opaque id; legacy shares use shareId(path)
+  volumeKey?: string; // registered disk
 }
 
 /** Persistence for app-registered shares (the agent config file in production). */
@@ -35,22 +51,39 @@ export interface ShareStore {
   save(shares: StoredShare[]): void;
 }
 
+/** The current disks (VolumeMonitor in production). */
+export interface VolumeSource {
+  current(): Volume[];
+  find(key: string): Volume | undefined;
+}
+
 export interface ShareOptions {
   sharePaths?: string[];
   store?: ShareStore;
+  volumes?: VolumeSource;
   platform?: NodeJS.Platform;
   homeDir?: string;
+}
+
+export interface AddShareOptions {
+  volumeKey?: string; // register this disk (path is ignored)
+  rootId?: string; // id chosen by the backend for a new disk
 }
 
 const COMMON_FOLDERS = ['Desktop', 'Documents', 'Downloads', 'Music', 'Pictures', 'Videos', 'Movies'];
 const MAX_NAME_LENGTH = 100;
 const MAX_PICKER_ENTRIES = 2000;
+const CAPACITY_TIMEOUT_MS = 2_000;
+const ROOT_ID_PATTERN = /^r_[A-Za-z0-9_-]{16,64}$/;
 
 const caseInsensitive = (platform: NodeJS.Platform) => platform === 'win32' || platform === 'darwin';
 
+/** Legacy, path-derived share id (still used for folders). */
 export function shareId(absolutePath: string): string {
   return Buffer.from(path.resolve(absolutePath), 'utf8').toString('base64url');
 }
+
+export const newRootId = (): string => `r_${randomBytes(18).toString('base64url')}`;
 
 async function isDirectory(p: string): Promise<boolean> {
   try {
@@ -71,9 +104,25 @@ async function childDirectories(parent: string): Promise<string[]> {
   }
 }
 
+/** Capacity, or zeros if unavailable or slow (a hanging network path must not block the list). */
+async function capacity(p: string): Promise<{ totalBytes: number; freeBytes: number }> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), CAPACITY_TIMEOUT_MS);
+  });
+  try {
+    const stats = await Promise.race([fsp.statfs(p).catch(() => null), timeout]);
+    return stats ? { totalBytes: stats.blocks * stats.bsize, freeBytes: stats.bavail * stats.bsize } : { totalBytes: 0, freeBytes: 0 };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function driveLabel(p: string): string {
   return /^[A-Za-z]:\\?$/.test(p) ? `${p.charAt(0).toUpperCase()}:` : path.basename(p) || p;
 }
+
+const cleanName = (name: string | undefined) => (name || '').trim().slice(0, MAX_NAME_LENGTH);
 
 export class ShareResolver {
   private readonly platform: NodeJS.Platform;
@@ -89,28 +138,87 @@ export class ShareResolver {
 
   // ---- shares ---------------------------------------------------------------
 
+  /** Every configured share, including disks that are not attached right now. */
   async list(): Promise<Share[]> {
     const shares: Share[] = [];
     const seen = new Set<string>();
-    const add = async (target: string, name: string | undefined, source: Share['source']) => {
+    const stored = this.store.load();
+
+    // Registered disks first: a SHARE_PATHS entry or folder at the same place is the same share
+    for (const entry of stored) {
+      if (!entry.volumeKey) continue;
+      const volume = await this.attachedVolume(entry.volumeKey);
+      if (volume) seen.add(this.normalize(volume.mountPath));
+      shares.push({
+        id: this.storedId(entry),
+        name: entry.name,
+        path: volume ? volume.mountPath : entry.path,
+        source: 'ui',
+        kind: 'volume',
+        volumeKey: entry.volumeKey,
+        status: volume ? 'available' : 'detached',
+        nestedVolumeKeys: [],
+      });
+    }
+
+    const addFolder = async (target: string, name: string | undefined, source: Share['source'], rootId?: string) => {
       const absolute = path.resolve(target);
       const key = this.normalize(absolute);
-      if (seen.has(key) || !(await isDirectory(absolute))) return;
+      if (seen.has(key)) return;
       seen.add(key);
-      shares.push({ id: shareId(absolute), name: name || driveLabel(absolute), path: absolute, source });
+      shares.push({
+        id: rootId || shareId(absolute),
+        name: name || driveLabel(absolute),
+        path: absolute,
+        source,
+        kind: this.isMountPoint(absolute) ? 'volume' : 'folder',
+        status: (await isDirectory(absolute)) ? 'available' : 'detached',
+        nestedVolumeKeys: [],
+      });
     };
-
     for (const p of (this.options.sharePaths || []).map((s) => s.trim()).filter(Boolean)) {
-      await add(p, undefined, 'env');
+      await addFolder(p, undefined, 'env');
     }
-    for (const stored of this.store.load()) {
-      await add(stored.path, stored.name, 'ui');
+    for (const entry of stored) {
+      if (!entry.volumeKey) await addFolder(entry.path, entry.name, 'ui', entry.rootId);
+    }
+
+    // Which registered disks each share lives on or contains (the backend protects them together)
+    const disks = shares.filter((s) => s.volumeKey && s.status === 'available');
+    for (const share of shares) {
+      if (share.status !== 'available') continue;
+      for (const disk of disks) {
+        if (disk === share) continue;
+        if (this.inside(disk.path, share.path)) share.containingVolumeKey = disk.volumeKey;
+        else if (this.inside(share.path, disk.path)) share.nestedVolumeKeys.push(disk.volumeKey!);
+      }
     }
     return shares;
   }
 
+  /** A share that can be used right now. */
   async find(id: string): Promise<Share | undefined> {
-    return (await this.list()).find((share) => share.id === id);
+    return (await this.list()).find((share) => share.id === id && share.status === 'available');
+  }
+
+  /**
+   * Resolves a path inside a share, refusing to walk into another registered disk.
+   * @throws PathError UNKNOWN_ROOT | FORBIDDEN_PATH | NOT_FOUND | BAD_REQUEST
+   */
+  async resolve(id: string, remotePath: string): Promise<{ share: Share; target: string }> {
+    const shares = await this.list();
+    const share = shares.find((s) => s.id === id);
+    if (!share) throw new PathError('UNKNOWN_ROOT', 'Drive is not shared');
+    if (share.status !== 'available') throw new PathError('UNKNOWN_ROOT', 'This disk is not connected to the computer');
+
+    const target = await resolveInsideRoot(share.path, remotePath);
+    for (const disk of shares) {
+      if (disk === share || !disk.volumeKey || disk.status !== 'available') continue;
+      if (this.inside(disk.path, target) && !this.inside(disk.path, share.path)) {
+        throw new PathError('FORBIDDEN_PATH', 'This folder is on a disk registered separately. Open that disk instead.');
+      }
+    }
+    return { share, target };
   }
 
   /** Shares with capacity information, as shown in the app. */
@@ -118,22 +226,37 @@ export class ShareResolver {
     const shares = await this.list();
     return Promise.all(
       shares.map(async (share) => {
-        const base = { id: share.id, name: share.name, path: share.path, source: share.source };
-        try {
-          const stats = await fsp.statfs(share.path);
-          return { ...base, totalBytes: stats.blocks * stats.bsize, freeBytes: stats.bavail * stats.bsize };
-        } catch {
-          return { ...base, totalBytes: 0, freeBytes: 0 };
-        }
+        const volume = share.volumeKey ? this.options.volumes?.find(share.volumeKey) : undefined;
+        const info: DriveInfo = {
+          id: share.id,
+          name: share.name,
+          path: share.path,
+          source: share.source,
+          kind: share.kind,
+          status: share.status,
+          removable: volume?.removable,
+          volumeKey: share.volumeKey,
+          containingVolumeKey: share.containingVolumeKey,
+          nestedVolumeKeys: share.nestedVolumeKeys.length ? share.nestedVolumeKeys : undefined,
+          totalBytes: 0,
+          freeBytes: 0,
+        };
+        return share.status === 'available' ? { ...info, ...(await capacity(share.path)) } : info;
       })
     );
   }
 
   /**
-   * Register a folder from the app.
+   * Register a folder, or a disk by its identity (options.volumeKey). Already
+   * shared → returns the existing share.
    * @throws PathError BAD_REQUEST | NOT_FOUND | NOT_A_DIRECTORY
    */
-  async add(target: string, name?: string): Promise<Share> {
+  async add(target: string, name?: string, options: AddShareOptions = {}): Promise<Share> {
+    if (options.rootId !== undefined && !ROOT_ID_PATTERN.test(options.rootId)) {
+      throw new PathError('BAD_REQUEST', 'Invalid share id');
+    }
+    if (options.volumeKey) return this.addVolume(options.volumeKey, name, options.rootId);
+
     if (typeof target !== 'string' || !path.isAbsolute(target) || target.includes('\0')) {
       throw new PathError('BAD_REQUEST', 'Choose a folder on this computer');
     }
@@ -147,54 +270,95 @@ export class ShareResolver {
       throw new PathError('NOT_A_DIRECTORY', 'Only folders and drives can be shared');
     }
 
-    const existing = await this.list();
-    if (existing.some((s) => this.normalize(s.path) === this.normalize(real))) {
-      throw new PathError('BAD_REQUEST', 'This folder is already shared');
+    const same = (await this.list()).find((s) => s.status === 'available' && this.normalize(s.path) === this.normalize(real));
+    if (same) return same;
+
+    // Sharing a disk's top folder registers the disk itself (found again after a letter change)
+    const volume = this.options.volumes?.current().find((v) => v.registrable && this.normalize(v.mountPath) === this.normalize(real));
+    if (volume) return this.addVolume(volume.key, name, options.rootId);
+
+    this.store.save([...this.store.load(), { path: real, name: cleanName(name) || driveLabel(real) }]);
+    return (await this.list()).find((s) => s.id === shareId(real))!;
+  }
+
+  private async addVolume(key: string, name: string | undefined, rootId?: string): Promise<Share> {
+    const volume = this.options.volumes?.find(key);
+    if (!volume) throw new PathError('NOT_FOUND', 'That disk is no longer connected to the computer');
+    if (!volume.registrable) {
+      throw new PathError('BAD_REQUEST', 'This disk can’t be registered: it has no stable identity (unformatted, locked, or a duplicate)');
     }
 
-    const cleanName = (name || '').trim().slice(0, MAX_NAME_LENGTH) || driveLabel(real);
-    this.store.save([...this.store.load(), { path: real, name: cleanName }]);
-    return { id: shareId(real), name: cleanName, path: real, source: 'ui' };
+    const stored = this.store.load();
+    if (!stored.some((s) => s.volumeKey === key)) {
+      const sameRoot = stored.find((s) => !s.volumeKey && this.normalize(path.resolve(s.path)) === this.normalize(volume.mountPath));
+      if (sameRoot) {
+        // Upgrade in place, keeping the id existing links use
+        this.store.save(
+          stored.map((s) =>
+            s === sameRoot
+              ? { ...s, rootId: this.storedId(s), volumeKey: key, path: volume.mountPath, name: cleanName(name) || s.name }
+              : s
+          )
+        );
+      } else {
+        this.store.save([
+          ...stored,
+          { path: volume.mountPath, name: cleanName(name) || volume.label, rootId: rootId || newRootId(), volumeKey: key },
+        ]);
+      }
+    }
+    return (await this.list()).find((s) => s.volumeKey === key)!;
   }
 
   /**
-   * Stop sharing a folder registered from the app.
+   * Stop sharing a disk or folder registered from the app.
    * @throws PathError UNKNOWN_ROOT | BAD_REQUEST (fixed share)
    */
   async remove(id: string): Promise<void> {
-    const share = await this.find(id);
+    const share = (await this.list()).find((s) => s.id === id);
     if (!share) throw new PathError('UNKNOWN_ROOT', 'This folder is not shared');
     if (share.source === 'env') {
       throw new PathError('BAD_REQUEST', "This folder is set in the agent's settings (SHARE_PATHS) and can't be removed here");
     }
-    const key = this.normalize(share.path);
-    this.store.save(this.store.load().filter((s) => this.normalize(path.resolve(s.path)) !== key));
+    this.store.save(this.store.load().filter((s) => this.storedId(s) !== id));
   }
 
   // ---- discovery ------------------------------------------------------------
 
+  /** Disks attached right now, with the share registered for each (for the app). */
+  async volumes(): Promise<VolumeInfo[]> {
+    const shares = await this.list();
+    return (this.options.volumes?.current() || []).map((v) => {
+      const share = shares.find(
+        (s) => s.status === 'available' && (s.volumeKey === v.key || this.normalize(s.path) === this.normalize(v.mountPath))
+      );
+      return {
+        key: v.key,
+        name: v.label,
+        path: v.mountPath,
+        totalBytes: v.totalBytes,
+        freeBytes: v.freeBytes,
+        removable: v.removable,
+        isSystem: v.isSystem,
+        registrable: v.registrable,
+        state: v.state,
+        shareId: share?.id,
+      };
+    });
+  }
+
   /** Drives and common folders on this PC, offered for sharing. */
   async detect(): Promise<DetectedLocation[]> {
-    const sharedKeys = new Set((await this.list()).map((s) => this.normalize(s.path)));
+    const sharedKeys = new Set((await this.list()).filter((s) => s.status === 'available').map((s) => this.normalize(s.path)));
     const result: DetectedLocation[] = [];
-    const push = async (p: string, name: string, kind: DetectedLocation['kind'], isSystem: boolean) => {
+    const push = async (p: string, name: string, kind: DetectedLocation['kind'], isSystem: boolean, extra: Partial<DetectedLocation> = {}) => {
       if (!(await isDirectory(p))) return;
-      let totalBytes = 0;
-      let freeBytes = 0;
-      if (kind === 'drive') {
-        try {
-          const stats = await fsp.statfs(p);
-          totalBytes = stats.blocks * stats.bsize;
-          freeBytes = stats.bavail * stats.bsize;
-        } catch {
-          // capacity unavailable
-        }
-      }
-      result.push({ path: p, name, kind, isSystem, shared: sharedKeys.has(this.normalize(p)), totalBytes, freeBytes });
+      const cap = kind === 'drive' ? await capacity(p) : { totalBytes: 0, freeBytes: 0 };
+      result.push({ path: p, name, kind, isSystem, shared: sharedKeys.has(this.normalize(p)), ...cap, ...extra });
     };
 
     for (const drive of await this.drives()) {
-      await push(drive.path, drive.name, 'drive', drive.isSystem);
+      await push(drive.path, drive.name, 'drive', drive.isSystem, drive.extra);
     }
     for (const folder of COMMON_FOLDERS) {
       await push(path.join(this.homeDir, folder), folder, 'folder', false);
@@ -248,7 +412,36 @@ export class ShareResolver {
 
   // ---- helpers --------------------------------------------------------------
 
-  private async drives(): Promise<{ path: string; name: string; isSystem: boolean }[]> {
+  private storedId(entry: StoredShare): string {
+    return entry.rootId || shareId(entry.path);
+  }
+
+  /** The attached disk with this identity, if the disk at its mount point is still that disk. */
+  private async attachedVolume(key: string): Promise<Volume | undefined> {
+    const volume = this.options.volumes?.find(key);
+    if (!volume) return undefined;
+    try {
+      return (await fsp.stat(volume.mountPath)).dev === volume.dev ? volume : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private isMountPoint(p: string): boolean {
+    return !!this.options.volumes?.current().some((v) => this.normalize(v.mountPath) === this.normalize(p));
+  }
+
+  private async drives(): Promise<{ path: string; name: string; isSystem: boolean; extra?: Partial<DetectedLocation> }[]> {
+    if (this.options.volumes) {
+      return this.options.volumes.current().map((v) => ({
+        path: v.mountPath,
+        name: v.label,
+        isSystem: v.isSystem,
+        extra: { volumeKey: v.key, removable: v.removable, registrable: v.registrable },
+      }));
+    }
+
+    // No volume monitor (tests): look for drives directly
     const drives: { path: string; name: string; isSystem: boolean }[] = [];
     if (this.platform === 'win32') {
       const systemLetter = (process.env.SystemDrive || 'C:').charAt(0).toUpperCase();
@@ -275,6 +468,14 @@ export class ShareResolver {
       }
     }
     return drives;
+  }
+
+  /** Whether candidate is root or inside it. */
+  private inside(root: string, candidate: string): boolean {
+    // Not normalize(): "C:" without its slash means "current folder on C:" to path.relative
+    const fold = (p: string) => (caseInsensitive(this.platform) ? path.resolve(p).toLowerCase() : path.resolve(p));
+    const relative = path.relative(fold(root), fold(candidate));
+    return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
   }
 
   private normalize(p: string): string {

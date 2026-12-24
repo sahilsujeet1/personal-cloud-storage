@@ -7,7 +7,10 @@
 
 ## Where things stand
 
-**Next up:** (1) storage devices (internal/external disks) registered from the app and linked to the account, with hot-plug detection and optional per-drive passwords; (2) Google Drive-style uploads (chunked, parallel, pause/resume/cancel, progress + history, gallery upload on phones). Design notes: `docs/AI_AGENT_CONTEXT.md` §8.
+**Next up:** Google Drive-style uploads (chunked, parallel, pause/resume/cancel, progress + history, gallery upload on phones). Plan: `docs/AI_AGENT_CONTEXT.md` §8.1.
+
+**Storage devices (2026-12-24):** internal and external disks are registered from the app and linked to your account. **Add device → Storage on my computers** lists the disks attached to your computers live; attach a USB disk and a "New disk detected" notice appears on My Devices within seconds. Give it a name and, optionally, a password: the disk then asks for that password before anything on it can be opened, listed, linked, copied into or shared, on every device (5 wrong tries lock it for a while). A disk is recognised by its serial number/UUID, so it keeps working when it comes back on another drive letter; while unplugged it shows "Not connected". Folders from `SHARE_PATHS` appear as storage too (rename them or give them a password from the card menu). **The disks of the computer running the PCS server need no setup at all**: the server runs the agent for its own computer for one account (`HOST_STORAGE_OWNER`, or the first account created when not in production; `HOST_STORAGE=off` disables it). Other computers still need the agent and pairing (Add device → New computer).
+
 
 **After updating the code, restart the backend and the agent.** The backend now applies any new database migrations itself on startup, and if the agent is older than the backend the app says "restart the agent" instead of failing (this was why new folder / copy / move / sharing all failed on 2026-12-24: the database was missing the sharing table and the running agent predated file operations). File operations use Node's file APIs only, so they work the same on Windows, macOS and Linux.
 
@@ -40,8 +43,10 @@ Verified by `npm run e2e:smoke`, which runs everything for real (Postgres, backe
 ✓ 10. Share survived an agent restart; removed from the app; SHARE_PATHS share protected
 ✓ 11. File operations on real files: new folder, copy (clash → "(1)"), rename, move, properties, delete
 ✓ 12. Sharing: invited-only links (sign-in, invite check, case-insensitive email), anyone-links, no-download, revoke
-✓ 13. Path traversal blocked (403); another user can't access the device (403)
-✓ 14. Deleting the device disconnected the agent and revoked access
+✓ 13. Storage devices: attached disk offered, registered with a password, locked everywhere until unlocked, password change ends old access, found again at a new place, removed
+✓ 14. Server storage: the server's own disks offered to its owner without pairing, registered and browsed; hidden from other accounts
+✓ 15. Path traversal blocked (403); another user can't access the device (403)
+✓ 16. Deleting the device disconnected the agent and revoked access
 ```
 
 ## How it works
@@ -80,10 +85,10 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 
 | Package | Result |
 |---|---|
-| backend | 163 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
-| client-service | 187 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
-| frontend | 83 pass |
-| end-to-end | `npm run e2e:smoke` passes (14/14); real-browser UI check passes 21/21 (see `docs/AI_AGENT_CONTEXT.md` §6) |
+| backend | 188 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
+| client-service | 213 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
+| frontend | 104 pass |
+| end-to-end | `npm run e2e:smoke` passes (16/16); real-browser UI check passes 23/23 (see `docs/AI_AGENT_CONTEXT.md` §6) |
 
 ## Legacy code no longer used (candidates for removal)
 
@@ -101,7 +106,7 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 4. **Agent packaging**: run as a background service (Windows service / launchd / systemd) with an installer, instead of `npm run agent`.
 5. **Scale-out**: pairings and relay connections live in one process's memory. Multiple backend instances need Redis plus sticky routing by device.
 6. **Session revocation**: logout is client-side only. Add a token denylist or session table.
-7. **Recycle bin** for deletes (uploads and storage devices are the next two features, above).
+7. **Recycle bin** for deletes (uploads are the next feature, above).
 8. Remove the legacy code listed above once you're happy with the new path.
 
 ## Running it locally
@@ -113,7 +118,7 @@ npm run db        # local Postgres, no install/admin needed (data in .local/pgda
 export DATABASE_URL=postgresql://pcs_user:pcs_password@localhost:5432/pcs_dev
 export JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 npm run dev:backend                        # API + relay on :3001; applies pending migrations on startup
-npm run agent                              # on the PC; prints a pairing code (then share folders from the app, or set SHARE_PATHS)
+npm run agent                              # other computers only: prints a pairing code (the server's own computer needs no agent)
 npm run dev:frontend                       # Expo web; sign up, then "+" to add the device
 ```
 

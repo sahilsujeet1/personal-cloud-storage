@@ -13,6 +13,7 @@ import { DeviceService } from '../devices/device.service';
 import { RelayRegistry } from '../relay/relay.registry';
 import { ListResult } from '../relay/relay.protocol';
 import { signedStreamUrl, STREAM_LINK_EXPIRY_SECONDS } from '../devices/remote-fs.controller';
+import { StorageDeviceService } from '../devices/storage-device.service';
 import { MailService } from './mail.service';
 import { cleanSubPath } from './share-access';
 import {
@@ -113,13 +114,19 @@ export class SharingService {
   constructor(
     private readonly db: DatabaseService,
     private readonly devices: DeviceService,
+    private readonly storage: StorageDeviceService,
     private readonly relay: RelayRegistry,
     private readonly mail: MailService
   ) {}
 
   // ---- owner -----------------------------------------------------------------
 
-  async create(ownerId: string, input: CreateShareInput, unlockToken?: string): Promise<{ share: ShareSummary; emailed: boolean }> {
+  async create(
+    ownerId: string,
+    input: CreateShareInput,
+    unlockToken?: string,
+    storageUnlock?: string
+  ): Promise<{ share: ShareSummary; emailed: boolean }> {
     const items = validateItems(input?.items);
     const access = validateAccess(input?.access);
     const emails = normalizeEmails(input?.emails);
@@ -129,6 +136,8 @@ export class SharingService {
     const expiresAt = expiryDate(input?.expiresInDays);
     if (typeof input?.deviceId !== 'string') throw new ShareValidationError('deviceId is required');
     await this.devices.assertCanAccess(ownerId, input.deviceId, unlockToken);
+    // Sharing from a password-protected storage needs it unlocked
+    await this.storage.assertRootAccess(ownerId, input.deviceId, items.map((i) => i.root), storageUnlock);
 
     const title =
       (typeof input.title === 'string' && input.title.trim().slice(0, 255)) ||

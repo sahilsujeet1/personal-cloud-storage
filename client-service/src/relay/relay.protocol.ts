@@ -6,10 +6,14 @@
  * and start with the 36-byte ASCII request id, followed by the payload.
  *
  * Server → agent:  req | cancel | pause | resume
- * Agent → server:  res | end | err
+ * Agent → server:  res | end | err | event
  *
  * A `read` request is answered with `res` (metadata), then binary chunks,
  * then `end` — or `err` if the read fails part-way.
+ *
+ * `event` frames are unsolicited: the agent sends a 'storage' snapshot (disks
+ * attached + shares) on connect, when a disk is attached/removed, and after
+ * the shares change (agents announcing the 'volumes' capability).
  */
 
 export const RELAY_PATH = '/api/v1/relay';
@@ -22,6 +26,8 @@ export const REQUEST_ID_BYTES = 36; // crypto.randomUUID() length
  */
 export const CAPABILITIES_HEADER = 'x-pcs-agent-capabilities';
 export const LEGACY_OPERATIONS = ['drives', 'list', 'read'];
+/** Capability (not an operation): the agent detects disks and sends storage events. */
+export const VOLUMES_CAPABILITY = 'volumes';
 
 export interface ByteRange {
   start?: number;
@@ -36,7 +42,8 @@ export type RelayOperation =
   // Shared-folder management (owner only, enforced by the backend)
   | { op: 'detect' }
   | { op: 'localList'; path: string }
-  | { op: 'addShare'; path: string; name?: string }
+  // volumeKey registers an attached disk (path ignored); rootId is the id the backend chose for it
+  | { op: 'addShare'; path: string; name?: string; volumeKey?: string; rootId?: string }
   | { op: 'removeShare'; shareId: string } // not `id`: that is the request id in the envelope
   // File operations (owner only; the agent refuses them when PCS_READ_ONLY=true)
   | { op: 'mkdir'; root: string; path: string; name: string }
@@ -74,7 +81,16 @@ export type AgentMessage =
   | { t: 'res'; id: string; ok: true; data: unknown }
   | { t: 'res'; id: string; ok: false; error: RelayError }
   | { t: 'end'; id: string }
-  | { t: 'err'; id: string; error: RelayError };
+  | { t: 'err'; id: string; error: RelayError }
+  | StorageEvent;
+
+/** Disks attached to the computer and everything it shares, pushed by the agent. */
+export interface StorageEvent {
+  t: 'event';
+  event: 'storage';
+  volumes: VolumeInfo[];
+  shares: DriveInfo[];
+}
 
 // Payloads
 
@@ -83,8 +99,28 @@ export interface DriveInfo {
   name: string;
   totalBytes: number;
   freeBytes: number;
-  path?: string; // location on the PC (shown to the owner)
+  path?: string; // location on the PC (shown to the owner; last known location when detached)
   source?: 'env' | 'ui'; // agent settings (fixed) or registered from the app
+  kind?: 'volume' | 'folder'; // a whole disk or a folder
+  status?: 'available' | 'detached'; // detached: registered disk not connected right now
+  removable?: boolean;
+  volumeKey?: string; // registered disk identity
+  containingVolumeKey?: string; // registered disk this folder lives on
+  nestedVolumeKeys?: string[]; // registered disks mounted inside this folder
+}
+
+/** A disk attached to the computer right now. */
+export interface VolumeInfo {
+  key: string; // identity that survives letter/mount changes
+  name: string;
+  path: string;
+  totalBytes: number;
+  freeBytes: number;
+  removable: boolean;
+  isSystem: boolean;
+  registrable: boolean; // false: no stable identity, or two disks claim the same one
+  state: 'ok' | 'no-identity' | 'ambiguous';
+  shareId?: string; // the share for this disk, if it is shared
 }
 
 /** A drive or common folder found on the PC, offered for sharing. */
@@ -96,6 +132,9 @@ export interface DetectedLocation {
   shared: boolean;
   totalBytes: number;
   freeBytes: number;
+  volumeKey?: string; // drives: disk identity
+  removable?: boolean;
+  registrable?: boolean;
 }
 
 /** Sub-folders of a folder on the PC, for the app's folder picker. */
