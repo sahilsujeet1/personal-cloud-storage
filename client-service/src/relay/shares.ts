@@ -63,6 +63,8 @@ export interface ShareOptions {
   volumes?: VolumeSource;
   platform?: NodeJS.Platform;
   homeDir?: string;
+  /** Measures shared folders (their disk's capacity is not their size). */
+  folderSizes?: { get(folder: string): { bytes: number; complete: boolean } | undefined };
 }
 
 export interface AddShareOptions {
@@ -171,7 +173,7 @@ export class ShareResolver {
         name: name || driveLabel(absolute),
         path: absolute,
         source,
-        kind: this.isMountPoint(absolute) ? 'volume' : 'folder',
+        kind: this.isMountPath(absolute) ? 'volume' : 'folder',
         status: (await isDirectory(absolute)) ? 'available' : 'detached',
         nestedVolumeKeys: [],
       });
@@ -228,6 +230,11 @@ export class ShareResolver {
       .map((s) => this.normalize(s.path));
   }
 
+  /** Whether a folder is where another disk is mounted (folder sizes don't count other disks). */
+  isMountPoint(p: string): boolean {
+    return this.isMountPath(p);
+  }
+
   /** Same comparison key the resolver uses for paths. */
   pathKey(p: string): string {
     return this.normalize(p);
@@ -253,7 +260,13 @@ export class ShareResolver {
           totalBytes: 0,
           freeBytes: 0,
         };
-        return share.status === 'available' ? { ...info, ...(await capacity(share.path)) } : info;
+        if (share.status !== 'available') return info;
+        const withCapacity = { ...info, ...(await capacity(share.path)) };
+        if (share.kind !== 'folder' || !this.options.folderSizes) return withCapacity;
+        const size = this.options.folderSizes.get(share.path);
+        return size
+          ? { ...withCapacity, usedBytes: size.bytes, usedComplete: size.complete }
+          : { ...withCapacity, sizePending: true };
       })
     );
   }
@@ -439,7 +452,7 @@ export class ShareResolver {
     }
   }
 
-  private isMountPoint(p: string): boolean {
+  private isMountPath(p: string): boolean {
     return !!this.options.volumes?.current().some((v) => this.normalize(v.mountPath) === this.normalize(p));
   }
 

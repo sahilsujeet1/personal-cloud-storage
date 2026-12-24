@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Storage } from '../services/storage.service';
-import { formatFileSize } from '../utils/format';
+import { sizeSummary } from '../utils/storageSize';
 import { colors, radius, shadow, spacing } from '../theme';
 
 interface StorageCardProps {
@@ -27,8 +27,8 @@ export function storageIcon(storage: Pick<Storage, 'kind' | 'removable'>): keyof
 const StorageCard: React.FC<StorageCardProps> = ({ storage, onPress, onMenu }) => {
   const status = storage.deviceOnline ? STATUS[storage.status] : STATUS.offline;
   const usable = storage.deviceOnline && storage.status === 'available';
-  const total = storage.totalBytes || 0;
-  const used = total > 0 ? (total - (storage.freeBytes || 0)) / total : 0;
+  const size = sizeSummary(storage);
+  const used = size.usedFraction ?? 0;
 
   return (
     <Pressable
@@ -53,13 +53,15 @@ const StorageCard: React.FC<StorageCardProps> = ({ storage, onPress, onMenu }) =
           on {storage.deviceName}
           {storage.source === 'env' ? ' · set in agent settings' : ''}
         </Text>
-        {usable && total > 0 && (
+        {usable && (
           <>
-            <View style={styles.track}>
-              <View style={[styles.fill, { width: `${Math.round(used * 100)}%`, backgroundColor: used > 0.9 ? colors.danger : colors.primary }]} />
-            </View>
-            <Text style={styles.meta}>
-              {formatFileSize(storage.freeBytes || 0)} free of {formatFileSize(total)}
+            {size.usedFraction !== null && (
+              <View style={styles.track}>
+                <View style={[styles.fill, { width: `${Math.round(used * 100)}%`, backgroundColor: used > 0.9 ? colors.danger : colors.primary }]} />
+              </View>
+            )}
+            <Text style={styles.meta} testID={`storage-size-${storage.rootId}`}>
+              {size.text}
             </Text>
           </>
         )}
