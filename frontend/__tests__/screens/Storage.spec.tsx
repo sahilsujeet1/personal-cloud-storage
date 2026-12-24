@@ -122,6 +122,12 @@ describe('My Devices: storage', () => {
     expect(await screen.findByTestId('device-host-h1')).toBeTruthy();
   });
 
+  it('reloads the computers when the server computer comes online (no page refresh needed)', async () => {
+    mockOverview({ host: { deviceId: 'h1', name: 'PC (this server)', online: true } });
+    render(<DeviceListScreen />);
+    await waitFor(() => expect((deviceService.getDevices as jest.Mock).mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
   it('asks to restart an out-of-date agent', async () => {
     mockOverview({ outdatedDevices: [{ id: 'd1', name: 'Office PC' }] });
     render(<DeviceListScreen />);
@@ -247,6 +253,20 @@ describe('Add device: storage', () => {
     expect(await screen.findByTestId('volume-win:ABCD1234')).toBeTruthy();
     expect(screen.getByText(/on this server/)).toBeTruthy();
     expect(screen.queryByTestId('no-computers')).toBeNull();
+  });
+
+  it('offers to add the server computer back after it was removed', async () => {
+    const overview = mockOverview({ hostRemoved: { name: 'SAHIL-PC (this server)' } });
+    const add = jest.spyOn(storageService, 'addServerComputer').mockResolvedValue({ deviceId: 'h2', name: 'SAHIL-PC (this server)' });
+    render(<AddDeviceScreen />);
+
+    expect(await screen.findByTestId('server-computer-removed')).toBeTruthy();
+    expect(screen.getByText('SAHIL-PC (this server)')).toBeTruthy();
+    expect(screen.queryByTestId('no-computers')).toBeNull();
+    overview.mockResolvedValue({ storages: [], available: [], outdatedDevices: [], host: { deviceId: 'h2', name: 'SAHIL-PC (this server)', online: false }, hostRemoved: null });
+    fireEvent.press(screen.getByTestId('add-server-computer'));
+    await waitFor(() => expect(add).toHaveBeenCalled());
+    expect(await screen.findByTestId('host-starting')).toBeTruthy();
   });
 
   it("shows that the server's disk detection is starting", async () => {

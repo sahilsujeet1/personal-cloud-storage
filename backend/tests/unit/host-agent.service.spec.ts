@@ -79,6 +79,24 @@ describe('HostAgentService', () => {
     expect(start).not.toHaveBeenCalled();
   });
 
+  it('offers a removed server computer again, and adds it back as a new device', async () => {
+    hostRow = { id: 'old-host', user_id: OWNER, device_name: 'PC (this server)', deleted_at: new Date() };
+    await expect(service.removedFor(OWNER)).resolves.toEqual({ name: expect.stringContaining('(this server)') });
+    await expect(service.removedFor(OTHER)).resolves.toBeNull();
+
+    const restored = await service.restore(OWNER);
+    expect(restored.id).toBe('host-dev'); // a fresh device, not the removed one
+    expect(start).toHaveBeenCalledWith('host-dev');
+    expect(service.isHostDevice('host-dev')).toBe(true);
+    await expect(service.removedFor(OWNER)).resolves.toBeNull();
+  });
+
+  it('only lets the owner add it back, and not when turned off', async () => {
+    await expect(service.restore(OTHER)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    process.env.HOST_STORAGE = 'off';
+    await expect(service.restore(OWNER)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
   it('can be turned off', async () => {
     process.env.HOST_STORAGE = 'off';
     await expect(service.ensureForUser(OWNER)).resolves.toBeNull();

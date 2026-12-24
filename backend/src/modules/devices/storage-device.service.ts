@@ -294,6 +294,7 @@ export class StorageDeviceService implements OnModuleInit, OnModuleDestroy {
       available: [],
       outdatedDevices: [],
       host: host ? { deviceId: host.id, name: host.name, online: this.relay.isOnline(host.id) } : null,
+      hostRemoved: host ? null : await this.hostAgent.removedFor(userId),
     };
     if (devices.length === 0) return result;
 
@@ -402,6 +403,12 @@ export class StorageDeviceService implements OnModuleInit, OnModuleDestroy {
   }
 
   // ---- register / claim -------------------------------------------------------------
+
+  /** Adds this server's computer back after its owner removed it. */
+  async restoreHost(userId: string): Promise<{ deviceId: string; name: string }> {
+    const host = await this.hostAgent.restore(userId);
+    return { deviceId: host.id, name: host.name };
+  }
 
   async register(userId: string, input: RegisterStorageInput, headers: StorageHeaders): Promise<StorageItem> {
     const deviceId = typeof input?.deviceId === 'string' ? input.deviceId : '';

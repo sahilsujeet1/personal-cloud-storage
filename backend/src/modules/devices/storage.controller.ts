@@ -7,6 +7,7 @@
  * - PATCH  /api/v1/storage/:id          {name?, password?, currentPassword?}
  * - DELETE /api/v1/storage/:id          stop sharing (needs the storage unlocked if protected)
  * - POST   /api/v1/storage/:id/unlock   {password} → unlock token (send as X-Storage-Unlock)
+ * - POST   /api/v1/storage/server       add this server's computer back (its owner, after removing it)
  *
  * X-Device-Unlock may list several device unlock tokens (comma separated) on GET.
  */
@@ -49,6 +50,13 @@ export class StorageController {
     @Headers('x-storage-unlock') storage?: string
   ) {
     return handle(() => this.storage.register(req.user.userId, body || {}, { device, storage }));
+  }
+
+  @Post('server')
+  @HttpCode(HttpStatus.OK)
+  @RateLimit(10, MINUTE)
+  restoreServer(@Request() req: any) {
+    return handle(() => this.storage.restoreHost(req.user.userId));
   }
 
   @Patch(':id')
