@@ -15,6 +15,14 @@
 export const RELAY_PATH = '/api/v1/relay';
 export const REQUEST_ID_BYTES = 36; // crypto.randomUUID() length
 
+/**
+ * Sent by the agent on connect: comma-separated operations it supports, so the
+ * backend can answer "agent out of date" instead of failing when an old agent
+ * is asked for something new. Agents without it support only LEGACY_OPERATIONS.
+ */
+export const CAPABILITIES_HEADER = 'x-pcs-agent-capabilities';
+export const LEGACY_OPERATIONS = ['drives', 'list', 'read'];
+
 export interface ByteRange {
   start?: number;
   end?: number; // inclusive

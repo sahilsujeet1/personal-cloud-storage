@@ -34,6 +34,8 @@ import { SelectionBar, SelectionAction } from '../components/SelectionBar';
 import { TextPromptModal } from '../components/TextPromptModal';
 import { DestinationPickerModal, Destination } from '../components/DestinationPickerModal';
 import { PropertiesModal } from '../components/PropertiesModal';
+import { ShareModal } from '../components/ShareModal';
+import { sharingService } from '../services/sharing.service';
 import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
 
 /**
@@ -245,6 +247,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     error: string | null;
   }>({ visible: false, loading: false, result: null, error: null });
   const [status, setStatus] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [shareItems, setShareItems] = useState<Entry[] | null>(null);
 
   const clearSelection = useCallback(() => {
     setSelected(new Set());
@@ -393,6 +396,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   };
 
   const selectionActions: SelectionAction[] = [
+    { key: 'share', label: 'Share', icon: 'share-social-outline', onPress: () => setShareItems(selectedEntries), disabled: selected.size === 0 },
     { key: 'download', label: 'Download', icon: 'download-outline', onPress: handleDownloadSelected, disabled: selected.size === 0 },
     { key: 'copy', label: 'Copy to', icon: 'copy-outline', onPress: () => setDestinationMode('copy'), disabled: selected.size === 0 },
     { key: 'move', label: 'Move to', icon: 'arrow-redo-outline', onPress: () => setDestinationMode('move'), disabled: selected.size === 0 },
@@ -693,6 +697,22 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         initialSegments={segments}
         onPick={handlePickDestination}
         onCancel={() => setDestinationMode(null)}
+      />
+      <ShareModal
+        visible={!!shareItems}
+        mode="create"
+        itemsLabel={shareItems && shareItems.length === 1 ? shareItems[0].name : `${shareItems?.length || 0} items`}
+        onSubmit={(options) =>
+          sharingService.create(
+            deviceId,
+            (shareItems || []).map((e) => ({ root: drive!.id, path: folderPrefix + e.name, name: e.name, type: e.type })),
+            options
+          )
+        }
+        onClose={() => {
+          setShareItems(null);
+          clearSelection();
+        }}
       />
       <PropertiesModal
         visible={properties.visible}

@@ -7,4 +7,5 @@ export interface ViewerProps {
   onOpenExternally: () => void;
   onDownload: () => void;
   zoom?: number; // 1 = 100%
+  canDownload?: boolean; // false for shared links without download permission
 }

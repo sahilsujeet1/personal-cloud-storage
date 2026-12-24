@@ -12,7 +12,13 @@ import WebSocket from 'ws';
 import { FsHandler } from './fs-handler';
 import { FileOps } from './file-ops';
 import { PathError } from './safe-path';
-import { AgentMessage, ByteRange, RelayError, ServerMessage } from './relay.protocol';
+import { AgentMessage, ByteRange, CAPABILITIES_HEADER, RelayError, ServerMessage } from './relay.protocol';
+
+// Every operation this agent handles (announced to the backend on connect)
+export const SUPPORTED_OPERATIONS = [
+  'drives', 'list', 'read', 'detect', 'localList', 'addShare', 'removeShare',
+  'mkdir', 'rename', 'delete', 'copy', 'move', 'stat',
+];
 
 const MIN_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 60_000;
@@ -62,7 +68,10 @@ export class RelayAgent extends EventEmitter {
 
   private connect(): void {
     const ws = new WebSocket(this.relayUrl, {
-      headers: { Authorization: `Bearer ${this.deviceToken}` },
+      headers: {
+        Authorization: `Bearer ${this.deviceToken}`,
+        [CAPABILITIES_HEADER]: SUPPORTED_OPERATIONS.join(','),
+      },
       perMessageDeflate: false, // most media is already compressed
     });
     this.ws = ws;
@@ -173,7 +182,7 @@ export class RelayAgent extends EventEmitter {
         case 'stat':
           return this.send({ t: 'res', id, ok: true, data: await this.ops().stat(message.root, message.paths) });
         default:
-          return this.send({ t: 'res', id, ok: false, error: { code: 'BAD_REQUEST', message: 'Unknown operation' } });
+          return this.send({ t: 'res', id, ok: false, error: { code: 'BAD_REQUEST', message: 'This PCS agent doesn’t support that action. Update and restart it.' } });
       }
     } catch (error) {
       this.send({ t: 'res', id, ok: false, error: toRelayError(error) });

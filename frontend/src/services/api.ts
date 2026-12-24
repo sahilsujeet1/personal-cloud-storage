@@ -47,7 +47,11 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const isAuthCall = String(error.config?.url || '').startsWith('/v1/auth/');
-    if (error.response?.status === 401 && !isAuthCall) {
+    // Only a request that carried a token can mean "session expired". Anonymous
+    // requests (e.g. opening an invite-only share link signed out) also get 401,
+    // and treating those as a logout caused an endless sign-out/reload loop.
+    const sentToken = !!error.config?.headers?.Authorization;
+    if (error.response?.status === 401 && !isAuthCall && sentToken) {
       onUnauthorized?.();
     }
     return Promise.reject(error);

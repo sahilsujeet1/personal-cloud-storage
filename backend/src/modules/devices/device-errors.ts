@@ -43,6 +43,8 @@ export function toHttpException(error: unknown): unknown {
     switch (error.code) {
       case 'DEVICE_OFFLINE':
         return new ServiceUnavailableException(body);
+      case 'AGENT_OUTDATED':
+        return new ConflictException(body);
       case 'TIMEOUT':
         return new GatewayTimeoutException(body);
       case 'NOT_FOUND':

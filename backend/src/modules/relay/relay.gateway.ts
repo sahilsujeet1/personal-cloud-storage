@@ -17,7 +17,7 @@ import { DatabaseService } from '../../database/database.service';
 import { verifyToken } from '../auth/tokens';
 import { AgentConnection } from './agent-connection';
 import { RelayRegistry } from './relay.registry';
-import { RELAY_PATH } from './relay.protocol';
+import { CAPABILITIES_HEADER, LEGACY_OPERATIONS, RELAY_PATH } from './relay.protocol';
 
 const PING_INTERVAL_MS = 30_000;
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
@@ -66,7 +66,11 @@ export class RelayGateway implements OnApplicationBootstrap, OnModuleDestroy {
       return;
     }
 
-    this.wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(ws, deviceId));
+    const announced = req.headers[CAPABILITIES_HEADER];
+    const capabilities = new Set(
+      typeof announced === 'string' && announced ? announced.split(',').map((op) => op.trim()) : LEGACY_OPERATIONS
+    );
+    this.wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(ws, deviceId, capabilities));
   }
 
   private async authenticate(req: IncomingMessage): Promise<string | null> {
@@ -85,13 +89,16 @@ export class RelayGateway implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  private onConnection(ws: WebSocket, deviceId: string): void {
-    const connection = new AgentConnection(deviceId, ws);
+  private onConnection(ws: WebSocket, deviceId: string, capabilities: Set<string>): void {
+    const connection = new AgentConnection(deviceId, ws, undefined, capabilities);
     this.registry.register(connection);
     this.alive.set(ws, true);
     ws.on('pong', () => this.alive.set(ws, true));
     void this.markSeen(deviceId, true);
-    this.logger.log(`Agent connected: device ${deviceId}`);
+    this.logger.log(`Agent connected: device ${deviceId} (${capabilities.size} operations)`);
+    if (!capabilities.has('mkdir')) {
+      this.logger.warn(`Agent for device ${deviceId} is out of date: restart it to enable newer features`);
+    }
 
     ws.on('close', () => {
       this.registry.unregister(connection);

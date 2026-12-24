@@ -241,19 +241,8 @@ class FileService {
     onProgress?: (progress: DownloadProgress) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    const url = `${await this.getStreamUrl(deviceId, root, path)}?download=1`;
-
-    if (Platform.OS === 'web') {
-      const link = document.createElement('a');
-      link.href = url;
-      link.rel = 'noopener';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      return;
-    }
-
-    await this.saveAndShare(url, fileNameOf(path), onProgress, signal);
+    const url = await this.getStreamUrl(deviceId, root, path);
+    await this.downloadFromUrl(url, fileNameOf(path), onProgress, signal);
   }
 
   /**
@@ -269,11 +258,41 @@ class FileService {
     signal?: AbortSignal
   ): Promise<void> {
     const url = await this.getStreamUrl(deviceId, root, path);
+    await this.openUrlExternally(url, fileNameOf(path), onProgress, signal);
+  }
+
+  /** Download from a signed stream URL (own files or shared links). */
+  async downloadFromUrl(
+    url: string,
+    name: string,
+    onProgress?: (progress: DownloadProgress) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const downloadUrl = `${url}${url.includes('?') ? '&' : '?'}download=1`;
+    if (Platform.OS === 'web') {
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      return;
+    }
+    await this.saveAndShare(downloadUrl, name, onProgress, signal);
+  }
+
+  /** Open a signed stream URL in another tab/app. */
+  async openUrlExternally(
+    url: string,
+    name: string,
+    onProgress?: (progress: DownloadProgress) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
     if (Platform.OS === 'web') {
       window.open(url, '_blank', 'noopener');
       return;
     }
-    await this.saveAndShare(url, fileNameOf(path), onProgress, signal);
+    await this.saveAndShare(url, name, onProgress, signal);
   }
 
   private async saveAndShare(
