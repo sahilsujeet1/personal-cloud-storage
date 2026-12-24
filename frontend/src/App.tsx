@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, View, StyleSheet } from 'react-native';
+import { ActivityIndicator, Platform, View, StyleSheet } from 'react-native';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef, LinkingOptions } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -18,6 +18,23 @@ import { UploadPanel } from './components/UploadPanel';
 import { HeaderActions } from './components/HeaderActions';
 import { takePendingShare } from './state/pendingShare';
 import { colors } from './theme';
+
+/**
+ * Web: keep the app exactly the window's height. Expo's page template lets the
+ * page grow and scroll (min-height + overflow auto), which scrolled the top bar
+ * away and let tall content (portrait videos) push controls off screen. With a
+ * fixed height, lists and pages scroll inside the app instead.
+ */
+if (Platform.OS === 'web' && typeof document !== 'undefined' && !document.getElementById('pcs-viewport-fit')) {
+  const style = document.createElement('style');
+  style.id = 'pcs-viewport-fit';
+  style.textContent = `
+    html, body, #root { height: 100%; min-height: 0; }
+    body { overflow: hidden; overscroll-behavior: none; }
+    #root { display: flex; flex-direction: column; overflow: hidden; }
+  `;
+  document.head.appendChild(style);
+}
 
 const Stack = createStackNavigator();
 const navigationRef = createNavigationContainerRef<any>();
@@ -47,6 +64,10 @@ const navigationTheme = {
 
 const screenOptions = {
   headerShown: true,
+  // Web: one header above the screens. In 'screen' mode React Navigation lets each page
+  // grow and the document scroll (so the header scrolled away); 'float' keeps every
+  // screen at the window's height and its lists scroll inside it.
+  headerMode: (Platform.OS === 'web' ? 'float' : 'screen') as 'float' | 'screen',
   headerStyle: {
     backgroundColor: colors.surface,
     elevation: 0,
