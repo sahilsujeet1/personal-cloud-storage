@@ -330,6 +330,7 @@ Bugs found while verifying sharing in a real browser:
 ### Done
 - feature/storage-devices (R20): §2 "Storage devices". Follow-ups: relink a reformatted disk (new serial) to its registration; read-only media flag; `fs.watch('/Volumes')` on macOS; a per-storage share-link review screen.
 - feature/uploads (R21): §2 "Uploads". Follow-ups: clean up abandoned `.pcs-upload-*` parts (e.g. older than 7 days) on the agent; "keep both / replace / skip" choice on name clashes; Drive-like "Folder (1)" for folder uploads that clash; upload into a folder from the selection bar; background uploads on phones.
+- fix/upload-stalls: hung chunk requests (phones locking/backgrounding, flaky Wi-Fi) left uploads stuck until pause/resume. The upload manager now has a stall watchdog (no progress 30 s / no reply 90 s → resend), 10 retries with backoff capped at 15 s, resends idle chunks on `online`/page visible, keeps the screen awake (Wake Lock) while uploading; chunks go to `PUT /v1/uploads/:id/chunks` with `X-Chunk-Index` (one URL per upload → one CORS preflight; `/chunks/:index` still works). Timings in `uploadTiming`.
 - fix/header-menu-server-computer: header actions on every screen (dropdown on phones); removed server computer can be added back from Add device; My Devices refreshes online status by itself.
 
 ### 8.1 Phone backup sync (R22) — later, as the user said
