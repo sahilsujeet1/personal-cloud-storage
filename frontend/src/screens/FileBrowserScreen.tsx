@@ -10,7 +10,6 @@ import {
   StyleSheet,
   ActivityIndicator,
   RefreshControl,
-  BackHandler,
   Platform,
   useWindowDimensions,
 } from 'react-native';
@@ -182,14 +181,21 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     return true;
   }, [drive, segments, load]);
 
-  // Android back button goes up one folder before leaving the screen
-  useFocusEffect(
-    useCallback(() => {
-      if (Platform.OS !== 'android') return undefined;
-      const sub = BackHandler.addEventListener('hardwareBackPress', goUp);
-      return () => sub.remove();
-    }, [goUp])
-  );
+  // Back (header arrow, Android back button, iOS edge swipe) goes up one folder;
+  // it leaves the computer only from its drive list. Explicit navigation (e.g. the
+  // header's "My devices") isn't held back.
+  const backTarget = useRef({ drive, goUp });
+  backTarget.current = { drive, goUp };
+  useEffect(() => {
+    if (!navigation.addListener) return undefined;
+    return navigation.addListener('beforeRemove', (event: any) => {
+      const type = event.data?.action?.type;
+      if (type !== 'GO_BACK' && type !== 'POP') return;
+      if (!backTarget.current.drive) return;
+      event.preventDefault();
+      backTarget.current.goUp();
+    });
+  }, [navigation]);
 
   const handleUnlock = useCallback(
     async (password: string) => {
@@ -1064,20 +1070,20 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
             testID="new-folder-button"
           />
           <ToolbarButton
-            icon={filtered ? 'funnel' : 'swap-vertical-outline'}
-            label={filtered ? 'Filtered' : 'Sort'}
-            compact={windowWidth < 640}
-            onPress={() => setArrangeOpen(true)}
-            disabled={entries.length === 0}
-            testID="arrange-button"
-          />
-          <ToolbarButton
             icon="checkmark-circle-outline"
             label="Select"
             compact={windowWidth < 640}
             onPress={() => startSelection()}
             disabled={entries.length === 0}
             testID="select-button"
+          />
+          <ToolbarButton
+            icon={filtered ? 'funnel' : 'swap-vertical-outline'}
+            label={filtered ? 'Filtered' : 'Sort'}
+            compact={windowWidth < 640}
+            onPress={() => setArrangeOpen(true)}
+            disabled={entries.length === 0}
+            testID="arrange-button"
           />
           <LayoutSwitcher value={layout} onChange={setLayout} />
         </View>
