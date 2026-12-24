@@ -40,6 +40,7 @@ export interface StorageOverview {
   available: AvailableVolume[];
   outdatedDevices: { id: string; name: string }[];
   host?: { deviceId: string; name: string; online: boolean } | null; // the server's own computer (no setup needed)
+  hostRemoved?: { name: string } | null; // removed by its owner: can be added back
 }
 
 export interface AffectedShare {
@@ -108,6 +109,12 @@ class StorageService {
     if (!storage.id) throw new Error('This storage is not registered');
     await api.delete(`/v1/storage/${storage.id}`, { headers: deviceService.unlockHeaders(storage.deviceId) });
     deviceService.forgetStorageUnlock(storage.id);
+  }
+
+  /** Adds this server's computer back after it was removed. */
+  async addServerComputer(): Promise<{ deviceId: string; name: string }> {
+    const response = await api.post<{ deviceId: string; name: string }>('/v1/storage/server', {});
+    return response.data;
   }
 
   async unlock(storageId: string, deviceId: string, password: string): Promise<void> {

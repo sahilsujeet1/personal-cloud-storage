@@ -81,7 +81,8 @@ const AddDeviceScreen: React.FC = () => {
             available={overview?.available ?? null}
             outdated={overview?.outdatedDevices ?? []}
             host={overview?.host ?? null}
-            noComputers={hasComputers === false && !overview?.host}
+            hostRemoved={overview?.hostRemoved ?? null}
+            noComputers={hasComputers === false && !overview?.host && !overview?.hostRemoved}
             onPair={() => setTab('computer')}
             failed={overviewError && !overview}
             preselected={preselected}
@@ -101,6 +102,7 @@ interface StorageTabProps {
   available: AvailableVolume[] | null;
   outdated: { id: string; name: string }[];
   host: { deviceId: string; name: string; online: boolean } | null;
+  hostRemoved: { name: string } | null;
   noComputers: boolean;
   onPair: () => void;
   failed: boolean;
@@ -108,7 +110,7 @@ interface StorageTabProps {
   onDone: () => void;
 }
 
-const StorageTab: React.FC<StorageTabProps> = ({ available, outdated, host, noComputers, onPair, failed, preselected, onDone }) => {
+const StorageTab: React.FC<StorageTabProps> = ({ available, outdated, host, hostRemoved, noComputers, onPair, failed, preselected, onDone }) => {
   const [showSystem, setShowSystem] = useState(false);
   const [selected, setSelected] = useState<string | undefined>(preselected);
   const [name, setName] = useState('');
@@ -169,6 +171,19 @@ const StorageTab: React.FC<StorageTabProps> = ({ available, outdated, host, noCo
     }
   };
 
+  const [addingServer, setAddingServer] = useState(false);
+  const addServer = async () => {
+    setAddingServer(true);
+    try {
+      await storageService.addServerComputer();
+      await refreshStorageOverview();
+    } catch (err) {
+      notify('Could not add this computer', errorMessage(err, 'Please try again.'));
+    } finally {
+      setAddingServer(false);
+    }
+  };
+
   const handleUnlock = async (value: string) => {
     if (!unlock) return;
     setUnlocking(true);
@@ -203,6 +218,23 @@ const StorageTab: React.FC<StorageTabProps> = ({ available, outdated, host, noCo
 
   return (
     <View>
+      {hostRemoved && (
+        <View style={styles.card} testID="server-computer-removed">
+          <View style={styles.serverRow}>
+            <View style={styles.volumeIcon}>
+              <Ionicons name="desktop-outline" size={22} color={colors.primary} />
+            </View>
+            <View style={styles.volumeInfo}>
+              <Text style={styles.volumeName} numberOfLines={1}>
+                {hostRemoved.name}
+              </Text>
+              <Text style={styles.volumeMeta}>The computer running PCS. Add it back to list and register its disks; nothing to install.</Text>
+            </View>
+          </View>
+          <Button title="Add this computer" icon="add" loadingTitle="Adding…" onPress={addServer} loading={addingServer} testID="add-server-computer" />
+        </View>
+      )}
+
       {outdated.length > 0 && (
         <View style={styles.notice} testID="outdated-agent-notice">
           <Ionicons name="refresh-circle-outline" size={20} color={colors.warning} />
@@ -543,6 +575,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.textMuted,
     marginTop: 4,
+  },
+  serverRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginBottom: spacing.md,
   },
   hostStarting: {
     flexDirection: 'row',

@@ -12,7 +12,6 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { deviceService, Device } from '../services/device.service';
-import { authService } from '../services/auth.service';
 import { errorCode, errorMessage } from '../services/api';
 import { Storage, storageService } from '../services/storage.service';
 import { useDismissedVolumes, useStorageOverview } from '../state/storageOverview';
@@ -26,6 +25,8 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { Screen } from '../components/ui/Screen';
 import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
 import { confirmAction, notify } from '../utils/confirm';
+
+const DEVICE_POLL_MS = 5_000;
 
 type Unlock = { kind: 'device'; deviceId: string; name: string } | { kind: 'storage'; storageId: string; deviceId: string; name: string };
 
@@ -62,34 +63,23 @@ const DeviceListScreen: React.FC = () => {
     loadDevices();
   }, [loadDevices]);
 
-  useEffect(() => {
-    navigation.setOptions?.({
-      headerRight: () => (
-        <View style={styles.headerActions}>
-          <Pressable onPress={() => navigation.navigate('Uploads')} style={styles.headerAction} testID="uploads-button" hitSlop={8}>
-            <Ionicons name="cloud-upload-outline" size={20} color={colors.primary} />
-            <Text style={[styles.headerActionText, { color: colors.primary }]}>Uploads</Text>
-          </Pressable>
-          <Pressable onPress={() => navigation.navigate('SharedLinks')} style={styles.headerAction} testID="shared-links-button" hitSlop={8}>
-            <Ionicons name="share-social-outline" size={20} color={colors.primary} />
-            <Text style={[styles.headerActionText, { color: colors.primary }]}>Shared</Text>
-          </Pressable>
-          <Pressable onPress={() => authService.logout()} style={styles.headerAction} testID="logout-button" hitSlop={8}>
-            <Ionicons name="log-out-outline" size={20} color={colors.textMuted} />
-            <Text style={styles.headerActionText}>Sign out</Text>
-          </Pressable>
-        </View>
-      ),
-    });
-  }, [navigation]);
 
-  // Refresh when coming back (e.g. after adding a device)
+  // Refresh when coming back (e.g. after adding a device), and keep online
+  // status current while visible (a computer that just connected shows up as online)
   useFocusEffect(
     useCallback(() => {
       loadDevices();
       refreshStorage();
+      const timer = setInterval(() => loadDevices(), DEVICE_POLL_MS);
+      return () => clearInterval(timer);
     }, [loadDevices, refreshStorage])
   );
+
+  // The server's computer comes online a moment after it is first created
+  const hostOnline = overview?.host?.online;
+  useEffect(() => {
+    if (hostOnline) loadDevices();
+  }, [hostOnline, loadDevices]);
 
   const handleRefresh = useCallback(async (): Promise<void> => {
     setRefreshing(true);
@@ -514,21 +504,6 @@ const styles = StyleSheet.create({
   bannerButton: {
     minHeight: 36,
     paddingHorizontal: spacing.md,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  headerAction: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.md,
-  },
-  headerActionText: {
-    color: colors.textMuted,
-    fontSize: 14,
-    fontWeight: '500',
   },
   menuOverlay: {
     flex: 1,

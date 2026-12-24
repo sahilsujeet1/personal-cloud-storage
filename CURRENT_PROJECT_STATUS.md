@@ -9,9 +9,11 @@
 
 **Next up:** phone backup sync (Google Photos-style, planned for later), running the Android/iOS apps on real devices, and deployment over HTTPS. See `docs/AI_AGENT_CONTEXT.md` §8.
 
+**Header (2026-12-24):** Uploads, Shared and Sign out (and My devices away from home) are on every screen; on phones they're in a menu (☰) at the top right. My Devices updates online status by itself every few seconds.
+
 **Uploads (2026-12-24):** open a folder → **Upload** → Files, Folder (web) or Photos & videos (gallery on phones); on the web you can also drag files or whole folders onto the page. Files go up in 4 MB chunks, several at a time, straight to the computer; a panel at the bottom right shows progress, speed and time left, with pause, resume and cancel for each file. Paused uploads continue where they stopped (the computer keeps what it already received, even across restarts); after closing the browser, choose the same file again under **Uploads** to resume. Nothing is overwritten: a clash becomes "name (1)". **Uploads** in the My Devices header shows the history. Storage passwords and the computer password apply to uploads too.
 
-**Storage devices (2026-12-24):** internal and external disks are registered from the app and linked to your account. **Add device → Storage on my computers** lists the disks attached to your computers live; attach a USB disk and a "New disk detected" notice appears on My Devices within seconds. Give it a name and, optionally, a password: the disk then asks for that password before anything on it can be opened, listed, linked, copied into or shared, on every device (5 wrong tries lock it for a while). A disk is recognised by its serial number/UUID, so it keeps working when it comes back on another drive letter; while unplugged it shows "Not connected". Folders from `SHARE_PATHS` appear as storage too (rename them or give them a password from the card menu). **The disks of the computer running the PCS server need no setup at all**: the server runs the agent for its own computer for one account (`HOST_STORAGE_OWNER`, or the first account created when not in production; `HOST_STORAGE=off` disables it). Other computers still need the agent and pairing (Add device → New computer).
+**Storage devices (2026-12-24):** internal and external disks are registered from the app and linked to your account. **Add device → Storage on my computers** lists the disks attached to your computers live; attach a USB disk and a "New disk detected" notice appears on My Devices within seconds. Give it a name and, optionally, a password: the disk then asks for that password before anything on it can be opened, listed, linked, copied into or shared, on every device (5 wrong tries lock it for a while). A disk is recognised by its serial number/UUID, so it keeps working when it comes back on another drive letter; while unplugged it shows "Not connected". Folders from `SHARE_PATHS` appear as storage too (rename them or give them a password from the card menu). **The disks of the computer running the PCS server need no setup at all**: the server runs the agent for its own computer for one account (`HOST_STORAGE_OWNER`, or the first account created when not in production; `HOST_STORAGE=off` disables it). If you remove the server's computer from My Devices, Add device offers **Add this computer** to bring it back. Other computers still need the agent and pairing (Add device → New computer).
 
 
 **After updating the code, restart the backend and the agent.** The backend now applies any new database migrations itself on startup, and if the agent is older than the backend the app says "restart the agent" instead of failing (this was why new folder / copy / move / sharing all failed on 2026-12-24: the database was missing the sharing table and the running agent predated file operations). File operations use Node's file APIs only, so they work the same on Windows, macOS and Linux.
@@ -88,10 +90,10 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 
 | Package | Result |
 |---|---|
-| backend | 188 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
+| backend | 190 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
 | client-service | 221 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
-| frontend | 117 pass |
-| end-to-end | `npm run e2e:smoke` passes (17/17); real-browser UI check passes 25/25 (see `docs/AI_AGENT_CONTEXT.md` §6) |
+| frontend | 121 pass |
+| end-to-end | `npm run e2e:smoke` passes (17/17); real-browser UI check passes 28/28 (see `docs/AI_AGENT_CONTEXT.md` §6) |
 
 ## Legacy code no longer used (candidates for removal)
 
