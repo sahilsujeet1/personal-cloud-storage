@@ -10,6 +10,13 @@ export interface Drive {
   name: string;
   totalBytes: number;
   freeBytes: number;
+  kind?: 'volume' | 'folder';
+  status?: 'available' | 'detached'; // detached: registered disk not connected right now
+  removable?: boolean;
+  storageId?: string;
+  isPasswordProtected?: boolean;
+  locked?: boolean; // its storage password (or that of the disk it is on) is needed
+  lockedBy?: { id: string; name: string };
 }
 
 export interface SharedFolder extends Drive {

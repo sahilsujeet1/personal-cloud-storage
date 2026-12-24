@@ -44,7 +44,7 @@ async function bootstrap() {
     origin: corsOrigin,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'X-Device-Unlock'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'X-Device-Unlock', 'X-Storage-Unlock'],
     exposedHeaders: ['Content-Length', 'Content-Range', 'Content-Disposition', 'Accept-Ranges'],
     maxAge: 3600, // 1 hour pre-flight cache
   });

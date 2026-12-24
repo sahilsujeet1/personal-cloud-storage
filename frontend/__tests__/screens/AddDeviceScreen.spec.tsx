@@ -3,7 +3,10 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react-nativ
 import { useNavigation } from '@react-navigation/native';
 import AddDeviceScreen from '../../src/screens/AddDeviceScreen';
 import { deviceService } from '../../src/services/device.service';
+import { storageService } from '../../src/services/storage.service';
+import { resetStorageOverviewForTests } from '../../src/state/storageOverview';
 
+/** Pairing a new computer (the "New computer" tab). Disks: see Storage.spec.tsx. */
 describe('AddDeviceScreen', () => {
   const goBack = jest.fn();
 
@@ -11,11 +14,26 @@ describe('AddDeviceScreen', () => {
     jest.restoreAllMocks();
     goBack.mockReset();
     (useNavigation as jest.Mock).mockReturnValue({ goBack });
+    resetStorageOverviewForTests();
+    jest.spyOn(storageService, 'overview').mockResolvedValue({ storages: [], available: [], outdatedDevices: [] });
+    jest.spyOn(deviceService, 'getDevices').mockResolvedValue([]);
+  });
+
+  const renderPairing = () => {
+    render(<AddDeviceScreen />);
+    fireEvent.press(screen.getByTestId('add-tab-computer'));
+  };
+
+  it('opens on storage; with no computer at all it explains and offers pairing', async () => {
+    render(<AddDeviceScreen />);
+    expect(await screen.findByTestId('no-computers')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('pair-computer-instead'));
+    expect(await screen.findByTestId('pairing-code-input')).toBeTruthy();
   });
 
   it('rejects a malformed code without calling the server', () => {
     const confirm = jest.spyOn(deviceService, 'confirmPairing');
-    render(<AddDeviceScreen />);
+    renderPairing();
 
     fireEvent.changeText(screen.getByTestId('pairing-code-input'), 'abc');
     fireEvent.press(screen.getByTestId('confirm-pairing-button'));
@@ -28,7 +46,7 @@ describe('AddDeviceScreen', () => {
     const confirm = jest
       .spyOn(deviceService, 'confirmPairing')
       .mockResolvedValue({ deviceId: 'd1', deviceName: 'Office PC' });
-    render(<AddDeviceScreen />);
+    renderPairing();
 
     fireEvent.changeText(screen.getByTestId('pairing-code-input'), 'x7k9m2');
     fireEvent.press(screen.getByTestId('confirm-pairing-button'));
@@ -41,7 +59,7 @@ describe('AddDeviceScreen', () => {
     jest.spyOn(deviceService, 'confirmPairing').mockRejectedValue({
       response: { status: 400, data: { error: 'Invalid registration code' } },
     });
-    render(<AddDeviceScreen />);
+    renderPairing();
 
     fireEvent.changeText(screen.getByTestId('pairing-code-input'), 'X7K9M2');
     fireEvent.press(screen.getByTestId('confirm-pairing-button'));

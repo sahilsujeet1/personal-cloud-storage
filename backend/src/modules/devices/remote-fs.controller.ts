@@ -13,8 +13,8 @@
  * - GET  /api/v1/devices/:deviceId/local-folders?path=        folder picker (names of sub-folders only)
  * - POST /api/v1/devices/:deviceId/files/mkdir|rename|delete|copy|move|stat   file operations
  *
- * Password-protected devices need `X-Device-Unlock: <unlock token>`.
- * Files are read-only in this version.
+ * Password-protected devices need `X-Device-Unlock: <unlock token>`; password-protected
+ * storages need `X-Storage-Unlock: <token>[,<token>…]` (see StorageDeviceService).
  */
 
 import {
@@ -40,6 +40,7 @@ import { DetectedLocation, DriveInfo, ListResult, LocalFolderListing, Properties
 import { DeviceService } from './device.service';
 import { toHttpException } from './device-errors';
 import { streamFile } from './file-stream';
+import { DriveView, StorageDeviceService } from './storage-device.service';
 
 const MAX_PATH_LENGTH = 4096;
 // Long enough to watch a film in one sitting; each Range request re-checks ownership
@@ -65,19 +66,21 @@ export interface StreamLinkResponse {
 export class RemoteFsController {
   constructor(
     private deviceService: DeviceService,
-    private relay: RelayRegistry
+    private relay: RelayRegistry,
+    private storage: StorageDeviceService
   ) {}
 
   @Get('drives')
   async drives(
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
-    @Headers('x-device-unlock') unlockToken?: string
-  ): Promise<{ drives: DriveInfo[] }> {
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
+  ): Promise<{ drives: DriveView[] }> {
     try {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
       const drives = await this.relay.get(deviceId).request<DriveInfo[]>({ op: 'drives' });
-      return { drives };
+      return { drives: await this.storage.describeDrives(req.user.userId, deviceId, drives, storageUnlock) };
     } catch (error) {
       throw toHttpException(error);
     }
@@ -89,11 +92,13 @@ export class RemoteFsController {
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Query('root') root: string,
     @Query('path') path = '',
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<ListResult> {
     validateLocation(root, path);
     try {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      await this.storage.assertRootAccess(req.user.userId, deviceId, [root], storageUnlock);
       return await this.relay.get(deviceId).request<ListResult>({ op: 'list', root, path });
     } catch (error) {
       throw toHttpException(error);
@@ -109,11 +114,13 @@ export class RemoteFsController {
     @Query('path') path: string,
     @Query('download') download?: string,
     @Headers('range') rangeHeader?: string,
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<void> {
     validateFile(root, path);
     try {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      await this.storage.assertRootAccess(req.user.userId, deviceId, [root], storageUnlock);
     } catch (error) {
       throw toHttpException(error);
     }
@@ -130,20 +137,23 @@ export class RemoteFsController {
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Body() body: { root?: string; path?: string },
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<StreamLinkResponse> {
     const root = body?.root as string;
     const path = body?.path as string;
     validateFile(root, path);
 
+    let grants;
     try {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      grants = await this.storage.assertRootAccess(req.user.userId, deviceId, [root], storageUnlock);
     } catch (error) {
       throw toHttpException(error);
     }
 
     return {
-      url: signedStreamUrl(req.user.userId, deviceId, root, path),
+      url: signedStreamUrl(req.user.userId, deviceId, root, path, grants.length ? { sv: grants } : {}),
       expiresIn: STREAM_LINK_EXPIRY_SECONDS,
     };
   }
@@ -174,7 +184,8 @@ export class RemoteFsController {
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Body() body: { path?: string; name?: string },
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<{ shared: DriveInfo[] }> {
     const path = body?.path;
     if (!path || typeof path !== 'string' || path.length > MAX_PATH_LENGTH || path.includes('\0')) {
@@ -183,6 +194,8 @@ export class RemoteFsController {
     const name = typeof body?.name === 'string' ? body.name.slice(0, 100) : undefined;
     try {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      // Sharing a folder inside (or around) a protected storage needs its password
+      await this.storage.assertPathAccess(req.user.userId, deviceId, path, storageUnlock, 'overlap');
       const shared = await this.relay.get(deviceId).request<DriveInfo[]>({ op: 'addShare', path, name });
       return { shared };
     } catch (error) {
@@ -195,11 +208,14 @@ export class RemoteFsController {
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Param('shareId') shareId: string,
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<{ shared: DriveInfo[] }> {
     try {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      await this.storage.assertRootAccess(req.user.userId, deviceId, [shareId], storageUnlock);
       const shared = await this.relay.get(deviceId).request<DriveInfo[]>({ op: 'removeShare', shareId });
+      await this.storage.forgetRoot(deviceId, shareId);
       return { shared };
     } catch (error) {
       throw toHttpException(error);
@@ -211,13 +227,15 @@ export class RemoteFsController {
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Query('path') path = '',
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<LocalFolderListing> {
     if (typeof path !== 'string' || path.length > MAX_PATH_LENGTH || path.includes('\0')) {
       throw new BadRequestException({ error: 'Invalid folder', code: 'BAD_REQUEST' });
     }
     try {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      await this.storage.assertPathAccess(req.user.userId, deviceId, path, storageUnlock, 'inside');
       return await this.relay.get(deviceId).request<LocalFolderListing>({ op: 'localList', path });
     } catch (error) {
       throw toHttpException(error);
@@ -231,10 +249,11 @@ export class RemoteFsController {
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Body() body: { root?: string; path?: string; name?: string },
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<{ name: string }> {
     validateLocation(body?.root, body?.path ?? '');
-    return this.runOperation(req, deviceId, unlockToken, {
+    return this.runOperation(req, deviceId, unlockToken, storageUnlock, {
       op: 'mkdir',
       root: body.root as string,
       path: body.path ?? '',
@@ -247,10 +266,11 @@ export class RemoteFsController {
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Body() body: { root?: string; path?: string; newName?: string },
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<{ name: string }> {
     validateFile(body?.root, body?.path);
-    return this.runOperation(req, deviceId, unlockToken, {
+    return this.runOperation(req, deviceId, unlockToken, storageUnlock, {
       op: 'rename',
       root: body.root as string,
       path: body.path as string,
@@ -263,10 +283,11 @@ export class RemoteFsController {
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Body() body: { root?: string; paths?: string[] },
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<{ deleted: number }> {
     const paths = validatePaths(body?.root, body?.paths);
-    return this.runOperation(req, deviceId, unlockToken, { op: 'delete', root: body.root as string, paths });
+    return this.runOperation(req, deviceId, unlockToken, storageUnlock, { op: 'delete', root: body.root as string, paths });
   }
 
   @Post('files/copy')
@@ -274,11 +295,12 @@ export class RemoteFsController {
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Body() body: { root?: string; paths?: string[]; destRoot?: string; destPath?: string },
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<{ names: string[] }> {
     const paths = validatePaths(body?.root, body?.paths);
     validateLocation(body?.destRoot, body?.destPath ?? '');
-    return this.runOperation(req, deviceId, unlockToken, {
+    return this.runOperation(req, deviceId, unlockToken, storageUnlock, {
       op: 'copy',
       root: body.root as string,
       paths,
@@ -292,11 +314,12 @@ export class RemoteFsController {
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Body() body: { root?: string; paths?: string[]; destRoot?: string; destPath?: string },
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<{ names: string[] }> {
     const paths = validatePaths(body?.root, body?.paths);
     validateLocation(body?.destRoot, body?.destPath ?? '');
-    return this.runOperation(req, deviceId, unlockToken, {
+    return this.runOperation(req, deviceId, unlockToken, storageUnlock, {
       op: 'move',
       root: body.root as string,
       paths,
@@ -310,20 +333,24 @@ export class RemoteFsController {
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Body() body: { root?: string; paths?: string[] },
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<PropertiesResult> {
     const paths = validatePaths(body?.root, body?.paths, true);
-    return this.runOperation(req, deviceId, unlockToken, { op: 'stat', root: body.root as string, paths });
+    return this.runOperation(req, deviceId, unlockToken, storageUnlock, { op: 'stat', root: body.root as string, paths });
   }
 
   private async runOperation<T>(
     req: any,
     deviceId: string,
     unlockToken: string | undefined,
-    operation: Exclude<RelayOperation, { op: 'read' }>
+    storageUnlock: string | undefined,
+    operation: Exclude<Extract<RelayOperation, { root: string }>, { op: 'read' | 'list' }>
   ): Promise<T> {
     try {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      const roots = 'destRoot' in operation ? [operation.root, operation.destRoot] : [operation.root];
+      await this.storage.assertRootAccess(req.user.userId, deviceId, roots, storageUnlock);
       return await this.relay.get(deviceId).request<T>(operation, FILE_OPERATION_TIMEOUT_MS);
     } catch (error) {
       throw toHttpException(error);
@@ -336,7 +363,8 @@ export class RemoteFsController {
     @Request() req: any,
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
     @Body() body: { root?: string; paths?: string[] },
-    @Headers('x-device-unlock') unlockToken?: string
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
   ): Promise<StreamLinksResponse> {
     const root = body?.root as string;
     const paths = body?.paths;
@@ -348,15 +376,18 @@ export class RemoteFsController {
     }
     paths.forEach((path) => validateFile(root, path));
 
+    let grants;
     try {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      grants = await this.storage.assertRootAccess(req.user.userId, deviceId, [root], storageUnlock);
     } catch (error) {
       throw toHttpException(error);
     }
 
+    const extra = grants.length ? { sv: grants } : {};
     const links: Record<string, string> = {};
     for (const path of paths) {
-      links[path] = signedStreamUrl(req.user.userId, deviceId, root, path);
+      links[path] = signedStreamUrl(req.user.userId, deviceId, root, path, extra);
     }
     return { links, expiresIn: STREAM_LINK_EXPIRY_SECONDS };
   }

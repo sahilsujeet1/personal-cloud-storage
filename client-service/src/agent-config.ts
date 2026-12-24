@@ -7,13 +7,14 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import type { StoredShare } from './relay/shares';
 
 export interface AgentConfig {
   deviceUuid: string; // stable hardware-ish identity, generated once
   serverUrl?: string;
   deviceId?: string;
   deviceToken?: string;
-  shares?: { path: string; name: string }[]; // folders shared from the app
+  shares?: StoredShare[]; // disks and folders shared from the app
 }
 
 export function defaultConfigPath(): string {

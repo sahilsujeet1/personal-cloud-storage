@@ -3,7 +3,9 @@
  *
  * Runs on the PC whose drives should be reachable online:
  * 1. First run: pairs with the user's account (shows a code to enter in the app)
- * 2. Connects out to the backend relay and serves read-only file requests
+ * 2. Connects out to the backend relay and serves file requests
+ * 3. Watches for disks being attached/removed and tells the backend, so the app
+ *    can offer to register a new disk
  *
  * Environment:
  *   PCS_SERVER_URL        backend base URL (default http://localhost:3001)
@@ -11,6 +13,9 @@
  *                         shared from the app: computer → Manage shared folders)
  *   PCS_READ_ONLY         "true" to refuse every change (copy/move/rename/delete/new folder)
  *   PCS_AGENT_CONFIG      config file path (default ~/.pcs-agent/config.json)
+ *   PCS_VOLUME_POLL_MS    how often to check for attached/removed disks (default 3000)
+ *   PCS_PARENT_PID        set by the PCS server when it runs this agent for its own computer:
+ *                         the agent exits when that server process is gone
  */
 
 import 'dotenv/config';
@@ -20,6 +25,7 @@ import { FsHandler } from './relay/fs-handler';
 import { FileOps } from './relay/file-ops';
 import { RelayAgent } from './relay/relay-agent';
 import { ShareResolver } from './relay/shares';
+import { VolumeMonitor } from './relay/volumes';
 import { RELAY_PATH } from './relay/relay.protocol';
 
 const SERVER_URL = (process.env.PCS_SERVER_URL || 'http://localhost:3001').replace(/\/+$/, '');
@@ -34,8 +40,18 @@ async function main(): Promise<void> {
 
   let config = loadConfig();
 
-  // Folders shared from the app are saved in the agent config file
+  // Disks attached to this computer (a fake-disk file can be added in tests only)
+  const volumes = new VolumeMonitor({
+    pollMs: Number(process.env.PCS_VOLUME_POLL_MS) || 3_000,
+    extraVolumesFile: process.env.NODE_ENV === 'test' ? process.env.PCS_TEST_VOLUMES_FILE : undefined,
+  });
+  await volumes.start();
+  const disks = volumes.current();
+  console.log(`Disks: ${disks.map((v) => v.label).join(', ') || 'none found'}`);
+
+  // Disks and folders shared from the app are saved in the agent config file
   const shares = new ShareResolver({
+    volumes,
     sharePaths: (process.env.SHARE_PATHS || '').split(','),
     store: {
       load: () => loadConfig().shares || [],
@@ -46,9 +62,9 @@ async function main(): Promise<void> {
       },
     },
   });
-  const shared = await shares.list();
+  const shared = (await shares.list()).filter((s) => s.status === 'available');
   if (shared.length === 0) {
-    console.log('No folders shared yet. Open the PCS app → this computer → Manage shared folders.');
+    console.log('Nothing shared yet. In the PCS app: Add device → Storage on my computers (disks), or this computer → Manage (folders).');
   } else {
     console.log(`Sharing: ${shared.map((s) => `${s.name} → ${s.path}`).join(', ')}`);
   }
@@ -85,15 +101,34 @@ async function main(): Promise<void> {
     process.exit(2);
   });
 
+  volumes.on('change', (list: typeof disks) => {
+    console.log(`Disks changed: ${list.map((v) => v.label).join(', ') || 'none'}`);
+    agent.notifyStorageChanged();
+  });
+  volumes.on('error', (error: Error) => console.warn(`Could not read disks: ${error.message}`));
+
   agent.start();
 
   const shutdown = () => {
     console.log('\nShutting down…');
     agent.stop();
+    volumes.stop();
     setTimeout(() => process.exit(0), 200);
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+
+  // Run by the PCS server for its own computer: don't outlive it (Windows doesn't stop children)
+  const parentPid = Number(process.env.PCS_PARENT_PID);
+  if (parentPid > 0) {
+    setInterval(() => {
+      try {
+        process.kill(parentPid, 0);
+      } catch {
+        shutdown();
+      }
+    }, 3_000).unref();
+  }
 }
 
 main().catch((error) => {
