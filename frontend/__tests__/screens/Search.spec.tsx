@@ -23,11 +23,27 @@ describe('File browser search', () => {
     jest.spyOn(fileService, 'list').mockResolvedValue({ path: '', truncated: false, entries: [] });
   });
 
-  async function openDrive() {
+  /** Opens the drive and picks where to search (the default is the open folder). */
+  async function openDrive(scope: 'folder' | 'below' | 'drive' = 'below') {
     render(<FileBrowserScreen navigation={navigation} route={route} />);
     fireEvent.press(await screen.findByTestId('drive-button-r1'));
-    return screen.findByTestId('search-input');
+    const input = await screen.findByTestId('search-input');
+    if (scope !== 'folder') {
+      fireEvent.press(screen.getByTestId('search-scope-button'));
+      fireEvent.press(screen.getByTestId(`search-scope-${scope}`));
+    }
+    return input;
   }
+
+  it('searches the open folder by default (no request)', async () => {
+    const search = jest.spyOn(fileService, 'search');
+    const input = await openDrive('folder');
+    fireEvent.changeText(input, 'zz');
+    expect(await screen.findByText(/0 results for “zz” in Data/)).toBeTruthy();
+    expect(screen.getByText('This folder')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 500));
+    expect(search).not.toHaveBeenCalled();
+  });
 
   it('searches as you type (debounced, one request) and shows where each result is', async () => {
     const search = jest.spyOn(fileService, 'search').mockResolvedValue({
@@ -95,7 +111,7 @@ describe('File browser search', () => {
       ],
     });
     const search = jest.spyOn(fileService, 'search');
-    const input = await openDrive();
+    const input = await openDrive('below');
     fireEvent.press(screen.getByTestId('search-scope-button'));
     expect(screen.getByTestId('search-scope-menu')).toBeTruthy();
     fireEvent.press(screen.getByTestId('search-scope-folder'));

@@ -290,7 +290,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     loading: false,
     error: null,
   });
-  const [scope, setScope] = useState<SearchScope>('below');
+  const [scope, setScope] = useState<SearchScope>('folder'); // like Explorer: the open folder first
   const [scopeMenu, setScopeMenu] = useState<{ x: number; y: number } | null>(null);
   const scopeButton = useRef<View>(null);
   const searchTerm = query.trim();
