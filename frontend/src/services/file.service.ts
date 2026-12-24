@@ -18,6 +18,15 @@ export function withPreview(url: string, size: number): string {
   return `${url}${url.includes('?') ? '&' : '?'}preview=${size}`;
 }
 
+export interface SearchHit extends Entry {
+  path: string; // inside the drive, "/" separated
+}
+
+export interface SearchResult {
+  results: SearchHit[];
+  truncated: boolean;
+}
+
 export interface Drive {
   id: string;
   name: string;
@@ -184,6 +193,16 @@ class FileService {
     const response = await api.get(`/v1/devices/${deviceId}/local-folders`, {
       params: { path },
       headers: deviceService.unlockHeaders(deviceId),
+    });
+    return response.data;
+  }
+
+  /** Files and folders below `path` whose names contain every word of `query`. */
+  async search(deviceId: string, root: string, path: string, query: string, signal?: AbortSignal): Promise<SearchResult> {
+    const response = await api.get<SearchResult>(`/v1/devices/${deviceId}/files/search`, {
+      params: { root, path, q: query },
+      headers: deviceService.unlockHeaders(deviceId),
+      signal,
     });
     return response.data;
   }
