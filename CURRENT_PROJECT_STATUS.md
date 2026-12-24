@@ -7,7 +7,9 @@
 
 ## Where things stand
 
-**Next up:** Google Drive-style uploads (chunked, parallel, pause/resume/cancel, progress + history, gallery upload on phones). Plan: `docs/AI_AGENT_CONTEXT.md` §8.1.
+**Next up:** phone backup sync (Google Photos-style, planned for later), running the Android/iOS apps on real devices, and deployment over HTTPS. See `docs/AI_AGENT_CONTEXT.md` §8.
+
+**Uploads (2026-12-24):** open a folder → **Upload** → Files, Folder (web) or Photos & videos (gallery on phones); on the web you can also drag files or whole folders onto the page. Files go up in 4 MB chunks, several at a time, straight to the computer; a panel at the bottom right shows progress, speed and time left, with pause, resume and cancel for each file. Paused uploads continue where they stopped (the computer keeps what it already received, even across restarts); after closing the browser, choose the same file again under **Uploads** to resume. Nothing is overwritten: a clash becomes "name (1)". **Uploads** in the My Devices header shows the history. Storage passwords and the computer password apply to uploads too.
 
 **Storage devices (2026-12-24):** internal and external disks are registered from the app and linked to your account. **Add device → Storage on my computers** lists the disks attached to your computers live; attach a USB disk and a "New disk detected" notice appears on My Devices within seconds. Give it a name and, optionally, a password: the disk then asks for that password before anything on it can be opened, listed, linked, copied into or shared, on every device (5 wrong tries lock it for a while). A disk is recognised by its serial number/UUID, so it keeps working when it comes back on another drive letter; while unplugged it shows "Not connected". Folders from `SHARE_PATHS` appear as storage too (rename them or give them a password from the card menu). **The disks of the computer running the PCS server need no setup at all**: the server runs the agent for its own computer for one account (`HOST_STORAGE_OWNER`, or the first account created when not in production; `HOST_STORAGE=off` disables it). Other computers still need the agent and pairing (Add device → New computer).
 
@@ -45,8 +47,9 @@ Verified by `npm run e2e:smoke`, which runs everything for real (Postgres, backe
 ✓ 12. Sharing: invited-only links (sign-in, invite check, case-insensitive email), anyone-links, no-download, revoke
 ✓ 13. Storage devices: attached disk offered, registered with a password, locked everywhere until unlocked, password change ends old access, found again at a new place, removed
 ✓ 14. Server storage: the server's own disks offered to its owner without pairing, registered and browsed; hidden from other accounts
-✓ 15. Path traversal blocked (403); another user can't access the device (403)
-✓ 16. Deleting the device disconnected the agent and revoked access
+✓ 15. Uploads: 3 chunks out of order, pause blocks stragglers, resume reports missing parts, base64 chunk, byte-identical, no overwrite, cancel cleans up, history
+✓ 16. Path traversal blocked (403); another user can't access the device (403)
+✓ 17. Deleting the device disconnected the agent and revoked access
 ```
 
 ## How it works
@@ -86,9 +89,9 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 | Package | Result |
 |---|---|
 | backend | 188 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
-| client-service | 213 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
-| frontend | 104 pass |
-| end-to-end | `npm run e2e:smoke` passes (16/16); real-browser UI check passes 23/23 (see `docs/AI_AGENT_CONTEXT.md` §6) |
+| client-service | 221 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
+| frontend | 117 pass |
+| end-to-end | `npm run e2e:smoke` passes (17/17); real-browser UI check passes 25/25 (see `docs/AI_AGENT_CONTEXT.md` §6) |
 
 ## Legacy code no longer used (candidates for removal)
 
@@ -106,7 +109,7 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 4. **Agent packaging**: run as a background service (Windows service / launchd / systemd) with an installer, instead of `npm run agent`.
 5. **Scale-out**: pairings and relay connections live in one process's memory. Multiple backend instances need Redis plus sticky routing by device.
 6. **Session revocation**: logout is client-side only. Add a token denylist or session table.
-7. **Recycle bin** for deletes (uploads are the next feature, above).
+7. **Recycle bin** for deletes; clean-up of abandoned upload parts on the agent.
 8. Remove the legacy code listed above once you're happy with the new path.
 
 ## Running it locally

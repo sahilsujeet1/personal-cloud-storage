@@ -3,6 +3,7 @@ import {
   View,
   Text,
   FlatList,
+  Modal,
   Pressable,
   StyleSheet,
   ActivityIndicator,
@@ -38,6 +39,9 @@ import { DestinationPickerModal, Destination } from '../components/DestinationPi
 import { PropertiesModal } from '../components/PropertiesModal';
 import { ShareModal } from '../components/ShareModal';
 import { sharingService } from '../services/sharing.service';
+import { PickedFile, uploadManager } from '../state/uploads';
+import { canPickFolders, filesFromDrop, pickUploads, PickKind } from '../utils/pickUploads';
+import { MODAL_ANIMATION } from '../theme';
 import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
 
 /**
@@ -264,6 +268,120 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     },
     [navigation, deviceId, drive, segments, files]
   );
+
+  // ---- uploads -------------------------------------------------------------
+
+  const [uploadMenu, setUploadMenu] = useState(false);
+  const [dragging, setDragging] = useState(false);
+
+  /** Queues files for the open folder; folder uploads recreate their sub-folders first. */
+  const startUploads = useCallback(
+    async (picked: PickedFile[]) => {
+      if (!drive || picked.length === 0) return;
+      const groups = new Map<string, PickedFile[]>();
+      for (const file of picked) {
+        const dir = (file.relativeDir || '').split('/').filter(Boolean).join('/');
+        groups.set(dir, [...(groups.get(dir) || []), file]);
+      }
+      // Create each sub-folder once, parents first (an existing folder is fine)
+      const made = new Set<string>();
+      try {
+        for (const dir of [...groups.keys()].sort((a, b) => a.split('/').length - b.split('/').length)) {
+          const parts = dir.split('/').filter(Boolean);
+          for (let i = 0; i < parts.length; i++) {
+            const key = parts.slice(0, i + 1).join('/');
+            if (made.has(key)) continue;
+            made.add(key);
+            try {
+              await fileService.createFolder(deviceId, drive.id, joinPath([...segments, ...parts.slice(0, i)]), parts[i]);
+            } catch (err) {
+              if (errorCode(err) !== 'ALREADY_EXISTS') throw err;
+            }
+          }
+        }
+      } catch (err) {
+        setStatus({ tone: 'error', text: errorMessage(err, 'Could not create the folders to upload into') });
+        return;
+      }
+      if (made.size > 0) load(drive, segments);
+
+      for (const [dir, files] of groups) {
+        const parts = [...segments, ...dir.split('/').filter(Boolean)];
+        uploadManager.add(files, {
+          deviceId,
+          deviceName,
+          root: drive.id,
+          path: joinPath(parts),
+          label: [drive.name, ...parts].join(' › '),
+        });
+      }
+      // The upload panel shows progress; this just confirms (and fades)
+      setStatus({ tone: 'success', text: `Uploading ${picked.length} file${picked.length > 1 ? 's' : ''} to ${segments[segments.length - 1] || drive.name}` });
+    },
+    [drive, segments, deviceId, deviceName, load]
+  );
+
+  const chooseUploads = async (kind: PickKind) => {
+    setUploadMenu(false);
+    try {
+      await startUploads(await pickUploads(kind));
+    } catch (err: any) {
+      setStatus({ tone: 'error', text: err?.message || 'Could not open the file picker' });
+    }
+  };
+
+  // Refresh the open folder when an upload into it finishes
+  const location = useRef({ drive, segments, load });
+  location.current = { drive, segments, load };
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = uploadManager.onCompleted((item) => {
+      const { drive: open, segments: here, load: reload } = location.current;
+      if (!open || item.deviceId !== deviceId || item.root !== open.id || item.path !== joinPath(here)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => reload(open, here), 400); // several finishing together: one refresh
+    });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [deviceId]);
+
+  // Drag & drop files or folders onto the page (web)
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !drive || typeof document === 'undefined') return undefined;
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types || []).includes('Files');
+    const enter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth++;
+      setDragging(true);
+    };
+    const over = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+    };
+    const leave = () => {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragging(false);
+    };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDragging(false);
+      if (e.dataTransfer) filesFromDrop(e.dataTransfer).then(startUploads);
+    };
+    document.addEventListener('dragenter', enter);
+    document.addEventListener('dragover', over);
+    document.addEventListener('dragleave', leave);
+    document.addEventListener('drop', drop);
+    return () => {
+      document.removeEventListener('dragenter', enter);
+      document.removeEventListener('dragover', over);
+      document.removeEventListener('dragleave', leave);
+      document.removeEventListener('drop', drop);
+    };
+  }, [drive, startUploads]);
 
   const openManageShares = useCallback(
     () => navigation.navigate('ManageShares', { deviceId, deviceName }),
@@ -699,6 +817,14 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
             {loading ? '' : summary}
           </Text>
           <ToolbarButton
+            icon="cloud-upload-outline"
+            label="Upload"
+            compact={windowWidth < 640}
+            onPress={() => setUploadMenu(true)}
+            disabled={drive.status === 'detached'}
+            testID="upload-button"
+          />
+          <ToolbarButton
             icon="add-circle-outline"
             label="New folder"
             compact={windowWidth < 640}
@@ -738,6 +864,43 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       )}
       {renderBody()}
       {transferOverlay}
+      <Modal visible={uploadMenu} transparent animationType={MODAL_ANIMATION} onRequestClose={() => setUploadMenu(false)}>
+        <Pressable style={styles.menuOverlay} onPress={() => setUploadMenu(false)}>
+          <View style={styles.menu} testID="upload-menu">
+            <Text style={styles.menuTitle} numberOfLines={1}>
+              Upload to {segments[segments.length - 1] || drive?.name}
+            </Text>
+            {(
+              [
+                { kind: 'files', icon: 'document-outline', label: 'Files', show: true },
+                { kind: 'folder', icon: 'folder-outline', label: 'Folder', show: canPickFolders },
+                { kind: 'media', icon: 'images-outline', label: 'Photos & videos', show: true },
+              ] as const
+            )
+              .filter((option) => option.show)
+              .map((option) => (
+                <Pressable
+                  key={option.kind}
+                  style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                  onPress={() => chooseUploads(option.kind)}
+                  testID={`upload-pick-${option.kind}`}
+                >
+                  <Ionicons name={option.icon} size={20} color={colors.text} />
+                  <Text style={styles.menuText}>{option.label}</Text>
+                </Pressable>
+              ))}
+            {Platform.OS === 'web' && <Text style={styles.menuHint}>Tip: drag files or folders onto the page.</Text>}
+          </View>
+        </Pressable>
+      </Modal>
+      {dragging && (
+        <View style={styles.dropOverlay} pointerEvents="none" testID="drop-overlay">
+          <View style={styles.dropCard}>
+            <Ionicons name="cloud-upload-outline" size={40} color={colors.primary} />
+            <Text style={styles.dropText}>Drop to upload to {segments[segments.length - 1] || drive?.name}</Text>
+          </View>
+        </View>
+      )}
       <PasswordModal
         visible={!!storageLock}
         fileName={storageLock?.name || ''}
@@ -920,6 +1083,73 @@ const styles = StyleSheet.create({
   },
   sectionTitleInline: {
     marginBottom: 0,
+  },
+  menuOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(17, 24, 39, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: spacing.xl,
+  },
+  menu: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    paddingVertical: spacing.sm,
+  },
+  menuTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.text,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  },
+  menuItemPressed: {
+    backgroundColor: colors.surfaceMuted,
+  },
+  menuText: {
+    fontSize: 15,
+    color: colors.text,
+  },
+  menuHint: {
+    fontSize: 12,
+    color: colors.textFaint,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  dropOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(37, 99, 235, 0.08)',
+    borderWidth: 2,
+    borderColor: colors.primary,
+    borderStyle: 'dashed',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  dropCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: spacing.xl,
+    alignItems: 'center',
+    gap: spacing.sm,
+    ...shadow,
+  },
+  dropText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text,
   },
   driveDetached: {
     opacity: 0.6,

@@ -1,0 +1,247 @@
+/**
+ * Uploads: the upload manager (chunks, resume, pause, cancel, retries), the
+ * floating progress panel, the Uploads screen, and the file browser's Upload menu.
+ */
+
+import React from 'react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system';
+import { uploadService, UploadSession, UploadSummary } from '../../src/services/upload.service';
+import { fileService } from '../../src/services/file.service';
+import { resetUploadsForTests, uploadManager, UploadItem } from '../../src/state/uploads';
+import { resetPreferencesForTests } from '../../src/state/preferences';
+import { UploadPanel } from '../../src/components/UploadPanel';
+import UploadsScreen from '../../src/screens/UploadsScreen';
+import FileBrowserScreen from '../../src/screens/FileBrowserScreen';
+import * as picker from '../../src/utils/pickUploads';
+
+const CHUNK = 4;
+const dest = { deviceId: 'd1', deviceName: 'Office PC', root: 'r1', path: 'Photos', label: 'Data › Photos' };
+
+function summary(extra: Partial<UploadSummary> = {}): UploadSummary {
+  return {
+    id: 'up-1', deviceId: 'd1', deviceName: 'Office PC', root: 'r1', path: 'Photos', name: 'a.bin', size: 10,
+    chunkSize: CHUNK, receivedBytes: 0, status: 'active', finalName: null, error: null,
+    createdAt: '2026-12-24T10:00:00Z', updatedAt: '2026-12-24T10:00:00Z', completedAt: null, ...extra,
+  };
+}
+
+const session = (received: number[] = [], extra: Partial<UploadSummary> = {}): UploadSession => ({
+  upload: summary(extra),
+  chunkSize: CHUNK,
+  received,
+});
+
+const file = (name = 'a.bin', size = 10) => ({ name, size, source: { kind: 'uri' as const, uri: `file:///${name}` } });
+const item = (key: string) => uploadManager.list().find((i) => i.key === key) as UploadItem;
+const only = () => uploadManager.list()[0];
+
+beforeEach(() => {
+  jest.restoreAllMocks();
+  resetUploadsForTests();
+  (FileSystem.readAsStringAsync as jest.Mock).mockImplementation(async (_uri: string, opts: any) => 'x'.repeat(Math.ceil((opts.length * 4) / 3)));
+});
+
+describe('upload manager', () => {
+  it('sends every chunk (as base64 on phones) and completes', async () => {
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session());
+    const send = jest.spyOn(uploadService, 'sendChunk').mockResolvedValue({ receivedBytes: 0 });
+    const complete = jest.spyOn(uploadService, 'complete').mockResolvedValue(summary({ status: 'completed', finalName: 'a.bin' }));
+    const done = jest.fn();
+    uploadManager.onCompleted(done);
+
+    uploadManager.add([file()], dest);
+    await waitFor(() => expect(only().status).toBe('completed'));
+
+    expect(uploadService.start).toHaveBeenCalledWith('d1', 'r1', 'Photos', 'a.bin', 10);
+    expect(send.mock.calls.map((c) => c[2]).sort()).toEqual([0, 1, 2]); // 10 bytes in 4-byte chunks
+    expect(send.mock.calls[0][3]).toMatchObject({ kind: 'base64' });
+    expect(FileSystem.readAsStringAsync).toHaveBeenCalledWith('file:///a.bin', expect.objectContaining({ position: 8, length: 2 }));
+    expect(complete).toHaveBeenCalledWith('d1', 'up-1');
+    expect(only().sent).toBe(10);
+    expect(done).toHaveBeenCalledWith(expect.objectContaining({ path: 'Photos', name: 'a.bin' }));
+  });
+
+  it('resumes by sending only the chunks the computer is missing', async () => {
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session());
+    let release: () => void = () => {};
+    const send = jest.spyOn(uploadService, 'sendChunk').mockImplementation(() => new Promise((r) => (release = () => r({ receivedBytes: 0 }))));
+    uploadManager.add([file()], dest);
+    const key = only().key;
+    await waitFor(() => expect(send).toHaveBeenCalled());
+
+    const pause = jest.spyOn(uploadService, 'pause').mockResolvedValue();
+    uploadManager.pause(key);
+    expect(item(key).status).toBe('paused');
+    expect(pause).toHaveBeenCalledWith('up-1');
+    release();
+
+    send.mockReset().mockResolvedValue({ receivedBytes: 0 });
+    jest.spyOn(uploadService, 'resume').mockResolvedValue(session([0, 2], { receivedBytes: 6 }));
+    jest.spyOn(uploadService, 'complete').mockResolvedValue(summary({ status: 'completed' }));
+    uploadManager.resume(key);
+    await waitFor(() => expect(item(key).status).toBe('completed'));
+    expect(uploadService.resume).toHaveBeenCalledWith('d1', 'up-1');
+    expect(send.mock.calls.map((c) => c[2])).toEqual([1]);
+  });
+
+  it('retries a network hiccup, then carries on', async () => {
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session([], { size: 3 }));
+    const send = jest
+      .spyOn(uploadService, 'sendChunk')
+      .mockRejectedValueOnce({ code: 'ERR_NETWORK' })
+      .mockResolvedValue({ receivedBytes: 3 });
+    jest.spyOn(uploadService, 'complete').mockResolvedValue(summary({ status: 'completed' }));
+    uploadManager.add([file('small.txt', 3)], dest);
+    await waitFor(() => expect(only().status).toBe('completed'), { timeout: 4000 });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops on errors that retrying can’t fix and shows why', async () => {
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session([], { size: 3 }));
+    jest.spyOn(uploadService, 'sendChunk').mockRejectedValue({
+      response: { status: 403, data: { code: 'STORAGE_LOCKED', error: 'Backup is locked. Enter its password to open it.' } },
+    });
+    const pause = jest.spyOn(uploadService, 'pause').mockResolvedValue();
+    uploadManager.add([file('small.txt', 3)], dest);
+    await waitFor(() => expect(only().status).toBe('failed'));
+    expect(only().error).toBe('Backup is locked. Enter its password to open it.');
+    expect(pause).toHaveBeenCalledWith('up-1', 'Backup is locked. Enter its password to open it.');
+  });
+
+  it('cancels, telling the server to throw the upload away', async () => {
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session());
+    jest.spyOn(uploadService, 'sendChunk').mockImplementation(() => new Promise(() => {}));
+    const cancel = jest.spyOn(uploadService, 'cancel').mockResolvedValue();
+    uploadManager.add([file()], dest);
+    await waitFor(() => expect(uploadService.sendChunk).toHaveBeenCalled());
+    uploadManager.cancel(only().key);
+    expect(only().status).toBe('cancelled');
+    expect(cancel).toHaveBeenCalledWith('up-1');
+  });
+
+  it('runs two files at a time and queues the rest', async () => {
+    jest.spyOn(uploadService, 'start').mockImplementation(() => new Promise(() => {}));
+    uploadManager.add([file('1'), file('2'), file('3')], dest);
+    await waitFor(() => expect(uploadService.start).toHaveBeenCalledTimes(2));
+    expect(uploadManager.list().map((i) => i.status)).toEqual(['uploading', 'uploading', 'queued']);
+  });
+
+  it('resumes an upload interrupted by a reload with the same file chosen again', async () => {
+    jest.spyOn(uploadService, 'resume').mockResolvedValue(session([0], { receivedBytes: 4 }));
+    const send = jest.spyOn(uploadService, 'sendChunk').mockResolvedValue({ receivedBytes: 10 });
+    jest.spyOn(uploadService, 'complete').mockResolvedValue(summary({ status: 'completed' }));
+    expect(() => uploadManager.resumeWithFile(summary({ status: 'paused', receivedBytes: 4 }), file('a.bin', 99))).toThrow(/same file/);
+    uploadManager.resumeWithFile(summary({ status: 'paused', receivedBytes: 4 }), file('a.bin', 10));
+    await waitFor(() => expect(only().status).toBe('completed'));
+    expect(send.mock.calls.map((c) => c[2]).sort()).toEqual([1, 2]);
+  });
+});
+
+describe('UploadPanel', () => {
+  it('shows progress and controls, and opens the history', async () => {
+    jest.spyOn(uploadService, 'start').mockImplementation(() => new Promise(() => {}));
+    const openHistory = jest.fn();
+    render(<UploadPanel onOpenHistory={openHistory} />);
+    expect(screen.queryByTestId('upload-panel')).toBeNull();
+
+    act(() => uploadManager.add([file('holiday.mp4', 2048)], dest));
+    expect(await screen.findByText(/Uploading 1 item/)).toBeTruthy();
+    expect(screen.getByTestId('upload-row-holiday.mp4')).toBeTruthy();
+    expect(screen.getByTestId('upload-pause-holiday.mp4')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('upload-history-button'));
+    expect(openHistory).toHaveBeenCalled();
+  });
+});
+
+describe('UploadsScreen', () => {
+  it('lists interrupted uploads (resume by choosing the file) and the history', async () => {
+    jest.spyOn(uploadService, 'history').mockResolvedValue([
+      summary({ id: 'u1', name: 'video.mp4', size: 10, status: 'paused', receivedBytes: 4 }),
+      summary({ id: 'u2', name: 'done.jpg', status: 'completed', finalName: 'done (1).jpg', completedAt: '2026-12-24T11:00:00Z' }),
+    ]);
+    jest.spyOn(picker, 'pickUploads').mockResolvedValue([file('video.mp4', 10)]);
+    const resume = jest.spyOn(uploadManager, 'resumeWithFile').mockReturnValue('k');
+    render(<UploadsScreen />);
+
+    expect(await screen.findByTestId('interrupted-video.mp4')).toBeTruthy();
+    expect(screen.getByText('done (1).jpg')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('resume-interrupted-video.mp4'));
+    await waitFor(() => expect(resume).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), expect.objectContaining({ name: 'video.mp4' })));
+  });
+
+  it('clears the history', async () => {
+    jest.spyOn(uploadService, 'history').mockResolvedValue([summary({ status: 'completed' })]);
+    const clear = jest.spyOn(uploadService, 'clearFinished').mockResolvedValue();
+    render(<UploadsScreen />);
+    fireEvent.press(await screen.findByTestId('clear-upload-history'));
+    await waitFor(() => expect(clear).toHaveBeenCalled());
+  });
+});
+
+describe('File browser: Upload', () => {
+  const navigation = { setOptions: jest.fn(), goBack: jest.fn(), navigate: jest.fn() };
+  const route = { params: { deviceId: 'd1', deviceName: 'Office PC', isPasswordProtected: false } };
+  const drive = { id: 'r1', name: 'Data', totalBytes: 1e12, freeBytes: 4e11 };
+
+  beforeEach(() => {
+    resetPreferencesForTests();
+    (AsyncStorage.getItem as jest.Mock).mockResolvedValue(null);
+    jest.spyOn(fileService, 'getDrives').mockResolvedValue([drive]);
+    jest.spyOn(fileService, 'list').mockResolvedValue({ path: '', truncated: false, entries: [] });
+  });
+
+  async function openDrive() {
+    render(<FileBrowserScreen navigation={navigation} route={route} />);
+    fireEvent.press(await screen.findByTestId('drive-button-r1'));
+    await screen.findByTestId('upload-button');
+  }
+
+  it('uploads chosen files to the open folder', async () => {
+    const add = jest.spyOn(uploadManager, 'add').mockImplementation(() => {});
+    jest.spyOn(picker, 'pickUploads').mockResolvedValue([file('a.jpg', 5), file('b.jpg', 6)]);
+    await openDrive();
+
+    fireEvent.press(screen.getByTestId('upload-button'));
+    expect(screen.getByTestId('upload-pick-media')).toBeTruthy(); // photos & videos
+    expect(screen.queryByTestId('upload-pick-folder')).toBeNull(); // folders: web only (Jest runs as a phone)
+    fireEvent.press(screen.getByTestId('upload-pick-files'));
+
+    await waitFor(() => expect(add).toHaveBeenCalledWith([expect.objectContaining({ name: 'a.jpg' }), expect.objectContaining({ name: 'b.jpg' })], {
+      deviceId: 'd1', deviceName: 'Office PC', root: 'r1', path: '', label: 'Data',
+    }));
+  });
+
+  it('recreates sub-folders for folder uploads, then uploads into them', async () => {
+    const add = jest.spyOn(uploadManager, 'add').mockImplementation(() => {});
+    const mkdir = jest.spyOn(fileService, 'createFolder').mockImplementation(async (_d, _r, _p, name) => {
+      if (name === 'Trip') throw { response: { status: 409, data: { code: 'ALREADY_EXISTS' } } }; // existing is fine
+      return { name };
+    });
+    jest.spyOn(picker, 'pickUploads').mockResolvedValue([
+      { ...file('top.jpg', 1), relativeDir: 'Trip' },
+      { ...file('day1.jpg', 1), relativeDir: 'Trip/Day 1' },
+    ]);
+    await openDrive();
+    fireEvent.press(screen.getByTestId('upload-button'));
+    fireEvent.press(screen.getByTestId('upload-pick-files'));
+
+    await waitFor(() => expect(add).toHaveBeenCalledTimes(2));
+    expect(mkdir.mock.calls.map((c) => [c[2], c[3]])).toEqual([['', 'Trip'], ['Trip', 'Day 1']]);
+    expect(add.mock.calls.map((c) => c[1].path).sort()).toEqual(['Trip', 'Trip/Day 1']);
+  });
+
+  it('refreshes the folder when an upload into it finishes', async () => {
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session([], { size: 1, path: '' }));
+    jest.spyOn(uploadService, 'sendChunk').mockResolvedValue({ receivedBytes: 1 });
+    jest.spyOn(uploadService, 'complete').mockResolvedValue(summary({ status: 'completed' }));
+    jest.spyOn(picker, 'pickUploads').mockResolvedValue([file('new.txt', 1)]);
+    await openDrive();
+    const listCalls = (fileService.list as jest.Mock).mock.calls.length;
+
+    fireEvent.press(screen.getByTestId('upload-button'));
+    fireEvent.press(screen.getByTestId('upload-pick-files'));
+    await waitFor(() => expect((fileService.list as jest.Mock).mock.calls.length).toBeGreaterThan(listCalls), { timeout: 4000 });
+  });
+});

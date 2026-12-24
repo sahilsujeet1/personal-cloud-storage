@@ -4,6 +4,7 @@
  * concurrent requests over the agent's WebSocket.
  *
  * - request(): one JSON reply
+ * - requestWithData(): one JSON reply for a request followed by a binary frame (upload chunks)
  * - openRead(): metadata + a Readable of file bytes, with flow control
  *   (pause/resume sent to the agent when the HTTP client is slow) and
  *   cancellation when the consumer goes away.
@@ -74,6 +75,11 @@ export class AgentConnection extends EventEmitter {
     return this.send<T>(randomUUID(), operation, timeoutMs);
   }
 
+  /** Sends the operation, then `data` as one binary frame with the same id (e.g. an upload chunk). */
+  requestWithData<T>(operation: Extract<RelayOperation, { op: 'uploadChunk' }>, data: Buffer, timeoutMs?: number): Promise<T> {
+    return this.send<T>(randomUUID(), operation, timeoutMs, data);
+  }
+
   async openRead(
     root: string,
     path: string,
@@ -114,7 +120,7 @@ export class AgentConnection extends EventEmitter {
     this.onClose();
   }
 
-  private send<T>(id: string, operation: RelayOperation, timeoutMs = this.timeoutMs): Promise<T> {
+  private send<T>(id: string, operation: RelayOperation, timeoutMs = this.timeoutMs, data?: Buffer): Promise<T> {
     if (!this.isOpen) {
       return Promise.reject(new RelayRequestError('DEVICE_OFFLINE', 'Device is offline'));
     }
@@ -135,6 +141,7 @@ export class AgentConnection extends EventEmitter {
 
       this.pending.set(id, { resolve: resolve as (d: unknown) => void, reject, timer });
       this.post({ t: 'req', id, ...operation } as ServerMessage);
+      if (data && this.isOpen) this.socket.send(Buffer.concat([Buffer.from(id, 'ascii'), data]));
     });
   }
 

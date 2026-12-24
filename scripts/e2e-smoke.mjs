@@ -4,7 +4,7 @@
  *   embedded Postgres → migrations → backend (NestJS) → PC agent (pairs via code)
  *   → user lists drives / folders and downloads a file through the relay
  *   → shared folders, file operations, share links, storage devices (fake disk),
- *     the server's own disks (built-in agent)
+ *     the server's own disks (built-in agent), chunked resumable uploads
  *
  * Usage (from repo root):  node scripts/e2e-smoke.mjs
  * Requires: npm install (backend devDependency embedded-postgres)
@@ -328,6 +328,7 @@ async function main() {
     ['share a link to it', api('POST', '/v1/shares', { token, body: { deviceId, items: [{ root: diskRoot, path: 'photo.jpg', name: 'photo.jpg', type: 'file' }], access: 'anyone' } })],
     ['stop sharing it via Manage', api('DELETE', `/v1/devices/${deviceId}/shared-folders/${diskRoot}`, { token })],
     ['remove it', api('DELETE', `/v1/storage/${storageId}`, { token })],
+    ['upload to it', api('POST', `/v1/devices/${deviceId}/uploads`, { token, body: { root: diskRoot, path: '', name: 'x.bin', size: 1 } })],
   ];
   for (const [label, request] of bypasses) {
     const res = await request;
@@ -381,6 +382,55 @@ async function main() {
   assert(strangerStorage.host === null && !strangerStorage.available.some((v) => v.deviceId === hostId), "other accounts don't get the server's disks");
   assert((await api('GET', `/v1/devices/${hostId}/drives`, { token: stranger.token })).status === 403, "other accounts can't open the server's computer");
   ok("Server storage: the server's own disks offered to its owner without pairing, registered and browsed; hidden from other accounts");
+
+  // Uploads: chunked, out of order, paused, resumed (last chunk as base64 like phones send), byte-identical; cancel cleans up
+  assert((await api('POST', `/v1/devices/${deviceId}/files/mkdir`, { token, body: { root, path: '', name: 'Uploads' } })).status === 201, 'mkdir Uploads');
+  const putChunk = async (uploadId, index, body, headers = {}) => {
+    const res = await fetch(`${API}/v1/uploads/${uploadId}/chunks/${index}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream', ...headers },
+      body,
+    });
+    return { status: res.status, data: await res.json() };
+  };
+  const payload = randomBytes(9 * 1024 * 1024 + 4321);
+  const started = await api('POST', `/v1/devices/${deviceId}/uploads`, { token, body: { root, path: 'Uploads', name: 'movie.mkv', size: payload.length } });
+  assert(started.status === 201 && started.data.received.length === 0, `start upload → ${started.status} ${JSON.stringify(started.data)}`);
+  const { chunkSize } = started.data;
+  const uploadId = started.data.upload.id;
+  const chunkAt = (i) => payload.subarray(i * chunkSize, (i + 1) * chunkSize);
+  assert(Math.ceil(payload.length / chunkSize) === 3, 'three chunks');
+  assert((await putChunk(uploadId, 2, chunkAt(2))).status === 200, 'chunk 2');
+  const first = await putChunk(uploadId, 0, chunkAt(0));
+  assert(first.status === 200 && first.data.receivedBytes === chunkSize + chunkAt(2).length, `chunk 0 → ${JSON.stringify(first.data)}`);
+  const midway = await api('GET', `/v1/devices/${deviceId}/files?root=${root}&path=Uploads`, { token });
+  assert(midway.data.entries.length === 0, 'an upload in progress is not listed');
+  assert((await api('POST', `/v1/uploads/${uploadId}/pause`, { token, body: {} })).data.status === 'paused', 'pause');
+  const straggler = await putChunk(uploadId, 1, chunkAt(1));
+  assert(straggler.status === 409 && straggler.data.code === 'UPLOAD_PAUSED', `chunk while paused → ${straggler.status}`);
+  const resumed = await api('POST', `/v1/uploads/${uploadId}/resume`, { token, body: {} });
+  assert(resumed.status === 200 && JSON.stringify(resumed.data.received) === '[0,2]' && resumed.data.upload.status === 'active', `resume → ${JSON.stringify(resumed.data)}`);
+  const asText = await putChunk(uploadId, 1, chunkAt(1).toString('base64'), { 'Content-Type': 'text/plain', 'X-Chunk-Encoding': 'base64' });
+  assert(asText.status === 200 && asText.data.receivedBytes === payload.length, `base64 chunk → ${asText.status} ${JSON.stringify(asText.data)}`);
+  const finished = await api('POST', `/v1/uploads/${uploadId}/complete`, { token, body: {} });
+  assert(finished.status === 200 && finished.data.status === 'completed' && finished.data.finalName === 'movie.mkv', `complete → ${JSON.stringify(finished.data)}`);
+  assert(sha(fs.readFileSync(path.join(share, 'Uploads', 'movie.mkv'))) === sha(payload), 'uploaded file is byte-identical');
+
+  const again = await api('POST', `/v1/devices/${deviceId}/uploads`, { token, body: { root, path: 'Uploads', name: 'movie.mkv', size: 5 } });
+  assert((await putChunk(again.data.upload.id, 0, Buffer.from('hello'))).status === 200, 'small upload chunk');
+  assert((await api('POST', `/v1/uploads/${again.data.upload.id}/complete`, { token, body: {} })).data.finalName === 'movie (1).mkv', 'never overwrites');
+
+  const dropped = await api('POST', `/v1/devices/${deviceId}/uploads`, { token, body: { root, path: 'Uploads', name: 'unwanted.bin', size: chunkSize + 1 } });
+  await putChunk(dropped.data.upload.id, 0, randomBytes(chunkSize));
+  assert((await api('DELETE', `/v1/uploads/${dropped.data.upload.id}`, { token })).data.status === 'cancelled', 'cancel');
+  assert(JSON.stringify(fs.readdirSync(path.join(share, 'Uploads')).sort()) === '["movie (1).mkv","movie.mkv"]', `cancel removed temp files: ${fs.readdirSync(path.join(share, 'Uploads'))}`);
+
+  const history = await api('GET', '/v1/uploads', { token });
+  assert(history.data.length === 3 && history.data.some((u) => u.id === uploadId && u.status === 'completed' && u.deviceName === 'E2E PC'), 'upload history');
+  assert((await api('GET', '/v1/uploads', { token: stranger.token })).data.length === 0, "others don't see my uploads");
+  assert((await api('POST', `/v1/uploads/${uploadId}/resume`, { token: stranger.token, body: {} })).status === 404, "others can't touch my uploads");
+  assert((await api('DELETE', '/v1/uploads', { token })).data.removed === 3, 'clear finished');
+  ok('Uploads: 3 chunks out of order, pause blocks stragglers, resume reports missing parts, base64 chunk, byte-identical, no overwrite, cancel cleans up, history');
 
   // Security
   const escape = await api('GET', `/v1/devices/${deviceId}/files/content?root=${root}&path=../outside-secret.txt`, { token });
