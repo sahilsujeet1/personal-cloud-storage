@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { fileService, Drive, Entry, joinPath, PropertiesResult } from '../services/file.service';
+import { fileService, Drive, Entry, joinPath, PropertiesResult, PREVIEW_TILE, withPreview } from '../services/file.service';
 import { deviceService } from '../services/device.service';
 import { storageService } from '../services/storage.service';
 import { storageIcon } from '../components/StorageCard';
@@ -236,7 +236,8 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       .then((byPath) => {
         if (cancelled) return;
         const byName: Record<string, string> = {};
-        for (const [path, url] of Object.entries(byPath)) byName[path.slice(prefix.length)] = url;
+        // Small previews, not the originals (a folder of photos would otherwise download every full file)
+        for (const [path, url] of Object.entries(byPath)) byName[path.slice(prefix.length)] = withPreview(url, PREVIEW_TILE);
         setThumbnails(byName);
       })
       .catch(() => {});

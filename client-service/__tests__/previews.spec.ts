@@ -1,0 +1,66 @@
+/**
+ * Previews: small JPEGs of photos (HEIC converted), cached, safe.
+ */
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import sharp from 'sharp';
+import { Previews } from '../src/relay/previews';
+import { ShareResolver, shareId } from '../src/relay/shares';
+
+const read = async (stream: NodeJS.ReadableStream) => {
+  const chunks: Buffer[] = [];
+  for await (const c of stream) chunks.push(c as Buffer);
+  return Buffer.concat(chunks);
+};
+
+describe('Previews', () => {
+  let dir: string;
+  let cacheDir: string;
+  let previews: Previews;
+  let root: string;
+
+  beforeAll(async () => {
+    dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pcs-prev-')));
+    cacheDir = path.join(dir, '.cache');
+    fs.mkdirSync(path.join(dir, 'share'));
+    await sharp({ create: { width: 3000, height: 2000, channels: 3, background: '#3366cc' } }).jpeg().toFile(path.join(dir, 'share', 'big.jpg'));
+    fs.copyFileSync(path.join(__dirname, 'fixtures', 'sample.heic'), path.join(dir, 'share', 'iphone.HEIC'));
+    fs.writeFileSync(path.join(dir, 'share', 'notes.txt'), 'hi');
+    fs.writeFileSync(path.join(dir, 'secret.jpg'), 'x');
+    const shares = new ShareResolver({ sharePaths: [path.join(dir, 'share')] });
+    root = shareId(path.join(dir, 'share'));
+    previews = new Previews(shares, { cacheDir });
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('makes a small JPEG that fits the requested size, and caches it', async () => {
+    const { meta, stream } = await previews.preview(root, 'big.jpg', 320);
+    const data = await read(stream);
+    const info = await sharp(data).metadata();
+    expect([info.format, info.width, info.height]).toEqual(['jpeg', 320, 213]);
+    expect(meta).toMatchObject({ name: 'big.jpg', totalSize: data.length, start: 0, end: data.length - 1 });
+    // cached in the background (not delaying the response)
+    const cachedFiles = () => (fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).filter((n) => n.endsWith('.jpg')) : []);
+    for (let i = 0; i < 50 && cachedFiles().length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(cachedFiles()).toHaveLength(1);
+
+    const again = await read((await previews.preview(root, 'big.jpg', 320)).stream);
+    expect(again.equals(data)).toBe(true);
+  });
+
+  it('converts iPhone HEIC photos so every browser can show them', async () => {
+    const { meta, stream } = await previews.preview(root, 'iphone.HEIC', 1600);
+    const info = await sharp(await read(stream)).metadata();
+    expect(info.format).toBe('jpeg');
+    expect(info.width).toBeGreaterThan(0);
+    expect(meta.name).toBe('iphone.jpg');
+  });
+
+  it('refuses other sizes, other file types, and paths outside the share', async () => {
+    await expect(previews.preview(root, 'big.jpg', 999)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(previews.preview(root, 'notes.txt', 320)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(previews.preview(root, '../secret.jpg', 320)).rejects.toMatchObject({ code: 'FORBIDDEN_PATH' });
+  });
+});

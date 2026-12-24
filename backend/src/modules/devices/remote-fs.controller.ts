@@ -345,7 +345,7 @@ export class RemoteFsController {
     deviceId: string,
     unlockToken: string | undefined,
     storageUnlock: string | undefined,
-    operation: Exclude<Extract<RelayOperation, { root: string }>, { op: 'read' | 'list' }>
+    operation: Exclude<Extract<RelayOperation, { root: string }>, { op: 'read' | 'list' | 'preview' }>
   ): Promise<T> {
     try {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);

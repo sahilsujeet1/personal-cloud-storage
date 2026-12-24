@@ -3,7 +3,7 @@ import { ActivityIndicator, Animated, Platform, Pressable, StatusBar, StyleSheet
 import { Ionicons } from '@expo/vector-icons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fileService } from '../services/file.service';
+import { fileService, PREVIEW_VIEWER, withPreview } from '../services/file.service';
 import { sharingService } from '../services/sharing.service';
 import { errorCode, errorMessage } from '../services/api';
 import { fileKind, FileKind } from '../utils/fileKind';
@@ -31,6 +31,7 @@ const ZOOMABLE: FileKind[] = ['image', 'text', 'docx'];
 const ZOOM_STEP = 1.25;
 const SWIPE_DISTANCE = 80;
 const SWIPE_VELOCITY = 600;
+const NEIGHBOUR_PRELOAD_DELAY_MS = 1200;
 
 /**
  * Full-screen viewer for any file, with previous/next navigation
@@ -96,18 +97,30 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
     load();
   }, [load, swipeX]);
 
-  // Pre-load neighbours so moving to the next/previous file is instant
+  // Pre-load the neighbouring photos' previews (not originals, and not videos), after a
+  // moment so the current file gets the connection first
   useEffect(() => {
-    for (const neighbour of [files[index - 1], files[index + 1]]) {
-      if (!neighbour) continue;
-      const neighbourPath = folder ? `${folder}/${neighbour.name}` : neighbour.name;
-      resolveUrl(neighbour, neighbourPath)
-        .then((neighbourUrl) => {
-          if (fileKind(neighbour.name) === 'image') prefetchImage(neighbourUrl);
-        })
-        .catch(() => {});
-    }
+    const timer = setTimeout(() => {
+      for (const neighbour of [files[index + 1], files[index - 1]]) {
+        if (!neighbour || fileKind(neighbour.name) !== 'image') continue;
+        const neighbourPath = folder ? `${folder}/${neighbour.name}` : neighbour.name;
+        resolveUrl(neighbour, neighbourPath)
+          .then((neighbourUrl) => prefetchImage(withPreview(neighbourUrl, PREVIEW_VIEWER)))
+          .catch(() => {});
+      }
+    }, NEIGHBOUR_PRELOAD_DELAY_MS);
+    return () => clearTimeout(timer);
   }, [index, files, folder, resolveUrl]);
+
+  // Photos: a preview first (fast); the original once zoomed in. HEIC stays a preview
+  // (only Safari can show the original).
+  const isHeic = /\.(heic|heif)$/i.test(file.name);
+  const [wantOriginal, setWantOriginal] = useState(false);
+  useEffect(() => setWantOriginal(false), [index]);
+  useEffect(() => {
+    if (zoom > 1.01 && !isHeic) setWantOriginal(true);
+  }, [zoom, isHeic]);
+  const imageUrl = url && (wantOriginal ? url : withPreview(url, PREVIEW_VIEWER));
 
   const goTo = useCallback(
     (next: number) => {
@@ -224,7 +237,7 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
       case 'audio':
         return <MediaPlayer key={path} url={url} kind={kind} onError={handlePreviewError} />;
       case 'image':
-        return <ZoomableImage key={path} url={url} zoom={zoom} onZoomChange={setZoom} onError={handlePreviewError} />;
+        return <ZoomableImage key={path} url={imageUrl || url} zoom={zoom} onZoomChange={setZoom} onError={handlePreviewError} />;
       case 'text':
         return <TextViewer key={path} url={url} zoom={zoom} onError={handlePreviewError} />;
       case 'pdf':
@@ -423,7 +436,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   navButton: {
-    position: 'absolute',
+    // Centred on the window (on web the stage can grow with tall content)
+    position: Platform.OS === 'web' ? ('fixed' as any) : 'absolute',
     top: '50%',
     marginTop: -26,
     width: 52,
