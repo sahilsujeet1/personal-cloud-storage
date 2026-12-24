@@ -24,6 +24,7 @@ import { pairDevice } from './pairing';
 import { FsHandler } from './relay/fs-handler';
 import { FileOps } from './relay/file-ops';
 import { Uploads } from './relay/uploads';
+import { Previews } from './relay/previews';
 import { RelayAgent } from './relay/relay-agent';
 import { ShareResolver } from './relay/shares';
 import { VolumeMonitor } from './relay/volumes';
@@ -90,7 +91,7 @@ async function main(): Promise<void> {
 
   const readOnly = process.env.PCS_READ_ONLY === 'true';
   if (readOnly) console.log('Read-only mode: copy, move, rename, delete and new folder are turned off.');
-  const agent = new RelayAgent(RELAY_URL, config.deviceToken!, new FsHandler(shares), new FileOps(shares, { readOnly }), new Uploads(shares, { readOnly }));
+  const agent = new RelayAgent(RELAY_URL, config.deviceToken!, new FsHandler(shares), new FileOps(shares, { readOnly }), new Uploads(shares, { readOnly }), new Previews(shares));
 
   agent.on('connected', () => console.log('🔗 Connected to relay — drives are reachable online'));
   agent.on('disconnected', () => console.log('🔌 Relay connection lost — reconnecting…'));
