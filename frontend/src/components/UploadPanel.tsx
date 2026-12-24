@@ -114,6 +114,9 @@ export const UploadPanel: React.FC<{ onOpenHistory: () => void }> = ({ onOpenHis
                 {formatFileSize(speed)}/s · {formatDuration((total - sent) / speed)}
               </Text>
             )}
+            {active.length > 0 && Platform.OS === 'web' && (
+              <Text style={styles.subtitle}>Keep this page open until uploads finish</Text>
+            )}
           </Pressable>
           <Pressable onPress={onOpenHistory} hitSlop={8} accessibilityLabel="Upload history" testID="upload-history-button">
             <Ionicons name="time-outline" size={20} color={colors.textMuted} />

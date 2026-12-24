@@ -53,7 +53,9 @@ class UploadService {
       'Content-Type': body.kind === 'binary' ? 'application/octet-stream' : 'text/plain',
     };
     if (body.kind === 'base64') headers['X-Chunk-Encoding'] = 'base64';
-    const response = await api.put<{ receivedBytes: number }>(`/v1/uploads/${uploadId}/chunks/${index}`, body.data, {
+    // Same URL for every chunk of an upload: the browser's CORS preflight is cached after the first
+    headers['X-Chunk-Index'] = String(index);
+    const response = await api.put<{ receivedBytes: number }>(`/v1/uploads/${uploadId}/chunks`, body.data, {
       headers,
       signal: options.signal,
       timeout: 0, // big chunks on slow links

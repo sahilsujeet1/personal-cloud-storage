@@ -2,7 +2,9 @@
  * Uploads Controller
  *
  * - POST   /api/v1/devices/:deviceId/uploads    start {root, path, name, size} → {upload, chunkSize, received}
- * - PUT    /api/v1/uploads/:id/chunks/:index    raw chunk bytes (or base64 text with X-Chunk-Encoding: base64)
+ * - PUT    /api/v1/uploads/:id/chunks           raw chunk bytes, index in X-Chunk-Index (one URL per upload:
+ *                                                one CORS preflight); base64 text with X-Chunk-Encoding: base64
+ * - PUT    /api/v1/uploads/:id/chunks/:index    same, index in the URL
  * - POST   /api/v1/uploads/:id/resume           → {upload, chunkSize, received}
  * - POST   /api/v1/uploads/:id/pause            {error?}
  * - POST   /api/v1/uploads/:id/complete         → upload (finalName = name on the PC)
@@ -67,6 +69,18 @@ export class UploadsController {
     return handle(() => this.uploads.create(req.user.userId, deviceId, body, { device, storage }));
   }
 
+  @Put('uploads/:id/chunks')
+  chunkByHeader(
+    @Req() req: ExpressRequest & { user: { userId: string } },
+    @Param('id') id: string,
+    @Headers('x-chunk-index') index?: string,
+    @Headers('x-chunk-encoding') encoding?: string,
+    @Headers('x-device-unlock') device?: string,
+    @Headers('x-storage-unlock') storage?: string
+  ) {
+    return this.chunk(req, id, index ?? '', encoding, device, storage);
+  }
+
   @Put('uploads/:id/chunks/:index')
   chunk(
     @Req() req: ExpressRequest & { user: { userId: string } },
@@ -77,6 +91,7 @@ export class UploadsController {
     @Headers('x-storage-unlock') storage?: string
   ) {
     return handle(async () => {
+      if (!/^\d+$/.test(index)) throw new UploadError('BAD_REQUEST', 'Missing or invalid chunk index');
       const raw = req.body;
       if (!Buffer.isBuffer(raw)) throw new UploadError('BAD_REQUEST', 'Send the chunk as the request body');
       // Phones send base64 text (React Native can't send binary bodies reliably)

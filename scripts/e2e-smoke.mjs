@@ -398,9 +398,11 @@ async function main() {
   // Uploads: chunked, out of order, paused, resumed (last chunk as base64 like phones send), byte-identical; cancel cleans up
   assert((await api('POST', `/v1/devices/${deviceId}/files/mkdir`, { token, body: { root, path: '', name: 'Uploads' } })).status === 201, 'mkdir Uploads');
   const putChunk = async (uploadId, index, body, headers = {}) => {
-    const res = await fetch(`${API}/v1/uploads/${uploadId}/chunks/${index}`, {
+    // index in a header (one URL per upload, like the app); chunk 2 uses the /chunks/:index form
+    const url = index === 2 ? `${API}/v1/uploads/${uploadId}/chunks/2` : `${API}/v1/uploads/${uploadId}/chunks`;
+    const res = await fetch(url, {
       method: 'PUT',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream', ...headers },
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream', 'X-Chunk-Index': String(index), ...headers },
       body,
     });
     return { status: res.status, data: await res.json() };

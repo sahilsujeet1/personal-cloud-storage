@@ -27,8 +27,10 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.enableShutdownHooks();
 
-  // Upload chunks arrive as the raw request body (up to 4 MiB, or base64 text from phones)
-  app.use('/api/v1/uploads/:id/chunks/:index', raw({ type: () => true, limit: '8mb' }));
+  // Upload chunks arrive as the raw request body (up to 4 MiB, or base64 text from phones).
+  // /chunks with an X-Chunk-Index header keeps one URL per upload, so browsers send one CORS
+  // preflight per upload instead of one per chunk; /chunks/:index still works.
+  app.use(['/api/v1/uploads/:id/chunks', '/api/v1/uploads/:id/chunks/:index'], raw({ type: () => true, limit: '8mb' }));
 
   // Enable validation on all routes
   app.useGlobalPipes(
@@ -48,7 +50,7 @@ async function bootstrap() {
     origin: corsOrigin,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'X-Device-Unlock', 'X-Storage-Unlock', 'X-Chunk-Encoding'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'X-Device-Unlock', 'X-Storage-Unlock', 'X-Chunk-Encoding', 'X-Chunk-Index'],
     exposedHeaders: ['Content-Length', 'Content-Range', 'Content-Disposition', 'Accept-Ranges'],
     maxAge: 3600, // 1 hour pre-flight cache
   });
