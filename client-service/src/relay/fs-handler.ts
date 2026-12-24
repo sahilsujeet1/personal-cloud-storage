@@ -29,7 +29,7 @@ const SEARCH_DEFAULT_LIMIT = 200;
 const SEARCH_MAX_LIMIT = 500;
 const SEARCH_MAX_FOLDERS = 50_000;
 const SEARCH_DEADLINE_MS = 10_000;
-const READ_CHUNK_BYTES = 256 * 1024;
+const READ_CHUNK_BYTES = 1024 * 1024; // fewer relay frames per stream (video over slow links)
 
 export class FsHandler {
   constructor(private readonly shares: ShareResolver) {}
