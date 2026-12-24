@@ -15,6 +15,7 @@ import SharedViewScreen from './screens/SharedViewScreen';
 import SharedLinksScreen from './screens/SharedLinksScreen';
 import UploadsScreen from './screens/UploadsScreen';
 import { UploadPanel } from './components/UploadPanel';
+import { HeaderActions } from './components/HeaderActions';
 import { takePendingShare } from './state/pendingShare';
 import { colors } from './theme';
 
@@ -126,7 +127,12 @@ const App: React.FC = () => {
                   <Stack.Screen name="FileViewer" component={FileViewerScreen} options={{ headerShown: false }} />
                 </Stack.Group>
               ) : (
-                <Stack.Group>
+                <Stack.Group
+                  screenOptions={({ navigation, route }) => ({
+                    // Uploads, Shared, Sign out on every screen (a dropdown on phones)
+                    headerRight: () => <HeaderActions navigation={navigation} routeName={route.name} />,
+                  })}
+                >
                   <Stack.Screen name="DeviceList" component={DeviceListScreen} options={{ title: 'PCS' }} />
                   <Stack.Screen name="FileBrowser" component={FileBrowserScreen} options={{ title: 'Files' }} />
                   <Stack.Screen name="FileViewer" component={FileViewerScreen} options={{ headerShown: false }} />

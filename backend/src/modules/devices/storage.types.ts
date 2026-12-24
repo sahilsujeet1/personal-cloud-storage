@@ -44,6 +44,7 @@ export interface StorageOverview {
   available: AvailableVolume[];
   outdatedDevices: { id: string; name: string }[]; // agents too old to detect disks
   host: { deviceId: string; name: string; online: boolean } | null; // this server's computer, for its owner
+  hostRemoved: { name: string } | null; // the owner removed it: Add device offers it again
 }
 
 export interface RegisterStorageInput {
