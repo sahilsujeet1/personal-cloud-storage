@@ -66,6 +66,10 @@ const DeviceListScreen: React.FC = () => {
     navigation.setOptions?.({
       headerRight: () => (
         <View style={styles.headerActions}>
+          <Pressable onPress={() => navigation.navigate('Uploads')} style={styles.headerAction} testID="uploads-button" hitSlop={8}>
+            <Ionicons name="cloud-upload-outline" size={20} color={colors.primary} />
+            <Text style={[styles.headerActionText, { color: colors.primary }]}>Uploads</Text>
+          </Pressable>
           <Pressable onPress={() => navigation.navigate('SharedLinks')} style={styles.headerAction} testID="shared-links-button" hitSlop={8}>
             <Ionicons name="share-social-outline" size={20} color={colors.primary} />
             <Text style={[styles.headerActionText, { color: colors.primary }]}>Shared</Text>

@@ -59,7 +59,7 @@ async function exists(p: string): Promise<boolean> {
 }
 
 /** "photo.jpg" → "photo (1).jpg", "Docs" → "Docs (1)", … until free. */
-async function uniqueTarget(dir: string, name: string, isDirectory: boolean): Promise<string> {
+export async function uniqueTarget(dir: string, name: string, isDirectory: boolean): Promise<string> {
   let candidate = path.join(dir, name);
   if (!(await exists(candidate))) return candidate;
   const ext = isDirectory ? '' : path.extname(name);

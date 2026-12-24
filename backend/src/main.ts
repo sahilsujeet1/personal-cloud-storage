@@ -6,6 +6,7 @@
 
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
+import { raw } from 'express';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { assertJwtSecretConfigured } from './modules/auth/tokens';
@@ -26,6 +27,9 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.enableShutdownHooks();
 
+  // Upload chunks arrive as the raw request body (up to 4 MiB, or base64 text from phones)
+  app.use('/api/v1/uploads/:id/chunks/:index', raw({ type: () => true, limit: '8mb' }));
+
   // Enable validation on all routes
   app.useGlobalPipes(
     new ValidationPipe({
@@ -44,7 +48,7 @@ async function bootstrap() {
     origin: corsOrigin,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'X-Device-Unlock', 'X-Storage-Unlock'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'X-Device-Unlock', 'X-Storage-Unlock', 'X-Chunk-Encoding'],
     exposedHeaders: ['Content-Length', 'Content-Range', 'Content-Disposition', 'Accept-Ranges'],
     maxAge: 3600, // 1 hour pre-flight cache
   });

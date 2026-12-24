@@ -13,6 +13,8 @@ import FileViewerScreen from './screens/FileViewerScreen';
 import ManageSharesScreen from './screens/ManageSharesScreen';
 import SharedViewScreen from './screens/SharedViewScreen';
 import SharedLinksScreen from './screens/SharedLinksScreen';
+import UploadsScreen from './screens/UploadsScreen';
+import { UploadPanel } from './components/UploadPanel';
 import { takePendingShare } from './state/pendingShare';
 import { colors } from './theme';
 
@@ -131,6 +133,7 @@ const App: React.FC = () => {
                   <Stack.Screen name="AddDevice" component={AddDeviceScreen} options={{ title: 'Add Device' }} />
                   <Stack.Screen name="ManageShares" component={ManageSharesScreen} options={{ title: 'Shared folders' }} />
                   <Stack.Screen name="SharedLinks" component={SharedLinksScreen} options={{ title: 'Shared links' }} />
+                  <Stack.Screen name="Uploads" component={UploadsScreen} options={{ title: 'Uploads' }} />
                   <Stack.Screen
                     name="SharedView"
                     component={SharedViewScreen}
@@ -141,6 +144,9 @@ const App: React.FC = () => {
               )}
             </Stack.Navigator>
           </NavigationContainer>
+        )}
+        {!isLoading && userToken != null && (
+          <UploadPanel onOpenHistory={() => navigationRef.isReady() && navigationRef.navigate('Uploads')} />
         )}
       </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -38,6 +38,19 @@ jest.mock('react-native-webview', () => {
 jest.mock('expo-file-system', () => ({
   cacheDirectory: 'file:///cache/',
   createDownloadResumable: jest.fn(),
+  EncodingType: { Base64: 'base64', UTF8: 'utf8' },
+  readAsStringAsync: jest.fn(() => Promise.resolve('')),
+  getInfoAsync: jest.fn(() => Promise.resolve({ exists: true, size: 0 })),
+}));
+
+jest.mock('expo-image-picker', () => ({
+  MediaTypeOptions: { All: 'All', Images: 'Images', Videos: 'Videos' },
+  requestMediaLibraryPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true })),
+  launchImageLibraryAsync: jest.fn(() => Promise.resolve({ canceled: true, assets: null })),
+}));
+
+jest.mock('expo-document-picker', () => ({
+  getDocumentAsync: jest.fn(() => Promise.resolve({ canceled: true, assets: null })),
 }));
 
 jest.mock('expo-sharing', () => ({

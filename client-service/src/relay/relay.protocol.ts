@@ -3,7 +3,9 @@
  * Keep in sync with backend/src/modules/relay/relay.protocol.ts.
  *
  * Text frames carry JSON control messages. Binary frames carry file bytes
- * and start with the 36-byte ASCII request id, followed by the payload.
+ * and start with the 36-byte ASCII request id, followed by the payload:
+ * agent → server for reads; server → agent for upload chunks (an
+ * `uploadChunk` request is followed by one binary frame with its id).
  *
  * Server → agent:  req | cancel | pause | resume
  * Agent → server:  res | end | err | event
@@ -51,7 +53,12 @@ export type RelayOperation =
   | { op: 'delete'; root: string; paths: string[] }
   | { op: 'copy'; root: string; paths: string[]; destRoot: string; destPath: string }
   | { op: 'move'; root: string; paths: string[]; destRoot: string; destPath: string }
-  | { op: 'stat'; root: string; paths: string[] };
+  | { op: 'stat'; root: string; paths: string[] }
+  // Uploads (chunked, resumable; see client-service/src/relay/uploads.ts)
+  | { op: 'uploadStart'; uploadId: string; root: string; path: string; name: string; size: number; chunkSize: number }
+  | { op: 'uploadChunk'; uploadId: string; root: string; path: string; index: number }
+  | { op: 'uploadComplete'; uploadId: string; root: string; path: string }
+  | { op: 'uploadCancel'; uploadId: string; root: string; path: string };
 
 export type ServerMessage =
   | ({ t: 'req'; id: string } & RelayOperation)
@@ -164,6 +171,12 @@ export interface ReadMeta {
   start: number;
   end: number; // inclusive; end < start for an empty file
   modifiedAt: string;
+}
+
+/** Chunks of an upload the agent has (sorted indexes) and their total size. */
+export interface UploadState {
+  received: number[];
+  receivedBytes: number;
 }
 
 /** Properties of selected items (folders measured recursively, bounded). */
