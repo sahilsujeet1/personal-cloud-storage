@@ -47,7 +47,8 @@ export class FileStreamController {
     @Res() res: Response,
     @Param('token') token: string,
     @Query('download') download?: string,
-    @Headers('range') rangeHeader?: string
+    @Headers('range') rangeHeader?: string,
+    @Query('preview') preview?: string
   ): Promise<void> {
     const claims = this.verify(token);
     validateFile(claims.root, claims.path);
@@ -86,6 +87,7 @@ export class FileStreamController {
       path: claims.path,
       rangeHeader,
       download: !!download,
+      preview: preview ? Number(preview) : undefined,
     });
   }
 

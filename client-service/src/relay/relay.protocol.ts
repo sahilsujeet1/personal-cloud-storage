@@ -41,6 +41,8 @@ export type RelayOperation =
   | { op: 'drives' }
   | { op: 'list'; root: string; path: string }
   | { op: 'read'; root: string; path: string; range?: ByteRange }
+  // JPEG preview of a photo (answered like `read`: res meta, binary chunks, end)
+  | { op: 'preview'; root: string; path: string; size: number }
   // Shared-folder management (owner only, enforced by the backend)
   | { op: 'detect' }
   | { op: 'localList'; path: string }
