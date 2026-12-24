@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { storageService, StorageOverview } from '../services/storage.service';
 
-const POLL_MS = 5_000;
+const POLL_MS = 15_000; // attached-disk checks: often enough to notice a new disk, light on the network
 const DISMISSED_KEY = 'pcs.dismissedVolumes';
 
 export interface OverviewState {
