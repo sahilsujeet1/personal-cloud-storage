@@ -221,6 +221,18 @@ export class ShareResolver {
     return { share, target };
   }
 
+  /** Mount points of registered disks a search from this share must not walk into. */
+  async foreignDiskMounts(share: Share): Promise<string[]> {
+    return (await this.list())
+      .filter((s) => s !== share && s.volumeKey && s.status === 'available' && !this.inside(s.path, share.path))
+      .map((s) => this.normalize(s.path));
+  }
+
+  /** Same comparison key the resolver uses for paths. */
+  pathKey(p: string): string {
+    return this.normalize(p);
+  }
+
   /** Shares with capacity information, as shown in the app. */
   async describe(): Promise<DriveInfo[]> {
     const shares = await this.list();

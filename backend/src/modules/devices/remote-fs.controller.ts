@@ -4,6 +4,7 @@
  *
  * - GET  /api/v1/devices/:deviceId/drives
  * - GET  /api/v1/devices/:deviceId/files?root=&path=          directory listing
+ * - GET  /api/v1/devices/:deviceId/files/search?root=&path=&q=  names containing every word, below path
  * - GET  /api/v1/devices/:deviceId/files/content?root=&path=  file bytes (Range supported)
  * - POST /api/v1/devices/:deviceId/files/link                 signed stream link
  * - POST /api/v1/devices/:deviceId/files/links                many signed links (thumbnails)
@@ -36,7 +37,7 @@ import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { signToken } from '../auth/tokens';
 import { RelayRegistry } from '../relay/relay.registry';
-import { DetectedLocation, DriveInfo, ListResult, LocalFolderListing, PropertiesResult, RelayOperation } from '../relay/relay.protocol';
+import { DetectedLocation, DriveInfo, ListResult, SearchResult, LocalFolderListing, PropertiesResult, RelayOperation } from '../relay/relay.protocol';
 import { DeviceService } from './device.service';
 import { toHttpException } from './device-errors';
 import { streamFile } from './file-stream';
@@ -47,6 +48,7 @@ const MAX_PATH_LENGTH = 4096;
 export const STREAM_LINK_EXPIRY_SECONDS = 4 * 60 * 60;
 
 const MAX_BATCH_LINKS = 500;
+const SEARCH_TIMEOUT_MS = 20_000; // the agent stops itself after 10 s
 const MAX_ITEMS_PER_OPERATION = 1000;
 // Copying/moving/deleting large folders can take a while on the PC
 const FILE_OPERATION_TIMEOUT_MS = 10 * 60 * 1000;
@@ -100,6 +102,29 @@ export class RemoteFsController {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
       await this.storage.assertRootAccess(req.user.userId, deviceId, [root], storageUnlock);
       return await this.relay.get(deviceId).request<ListResult>({ op: 'list', root, path });
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
+  @Get('files/search')
+  async search(
+    @Request() req: any,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Query('root') root: string,
+    @Query('path') path = '',
+    @Query('q') query = '',
+    @Headers('x-device-unlock') unlockToken?: string,
+    @Headers('x-storage-unlock') storageUnlock?: string
+  ): Promise<SearchResult> {
+    validateLocation(root, path);
+    if (typeof query !== 'string' || !query.trim() || query.length > 100) {
+      throw new BadRequestException({ error: 'Enter 1 to 100 characters to search for', code: 'BAD_REQUEST' });
+    }
+    try {
+      await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
+      await this.storage.assertRootAccess(req.user.userId, deviceId, [root], storageUnlock);
+      return await this.relay.get(deviceId).request<SearchResult>({ op: 'search', root, path, query: query.trim() }, SEARCH_TIMEOUT_MS);
     } catch (error) {
       throw toHttpException(error);
     }
@@ -345,7 +370,7 @@ export class RemoteFsController {
     deviceId: string,
     unlockToken: string | undefined,
     storageUnlock: string | undefined,
-    operation: Exclude<Extract<RelayOperation, { root: string }>, { op: 'read' | 'list' | 'preview' }>
+    operation: Exclude<Extract<RelayOperation, { root: string }>, { op: 'read' | 'list' | 'preview' | 'search' }>
   ): Promise<T> {
     try {
       await this.deviceService.assertCanAccess(req.user.userId, deviceId, unlockToken);
