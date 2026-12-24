@@ -26,7 +26,7 @@ import { Screen } from '../components/ui/Screen';
 import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
 import { confirmAction, notify } from '../utils/confirm';
 
-const DEVICE_POLL_MS = 5_000;
+const DEVICE_POLL_MS = 15_000;
 
 type Unlock = { kind: 'device'; deviceId: string; name: string } | { kind: 'storage'; storageId: string; deviceId: string; name: string };
 
