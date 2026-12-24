@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { GroupBy, SortOrder } from '../utils/arrange';
 
 export type FileLayout = 'list' | 'icons' | 'thumbnails';
 
@@ -58,4 +59,69 @@ export function useFileLayout(): [FileLayout, (value: FileLayout) => void] {
 export function resetPreferencesForTests(): void {
   layout = 'list';
   loaded = false;
+  sortPreference.reset();
+  groupPreference.reset();
 }
+
+// ---- sort order and grouping (same behaviour: app-wide, persisted) ----------------
+
+
+function persisted<T>(key: string, initial: T, valid: (value: unknown) => value is T) {
+  let value = initial;
+  let loadedValue = false;
+  const subscribers = new Set<(v: T) => void>();
+  const set = (next: T) => {
+    value = next;
+    subscribers.forEach((s) => s(next));
+    Promise.resolve()
+      .then(() => AsyncStorage.setItem(key, JSON.stringify(next)))
+      .catch(() => {});
+  };
+  const load = async () => {
+    if (loadedValue) return;
+    loadedValue = true;
+    try {
+      const stored = await AsyncStorage.getItem(key);
+      const parsed = stored ? JSON.parse(stored) : undefined;
+      if (valid(parsed)) {
+        value = parsed;
+        subscribers.forEach((s) => s(value));
+      }
+    } catch {
+      // keep the default
+    }
+  };
+  const use = (): [T, (v: T) => void] => {
+    const [current, setCurrent] = useState<T>(value);
+    useEffect(() => {
+      subscribers.add(setCurrent);
+      setCurrent(value);
+      load();
+      return () => {
+        subscribers.delete(setCurrent);
+      };
+    }, []);
+    return [current, set];
+  };
+  const reset = () => {
+    value = initial;
+    loadedValue = false;
+  };
+  return { use, reset };
+}
+
+const sortPreference = persisted<SortOrder>(
+  'pcs.sortOrder',
+  { field: 'name', direction: 'asc' },
+  (v): v is SortOrder =>
+    !!v && ['name', 'modified', 'size', 'type'].includes((v as SortOrder).field) && ['asc', 'desc'].includes((v as SortOrder).direction)
+);
+const groupPreference = persisted<GroupBy>('pcs.groupBy', 'none', (v): v is GroupBy =>
+  typeof v === 'string' && ['none', 'type', 'modified', 'size'].includes(v)
+);
+
+/** How files are sorted (folders always first), app-wide. */
+export const useSortOrder = sortPreference.use;
+/** How files are grouped, app-wide. */
+export const useGroupBy = groupPreference.use;
+
