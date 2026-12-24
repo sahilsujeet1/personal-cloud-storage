@@ -26,6 +26,7 @@ import { FolderItem } from '../components/FolderItem';
 import { PasswordModal } from '../components/PasswordModal';
 import { useFileTransfer } from '../hooks/useFileTransfer';
 import { formatFileSize } from '../utils/format';
+import { sizeSummary } from '../utils/storageSize';
 import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Screen } from '../components/ui/Screen';
@@ -703,7 +704,8 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   }
 
   const renderDrive = ({ item }: { item: Drive }) => {
-    const used = item.totalBytes > 0 ? (item.totalBytes - item.freeBytes) / item.totalBytes : 0;
+    const size = sizeSummary(item);
+    const used = size.usedFraction ?? 0;
     const detached = item.status === 'detached';
     return (
       <Pressable
@@ -730,22 +732,22 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           </View>
           {detached ? (
             <Text style={styles.driveMeta}>Not connected</Text>
-          ) : item.totalBytes > 0 ? (
+          ) : (
             <>
-              <View style={styles.usageTrack}>
-                <View
-                  style={[
-                    styles.usageFill,
-                    { width: `${Math.round(used * 100)}%`, backgroundColor: used > 0.9 ? colors.danger : colors.primary },
-                  ]}
-                />
-              </View>
-              <Text style={styles.driveMeta}>
-                {formatFileSize(item.freeBytes)} free of {formatFileSize(item.totalBytes)}
+              {size.usedFraction !== null && (
+                <View style={styles.usageTrack}>
+                  <View
+                    style={[
+                      styles.usageFill,
+                      { width: `${Math.round(used * 100)}%`, backgroundColor: used > 0.9 ? colors.danger : colors.primary },
+                    ]}
+                  />
+                </View>
+              )}
+              <Text style={styles.driveMeta} testID={`drive-size-${item.id}`}>
+                {size.text}
               </Text>
             </>
-          ) : (
-            <Text style={styles.driveMeta}>Shared folder</Text>
           )}
         </View>
         <Ionicons name="chevron-forward" size={20} color={colors.textFaint} />

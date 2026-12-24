@@ -118,6 +118,10 @@ export interface DriveInfo {
   volumeKey?: string; // registered disk identity
   containingVolumeKey?: string; // registered disk this folder lives on
   nestedVolumeKeys?: string[]; // registered disks mounted inside this folder
+  // Folders: what the folder itself holds (totalBytes/freeBytes are its disk's)
+  usedBytes?: number;
+  usedComplete?: boolean; // false: a very large folder, at least usedBytes
+  sizePending?: boolean; // still being measured
 }
 
 /** A disk attached to the computer right now. */

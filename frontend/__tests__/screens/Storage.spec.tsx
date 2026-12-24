@@ -90,6 +90,13 @@ describe('My Devices: storage', () => {
     expect(screen.getByText('Not connected')).toBeTruthy();
   });
 
+  it('shows a shared folder’s own size, and a disk’s capacity', async () => {
+    mockOverview({ storages: [backup, { ...media, usedBytes: 5 * 1024 ** 3, usedComplete: true }] });
+    render(<DeviceListScreen />);
+    expect((await screen.findByTestId('storage-size-env-media')).props.children).toMatch(/^5\.0 GB · .* free on disk$/);
+    expect(screen.getByTestId('storage-size-r_backup').props.children).toMatch(/free of/);
+  });
+
   it('opens a storage straight into its drive', async () => {
     mockOverview({ storages: [backup] });
     render(<DeviceListScreen />);

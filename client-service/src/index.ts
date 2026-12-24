@@ -28,6 +28,7 @@ import { Previews } from './relay/previews';
 import { RelayAgent } from './relay/relay-agent';
 import { ShareResolver } from './relay/shares';
 import { VolumeMonitor } from './relay/volumes';
+import { FolderSizes } from './relay/folder-sizes';
 import { RELAY_PATH } from './relay/relay.protocol';
 
 const SERVER_URL = (process.env.PCS_SERVER_URL || 'http://localhost:3001').replace(/\/+$/, '');
@@ -52,8 +53,11 @@ async function main(): Promise<void> {
   console.log(`Disks: ${disks.map((v) => v.label).join(', ') || 'none found'}`);
 
   // Disks and folders shared from the app are saved in the agent config file
-  const shares = new ShareResolver({
+  let shares: ShareResolver;
+  const folderSizes = new FolderSizes({ isBoundary: (dir) => shares.isMountPoint(dir) });
+  shares = new ShareResolver({
     volumes,
+    folderSizes,
     sharePaths: (process.env.SHARE_PATHS || '').split(','),
     store: {
       load: () => loadConfig().shares || [],
@@ -108,6 +112,7 @@ async function main(): Promise<void> {
     agent.notifyStorageChanged();
   });
   volumes.on('error', (error: Error) => console.warn(`Could not read disks: ${error.message}`));
+  folderSizes.on('updated', () => agent.notifyStorageChanged()); // a folder's size is ready
 
   agent.start();
 
