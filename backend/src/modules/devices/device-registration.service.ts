@@ -31,7 +31,7 @@ import {
 // Constants
 const BCRYPT_COST = 12;
 const REGISTRATION_CODE_LENGTH = 6;
-const REGISTRATION_EXPIRY_SECONDS = 3600; // 1 hour
+const REGISTRATION_EXPIRY_SECONDS = 300; // 5 minutes; the agent then shows a new code
 const DEVICE_TOKEN_EXPIRY_SECONDS = 365 * 24 * 60 * 60; // 1 year; revoked by deleting the device
 const MAX_NAME_LENGTH = 255;
 
