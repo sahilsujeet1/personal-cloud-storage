@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { checkServer, getApiUrl, isServerConfigured, normalizeServerUrl, setServerUrl } from '../services/api';
+import { checkServer, getHomeUrl, isServerConfigured, normalizeServerUrl, setServerUrl } from '../services/api';
+import { checkRoute } from '../services/serverRoute';
 import { Button } from './ui/Button';
 import { TextField } from './ui/TextField';
 import { colors, radius, spacing } from '../theme';
@@ -15,7 +16,7 @@ const display = (apiUrl: string) => apiUrl.replace(/\/api$/i, '');
  */
 export const ServerSettings = ({ onChanged }: { onChanged?: () => void }) => {
   const [editing, setEditing] = useState(!isServerConfigured());
-  const [value, setValue] = useState(isServerConfigured() ? display(getApiUrl()) : '');
+  const [value, setValue] = useState(isServerConfigured() ? display(getHomeUrl()) : '');
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
 
@@ -33,6 +34,7 @@ export const ServerSettings = ({ onChanged }: { onChanged?: () => void }) => {
         return;
       }
       await setServerUrl(url);
+      void checkRoute(); // a direct Wi-Fi address belongs to the previous server
       setEditing(false);
       onChanged?.();
     } finally {
@@ -45,7 +47,7 @@ export const ServerSettings = ({ onChanged }: { onChanged?: () => void }) => {
       <View style={styles.summary} testID="server-summary">
         <Ionicons name="server-outline" size={16} color={colors.textMuted} />
         <Text style={styles.summaryText} numberOfLines={1}>
-          Server: {display(getApiUrl())}
+          Server: {display(getHomeUrl())}
         </Text>
         <Pressable onPress={() => setEditing(true)} hitSlop={8} testID="server-change">
           <Text style={styles.link}>Change</Text>

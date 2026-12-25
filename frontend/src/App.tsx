@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { authService } from './services/auth.service';
 import { loadServerUrl } from './services/api';
+import { learnLanAddresses, startServerRoute } from './services/serverRoute';
 import LoginScreen from './screens/LoginScreen';
 import DeviceListScreen from './screens/DeviceListScreen';
 import FileBrowserScreen from './screens/FileBrowserScreen';
@@ -117,6 +118,11 @@ const App: React.FC = () => {
     setReturnToShare(null);
   }, [userToken, returnToShare]);
 
+  // Signed in: learn the server's local-network addresses (phones connect directly on the same Wi-Fi)
+  useEffect(() => {
+    if (userToken) void learnLanAddresses();
+  }, [userToken]);
+
   useEffect(() => {
     // Sign-in, sign-up, sign-out and expired sessions all flow through here
     const unsubscribe = authService.onSessionChange((token) => {
@@ -128,6 +134,7 @@ const App: React.FC = () => {
     const bootstrapAsync = async () => {
       try {
         await loadServerUrl(); // phones: the server chosen on the sign-in screen
+        void startServerRoute(); // phones: direct on the same Wi-Fi, else that address
         const token = await authService.getStoredToken();
         const isValid = token ? await authService.isTokenValid() : false;
         setUserToken(token && isValid ? token : null);
