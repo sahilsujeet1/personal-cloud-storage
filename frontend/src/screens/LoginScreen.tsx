@@ -8,12 +8,14 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { authService } from '../services/auth.service';
 import { errorMessage } from '../services/api';
 import { Button } from '../components/ui/Button';
 import { TextField } from '../components/ui/TextField';
+import { ServerSettings } from '../components/ServerSettings';
 import { colors, radius, shadow, spacing } from '../theme';
 
 const LoginScreen: React.FC = () => {
@@ -74,12 +76,13 @@ const LoginScreen: React.FC = () => {
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.page}>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.brand}>
-          <View style={styles.logo}>
-            <Ionicons name="cloud" size={34} color="#fff" />
-          </View>
+          <Image source={require('../../assets/icon.png')} style={styles.logoImage} accessibilityLabel="PCS logo" />
           <Text style={styles.appName}>PCS</Text>
           <Text style={styles.tagline}>Personal Cloud Storage</Text>
         </View>
+
+        {/* Phone apps choose their server; the web app always uses the one it was opened from */}
+        {Platform.OS !== 'web' && <ServerSettings onChanged={() => setError('')} />}
 
         <View style={styles.card}>
           <Text style={styles.heading}>{isSignUp ? 'Create your account' : 'Welcome back'}</Text>
@@ -158,6 +161,11 @@ const LoginScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  logoImage: {
+    width: 68,
+    height: 68,
+    borderRadius: 18,
+  },
   page: {
     flex: 1,
     backgroundColor: colors.background,

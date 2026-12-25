@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import { api, API_URL } from './api';
+import { api, getApiUrl } from './api';
 import { deviceService } from './device.service';
 import { mimeTypeFor } from '../utils/format';
 
@@ -235,7 +235,7 @@ class FileService {
       { root, path },
       { headers: deviceService.unlockHeaders(deviceId) }
     );
-    const url = `${API_URL}${response.data.url}`;
+    const url = `${getApiUrl()}${response.data.url}`;
     this.links.set(key, { url, expiresAt: Date.now() + response.data.expiresIn * 1000 });
     return url;
   }
@@ -262,7 +262,7 @@ class FileService {
       );
       const expiresAt = Date.now() + response.data.expiresIn * 1000;
       for (const [path, relative] of Object.entries(response.data.links)) {
-        const url = `${API_URL}${relative}`;
+        const url = `${getApiUrl()}${relative}`;
         result[path] = url;
         this.links.set(`${deviceId}\n${root}\n${path}`, { url, expiresAt });
       }

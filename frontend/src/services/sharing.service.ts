@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { api, API_URL } from './api';
+import { api, getApiUrl } from './api';
 import { deviceService } from './device.service';
 
 export type ShareAccess = 'restricted' | 'anyone';
@@ -105,7 +105,7 @@ class SharingService {
     const cached = this.links.get(key);
     if (cached && cached.expiresAt - Date.now() > 10 * 60 * 1000) return cached.url;
     const response = await api.post<{ url: string; expiresIn: number }>(`/v1/shared/${encodeURIComponent(token)}/link`, { index, path });
-    const url = `${API_URL}${response.data.url}`;
+    const url = `${getApiUrl()}${response.data.url}`;
     this.links.set(key, { url, expiresAt: Date.now() + response.data.expiresIn * 1000 });
     return url;
   }

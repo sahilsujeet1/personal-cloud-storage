@@ -10,7 +10,7 @@
   ],
   "scripts": {
     "install:all": "npm install && npm install --workspace backend && npm install --workspace frontend && npm install --workspace client-service",
-    "dev": "npm run dev:backend & npm run dev:frontend & npm run dev:client-service",
+    "dev": "npm run db && npm run dev:backend & npm run dev:frontend & npm run dev:client-service",
     "dev:backend": "npm run dev --workspace backend",
     "dev:frontend": "npm run web --workspace frontend",
     "dev:client-service": "npm run dev --workspace client-service",
@@ -79,8 +79,8 @@
   "author": "PCS Team",
   "license": "MIT",
   "overrides": {
-    "react": "18.2.0",
-    "react-dom": "18.2.0",
-    "react-native": "0.72.10"
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2"
   }
 }

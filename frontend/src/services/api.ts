@@ -5,8 +5,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /**
  * Shared API client.
- * Base URL: EXPO_PUBLIC_API_URL (e.g. https://pcs.example.com/api); required for
- * release Android/iOS builds. Otherwise:
+ * Base URL: on phones, the server address saved on the sign-in screen (standalone
+ * apps have no dev server to learn it from); else EXPO_PUBLIC_API_URL
+ * (e.g. https://pcs.example.com/api). Otherwise:
  * - web: the backend on the host the page was opened from (port 3001), so
  *   http://<PC-IP>:19006 on another device on the Wi-Fi reaches http://<PC-IP>:3001
  * - Android/iOS dev (Expo Go / dev client): the dev machine's address from Expo
@@ -22,7 +23,82 @@ function defaultApiUrl(): string {
   return 'http://localhost:3001/api';
 }
 
-export const API_URL: string = (process.env.EXPO_PUBLIC_API_URL || defaultApiUrl()).replace(/\/+$/, '');
+const BUILT_IN_URL: string = (process.env.EXPO_PUBLIC_API_URL || defaultApiUrl()).replace(/\/+$/, '');
+const SERVER_KEY = 'pcs.serverUrl';
+let currentUrl = BUILT_IN_URL;
+let savedServer = false;
+
+/** The API base URL in use, e.g. http://192.168.1.20:3001/api (it can change on phones). */
+export function getApiUrl(): string {
+  return currentUrl;
+}
+
+/** "192.168.1.20:3001" → "http://192.168.1.20:3001/api"; "https://pcs.example.com" → ".../api". */
+export function normalizeServerUrl(input: string): string | null {
+  let value = (input || '').trim().replace(/\/+$/, '');
+  if (!value || /^[a-z]+:\/*$/i.test(value)) return null; // empty, or just "http://"
+  if (!/^https?:\/\//i.test(value)) value = `http://${value}`;
+  if (!/\/api$/i.test(value)) value = `${value}/api`;
+  try {
+    const parsed = new URL(value);
+    return parsed.hostname ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function applyServerUrl(url: string): void {
+  currentUrl = url;
+  api.defaults.baseURL = url;
+}
+
+/** Phones: whether a server address is known (saved, built in, or from the dev server). */
+export function isServerConfigured(): boolean {
+  return Platform.OS === 'web' || savedServer || !!process.env.EXPO_PUBLIC_API_URL || !!Constants.expoConfig?.hostUri;
+}
+
+/** Restores the saved server address (phones; the web app always uses its own host). */
+export async function loadServerUrl(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    const saved = await AsyncStorage.getItem(SERVER_KEY);
+    if (saved) {
+      savedServer = true;
+      applyServerUrl(saved);
+    }
+  } catch {
+    // keep the built-in address
+  }
+}
+
+/** Is there a PCS server at this address? (an unauthenticated call that must answer 401) */
+export async function checkServer(url: string): Promise<boolean> {
+  try {
+    const res = await axios.get(`${url}/v1/auth/me`, { timeout: 8000, validateStatus: () => true });
+    return res.status === 401 || res.status === 200;
+  } catch {
+    return false;
+  }
+}
+
+/** Saves and uses a server address. @throws Error when it isn't a valid address */
+export async function setServerUrl(input: string): Promise<string> {
+  const url = normalizeServerUrl(input);
+  if (!url) throw new Error('Enter an address like 192.168.1.20:3001 or https://pcs.example.com');
+  applyServerUrl(url);
+  savedServer = true;
+  try {
+    await AsyncStorage.setItem(SERVER_KEY, url);
+  } catch {
+    // used for this session even if it can't be saved
+  }
+  return url;
+}
+
+export function resetServerUrlForTests(): void {
+  savedServer = false;
+  applyServerUrl(BUILT_IN_URL);
+}
 
 export const TOKEN_KEY = 'authToken';
 
@@ -33,7 +109,7 @@ export function setUnauthorizedListener(listener: UnauthorizedListener | null): 
   onUnauthorized = listener;
 }
 
-export const api: AxiosInstance = axios.create({ baseURL: API_URL, timeout: 30000 });
+export const api: AxiosInstance = axios.create({ baseURL: BUILT_IN_URL, timeout: 30000 });
 
 api.interceptors.request.use(async (config) => {
   const token = await AsyncStorage.getItem(TOKEN_KEY);

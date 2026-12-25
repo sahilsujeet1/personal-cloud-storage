@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import FileBrowserScreen from '../../src/screens/FileBrowserScreen';
 import { fileService } from '../../src/services/file.service';

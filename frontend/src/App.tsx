@@ -5,6 +5,7 @@ import { createStackNavigator } from '@react-navigation/stack';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { authService } from './services/auth.service';
+import { loadServerUrl } from './services/api';
 import LoginScreen from './screens/LoginScreen';
 import DeviceListScreen from './screens/DeviceListScreen';
 import FileBrowserScreen from './screens/FileBrowserScreen';
@@ -87,7 +88,7 @@ const screenOptions = {
   },
   headerTitleStyle: { fontSize: 17, fontWeight: '600' as const, color: colors.text },
   headerTintColor: colors.primary,
-  headerBackTitleVisible: false,
+  headerBackButtonDisplayMode: 'minimal' as const,
   cardStyle: { backgroundColor: colors.background },
 };
 
@@ -126,6 +127,7 @@ const App: React.FC = () => {
 
     const bootstrapAsync = async () => {
       try {
+        await loadServerUrl(); // phones: the server chosen on the sign-in screen
         const token = await authService.getStoredToken();
         const isValid = token ? await authService.isTokenValid() : false;
         setUserToken(token && isValid ? token : null);

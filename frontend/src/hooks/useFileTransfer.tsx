@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Alert, Platform } from 'react-native';
 import { DownloadProgress } from '../components/DownloadProgress';
 import { fileService, DownloadProgress as Progress } from '../services/file.service';

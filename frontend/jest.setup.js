@@ -19,15 +19,20 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 
 // Native modules: replaced with light stand-ins so screens render under Jest
-jest.mock('expo-av', () => {
+jest.mock('expo-video', () => {
   const React = require('react');
   const { View } = require('react-native');
+  const player = { play: jest.fn(), pause: jest.fn(), addListener: jest.fn(() => ({ remove: jest.fn() })) };
   return {
-    Video: (props) => React.createElement(View, { testID: 'expo-av-video', ...props }),
-    ResizeMode: { CONTAIN: 'contain' },
-    Audio: { setAudioModeAsync: jest.fn(() => Promise.resolve()) },
+    useVideoPlayer: jest.fn((_source, setup) => {
+      if (setup) setup(player);
+      return player;
+    }),
+    VideoView: (props) => React.createElement(View, { testID: 'expo-video-view', ...props }),
   };
 });
+
+jest.mock('expo-audio', () => ({ setAudioModeAsync: jest.fn(() => Promise.resolve()) }));
 
 jest.mock('react-native-webview', () => {
   const React = require('react');
@@ -35,7 +40,7 @@ jest.mock('react-native-webview', () => {
   return { WebView: (props) => React.createElement(View, props) };
 });
 
-jest.mock('expo-file-system', () => ({
+jest.mock('expo-file-system/legacy', () => ({
   cacheDirectory: 'file:///cache/',
   createDownloadResumable: jest.fn(),
   EncodingType: { Base64: 'base64', UTF8: 'utf8' },
@@ -73,3 +78,10 @@ jest.mock('@expo/vector-icons', () => {
 require('@testing-library/react-native').configure({ asyncUtilTimeout: 5000 });
 
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(() => Promise.resolve(true)) }));
+
+// Gesture Handler 3 requires GestureHandlerRootView above every GestureDetector (App.tsx
+// has it); screens rendered on their own in tests just render their children
+jest.mock('react-native-gesture-handler', () => {
+  const actual = jest.requireActual('react-native-gesture-handler');
+  return { ...actual, GestureDetector: ({ children }) => children };
+});

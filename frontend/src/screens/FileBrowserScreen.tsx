@@ -320,7 +320,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   });
   const [scope, setScope] = useState<SearchScope>('folder'); // like Explorer: the open folder first
   const [scopeMenu, setScopeMenu] = useState<{ x: number; y: number } | null>(null);
-  const scopeButton = useRef<View>(null);
+  const scopeButton = useRef<React.ComponentRef<typeof View>>(null);
   const searchTerm = query.trim();
   // Filtering the open folder is instant, so one letter is enough there
   const searching = !!drive && searchTerm.length >= (scope === 'folder' ? 1 : SEARCH_MIN_CHARS);
@@ -849,7 +849,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
             </View>
           }
           ListEmptyComponent={
-            result && !search.loading ? <EmptyState icon="search-outline" title="Nothing found" message="Try another word, or search from a folder higher up." /> : null
+            result && !search.loading ? <EmptyState icon="search-outline" title="Nothing found" message="Try another word, or search from a folder higher up." /> : undefined
           }
           ItemSeparatorComponent={() => <View style={styles.separator} />}
           renderItem={({ item: hit }) => {
@@ -930,7 +930,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         />
       );
     }
-    const footer = truncated ? <Text style={styles.truncated}>Showing the first 5,000 items</Text> : null;
+    const footer = truncated ? <Text style={styles.truncated}>Showing the first 5,000 items</Text> : undefined;
     if (filtered && visibleEntries.length === 0) {
       return (
         <EmptyState icon="funnel-outline" title="No items match the filters" message={`${entries.length} item${entries.length === 1 ? '' : 's'} hidden by the filters.`}>

@@ -3,10 +3,9 @@
  * floating progress panel, the Uploads screen, and the file browser's Upload menu.
  */
 
-import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { uploadService, UploadSession, UploadSummary } from '../../src/services/upload.service';
 import { fileService } from '../../src/services/file.service';
 import { resetUploadsForTests, uploadManager, UploadItem, uploadTiming } from '../../src/state/uploads';

@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, Platform } from 'react-native';
-import { Audio, ResizeMode, Video } from 'expo-av';
+import { useEffect, useRef } from 'react';
+import { View, Text, StyleSheet } from 'react-native';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import { setAudioModeAsync } from 'expo-audio';
 
 interface MediaPlayerProps {
   url: string;
@@ -9,29 +10,40 @@ interface MediaPlayerProps {
 }
 
 /**
- * Streams video/audio on web (HTML5 <video>), Android (ExoPlayer) and iOS
- * (AVPlayer). Players fetch byte ranges as needed, so playback starts
- * immediately and seeking doesn't download the whole file.
+ * Streams video/audio on Android (ExoPlayer) and iOS (AVPlayer) with expo-video.
+ * Players fetch byte ranges as needed, so playback starts quickly and seeking
+ * doesn't download the whole file. (The browser uses MediaPlayer.web.tsx.)
  */
-export const MediaPlayer: React.FC<MediaPlayerProps> = ({ url, kind, onError }) => {
+export const MediaPlayer = ({ url, kind, onError }: MediaPlayerProps) => {
+  const errorRef = useRef(onError);
+  errorRef.current = onError;
+
   useEffect(() => {
-    if (Platform.OS !== 'web') {
-      // Play audio even when the iPhone's silent switch is on
-      Audio.setAudioModeAsync({ playsInSilentModeIOS: true }).catch(() => {});
-    }
+    // Play sound even when the iPhone's silent switch is on
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
   }, []);
+
+  const player = useVideoPlayer(url, (p) => {
+    p.play();
+  });
+
+  useEffect(() => {
+    const subscription = player.addListener('statusChange', ({ status, error }) => {
+      if (status === 'error') errorRef.current(error?.message || 'This format cannot be played on this device');
+    });
+    return () => subscription.remove();
+  }, [player]);
 
   return (
     <View style={styles.container} testID={`${kind}-player`}>
       {kind === 'audio' && <Text style={styles.audioIcon}>🎵</Text>}
-      <Video
-        source={{ uri: url }}
+      <VideoView
+        player={player}
         style={kind === 'video' ? styles.video : styles.audio}
-        videoStyle={kind === 'video' ? styles.video : undefined}
-        useNativeControls
-        shouldPlay
-        resizeMode={ResizeMode.CONTAIN}
-        onError={(error) => onError(String(error || 'This format cannot be played on this device'))}
+        nativeControls
+        contentFit="contain"
+        fullscreenOptions={{ enable: kind === 'video' }}
+        allowsPictureInPicture={false}
       />
     </View>
   );
@@ -55,6 +67,6 @@ const styles = StyleSheet.create({
   audio: {
     width: '90%',
     maxWidth: 600,
-    height: 60,
+    height: 80,
   },
 });

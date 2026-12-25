@@ -2,7 +2,6 @@
  * Header actions on every signed-in screen: inline on wide screens, a dropdown on phones.
  */
 
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react-native';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const useWindowDimensions = require('react-native/Libraries/Utilities/useWindowDimensions').default as jest.Mock;

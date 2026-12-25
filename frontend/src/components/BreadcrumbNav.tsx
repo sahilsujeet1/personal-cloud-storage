@@ -16,7 +16,7 @@ interface BreadcrumbNavProps {
 
 /** Path bar: Drives › D: › Photos › 2026 (last item is the current folder). */
 export const BreadcrumbNav: React.FC<BreadcrumbNavProps> = ({ items, onNavigate }) => {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   return (
     <View style={styles.bar}>

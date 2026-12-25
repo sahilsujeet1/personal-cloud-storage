@@ -26,7 +26,7 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({ url, zoom, onZoomC
   const offset = useRef({ x: 0, y: 0 });
   const pinchStart = useRef(zoom);
   const zoomRef = useRef(zoom);
-  const containerRef = useRef<View>(null);
+  const containerRef = useRef<React.ComponentRef<typeof View>>(null);
 
   // Keep the animated scale in sync with zoom changes from buttons/keyboard
   useEffect(() => {
