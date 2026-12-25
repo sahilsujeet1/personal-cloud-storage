@@ -9,6 +9,8 @@
 
 **Next up:** phone backup sync (Google Photos-style, planned for later), running the Android/iOS apps on real devices, and deployment over HTTPS. See `docs/AI_AGENT_CONTEXT.md` §8.
 
+**Selecting and computers (2026-12-25):** press and hold a file, then drag over others to select them (like Google Photos), in every layout, with the mouse too. File lists keep rounded corners while scrolling. A removed computer can now be paired again, and the remove button shows a trash icon.
+
 **Sign-in security (2026-12-25):** on the web you're signed out after 1 hour (the sign-in page says why); phone apps stay signed in longer and renew themselves. Signing out now ends the session on the server: its tokens and file links stop working at once.
 
 **Uploads with the same name (2026-12-25):** when files you upload already exist in the folder, the app asks like Windows: replace the files, skip them, keep both (saved as "name (1)"), or decide file by file (with "do this for the remaining files"). Thumbnails also pause while a file is open in the viewer, and the app stays clear of Android's navigation buttons.

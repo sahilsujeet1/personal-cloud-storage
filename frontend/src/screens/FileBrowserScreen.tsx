@@ -48,6 +48,8 @@ import { PickedFile, uploadManager } from '../state/uploads';
 import { canPickFolders, filesFromDrop, isIOSBrowser, pickUploads, PickKind } from '../utils/pickUploads';
 import { MODAL_ANIMATION } from '../theme';
 import { closeModalThen } from '../utils/afterModal';
+import { GestureDetector } from 'react-native-gesture-handler';
+import { useDragSelect } from '../components/DragSelect';
 import { ConflictChoice, UploadConflict, UploadConflictModal } from '../components/UploadConflictModal';
 import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
 
@@ -669,6 +671,21 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     if (next.size === 0) setSelectionMode(false);
   };
 
+  // Press, hold and drag over files to select them (lists and grids, touch and mouse)
+  const visibleOrder = useMemo(() => visibleEntries.map((e) => e.name), [visibleEntries]);
+  const drag = useDragSelect({
+    order: visibleOrder,
+    selected,
+    onChange: (next) => {
+      setSelected(next);
+      if (next.size === 0) setSelectionMode(false);
+    },
+    onStart: () => setSelectionMode(true),
+    grid: layout === 'list' ? undefined : { columns, columnWidth: tileWidth, left: spacing.lg },
+    scroller: jump.scroller,
+    resetKey: `${folderKey}|${layout}|${groupBy}|${columns}`,
+  });
+
   const runOperation = async <T,>(work: () => Promise<T>, success: (result: T) => string) => {
     setStatus({ tone: 'info', text: 'Working on this computer…' });
     try {
@@ -860,11 +877,16 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
 
   // In selection mode a tap toggles; a long-press starts selecting
   const pressItem = (entry: Entry) => {
+    if (drag.justDragged()) return; // the touch that ended a drag
     if (selectionMode) toggle(entry.name);
     else if (entry.type === 'dir') openFolder(entry.name);
     else handleOpenFile(entry.name);
   };
-  const longPressItem = (entry: Entry) => (selectionMode ? toggle(entry.name) : startSelection(entry.name));
+  const longPressItem = (entry: Entry) => {
+    if (drag.justDragged()) return; // holding to drag already selected it
+    if (selectionMode) toggle(entry.name);
+    else startSelection(entry.name);
+  };
 
   const renderTile = ({ item }: { item: Entry }) => (
     <FileTile
@@ -1029,9 +1051,11 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       ) : null;
     if (groupBy !== 'none' && layout === 'list') {
       return (
-        <View style={styles.entriesCard}>
+        <GestureDetector gesture={drag.gesture}>
+        <View style={styles.entriesCard} collapsable={false}>
           <SectionList
             {...jump.listProps}
+            CellRendererComponent={drag.Cell}
             key="list-grouped"
             sections={arranged.sections.map((sec) => ({ ...sec, count: sec.data.length }))}
             keyExtractor={(item) => `${item.type}:${item.name}`}
@@ -1045,6 +1069,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
             testID="file-list"
           />
         </View>
+        </GestureDetector>
       );
     }
     if (groupBy !== 'none') {
@@ -1055,8 +1080,11 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         return { key: sec.key, title: sec.title, count: sec.data.length, data: rows };
       });
       return (
+        <GestureDetector gesture={drag.gesture}>
+        <View style={styles.gridFrame} collapsable={false}>
         <SectionList
           {...jump.listProps}
+          CellRendererComponent={drag.Cell}
           key={`grid-grouped-${layout}-${columns}`}
           sections={sections}
           keyExtractor={(row) => row.map((e) => `${e.type}:${e.name}`).join('|')}
@@ -1068,13 +1096,17 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           ListFooterComponent={footer}
           testID="file-grid"
         />
+        </View>
+        </GestureDetector>
       );
     }
     if (layout === 'list') {
       return (
-        <View style={styles.entriesCard}>
+        <GestureDetector gesture={drag.gesture}>
+        <View style={styles.entriesCard} collapsable={false}>
           <FlatList
             {...jump.listProps}
+            CellRendererComponent={drag.Cell}
             key="list"
             data={visibleEntries}
             keyExtractor={(item) => `${item.type}:${item.name}`}
@@ -1086,11 +1118,15 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
             testID="file-list"
           />
         </View>
+        </GestureDetector>
       );
     }
     return (
+      <GestureDetector gesture={drag.gesture}>
+      <View style={styles.gridFrame} collapsable={false}>
       <FlatList
         {...jump.listProps}
+        CellRendererComponent={drag.Cell}
         key={`grid-${layout}-${columns}`} // FlatList can't change numColumns in place
         data={visibleEntries}
         numColumns={columns}
@@ -1101,6 +1137,8 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         ListFooterComponent={footer}
         testID="file-grid"
       />
+      </View>
+      </GestureDetector>
     );
   };
 
@@ -1540,6 +1578,9 @@ const styles = StyleSheet.create({
   },
   gridRow: {
     flexDirection: 'row',
+  },
+  gridFrame: {
+    flex: 1,
   },
   filterBar: {
     flexDirection: 'row',

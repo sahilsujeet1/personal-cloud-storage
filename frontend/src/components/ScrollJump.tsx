@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   LayoutChangeEvent,
   NativeScrollEvent,
@@ -140,7 +140,13 @@ export function useScrollJump() {
     </>
   ) : null;
 
-  return { listProps, buttons };
+  /** For drag-select: where the list is scrolled, and a way to scroll it. */
+  const scroller = useMemo(
+    () => ({ metrics: () => metrics.current, scrollTo: (y: number) => scrollTo(ref.current, y, false) }),
+    []
+  );
+
+  return { listProps, buttons, scroller };
 }
 
 const styles = StyleSheet.create({
