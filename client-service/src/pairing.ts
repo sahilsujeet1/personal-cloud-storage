@@ -10,6 +10,7 @@
 
 import * as os from 'os';
 import { Backoff } from './backoff';
+import type { JsonPost } from './server-tls';
 
 type DeviceType = 'WINDOWS' | 'MACOS' | 'LINUX';
 
@@ -25,6 +26,8 @@ export interface PairingOptions {
   /** The server couldn't be reached or was busy; the next try is in `delayMs`. */
   onRetry?: (reason: string, delayMs: number) => void;
   pollMs?: number;
+  /** Sends the requests (e.g. trusting the server's own certificate); default: fetch */
+  send?: JsonPost;
   backoff?: Backoff;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -41,23 +44,29 @@ export function deviceType(platform: NodeJS.Platform = process.platform): Device
 /** The request didn't get an answer, or got one that means "try again later". */
 class RetryableError extends Error {}
 
-async function post<T>(url: string, body: unknown): Promise<{ status: number; data: T }> {
-  let res: Response;
+async function post<T>(url: string, body: unknown, send?: JsonPost): Promise<{ status: number; data: T }> {
+  let status: number;
+  let data: T;
   try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    if (send) {
+      ({ status, data } = await send<T>(url, body));
+    } else {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      status = res.status;
+      data = (await res.json().catch(() => ({}))) as T;
+    }
   } catch (error) {
-    const cause = (error as { cause?: { code?: string } }).cause?.code;
+    const cause = (error as { code?: string; cause?: { code?: string } }).cause?.code || (error as { code?: string }).code;
     throw new RetryableError(`server unreachable${cause ? ` (${cause})` : ''}`);
   }
-  if (res.status >= 500 || res.status === 429) {
-    throw new RetryableError(res.status === 429 ? 'too many requests' : `server error (HTTP ${res.status})`);
+  if (status >= 500 || status === 429) {
+    throw new RetryableError(status === 429 ? 'too many requests' : `server error (HTTP ${status})`);
   }
-  const data = (await res.json().catch(() => ({}))) as T;
-  return { status: res.status, data };
+  return { status, data };
 }
 
 export async function pairDevice(
@@ -76,7 +85,7 @@ export async function pairDevice(
   const request = async <T>(path: string, body: unknown) => {
     for (;;) {
       try {
-        const res = await post<T>(`${apiBaseUrl}${path}`, body);
+        const res = await post<T>(`${apiBaseUrl}${path}`, body, options.send);
         backoff.reset();
         return res;
       } catch (error) {

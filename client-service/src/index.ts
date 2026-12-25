@@ -9,6 +9,9 @@
  *
  * Environment:
  *   PCS_SERVER_URL        backend base URL (default http://localhost:3001)
+ *   PCS_SERVER_CA         the server's certificate (PEM) when using its local https address
+ *                         (https://<LAN-IP>:3443) from another computer; on the server's own
+ *                         computer ~/.pcs-server/lan-https/lan-cert.pem is used automatically
  *   SHARE_PATHS           comma-separated folders that are always shared (optional; more can be
  *                         shared from the app: computer → Manage shared folders)
  *   PCS_READ_ONLY         "true" to refuse every change (copy/move/rename/delete/new folder)
@@ -21,6 +24,7 @@
 import 'dotenv/config';
 import { loadConfig, saveConfig } from './agent-config';
 import { pairDevice } from './pairing';
+import { isCertificateError, postWithCa, serverTls } from './server-tls';
 import { FsHandler } from './relay/fs-handler';
 import { FileOps } from './relay/file-ops';
 import { Uploads } from './relay/uploads';
@@ -56,6 +60,26 @@ async function main(): Promise<void> {
     // The device token and file contents would cross the internet unencrypted
     console.warn('⚠ The server address uses http. Use https (e.g. the Cloudflare address) unless the server is on this network.');
   }
+  // The server's own (self-signed) certificate for its local https address
+  const tls = serverTls(SERVER_URL);
+  if (tls.source) console.log(`Trusting the PCS server's certificate: ${tls.source}`);
+  let explained = false;
+  const explainCertificate = (code: string) => {
+    if (explained || !isCertificateError(code)) return;
+    explained = true;
+    const host = (() => {
+      try {
+        return new URL(SERVER_URL).hostname;
+      } catch {
+        return 'the server';
+      }
+    })();
+    console.warn(
+      `\n⚠ The server's https certificate isn't trusted (${code}). Its local https address uses its own certificate.\n` +
+        `  Either use the local http address instead (PCS_SERVER_URL=http://${host}:3001),\n` +
+        `  or copy the server's certificate (on the server: ~/.pcs-server/lan-https/lan-cert.pem) here and set PCS_SERVER_CA to its path.\n`
+    );
+  };
 
   let config = loadConfig();
 
@@ -99,7 +123,11 @@ async function main(): Promise<void> {
     console.log('\nThis computer is not paired yet.');
     const result = await pairDevice(API_BASE, config.deviceUuid, showPairingCode, {
       onExpired: () => console.log('\nThe pairing code expired. Getting a new one…'),
-      onRetry: (reason, delayMs) => console.warn(`PCS server not available: ${reason}. Trying again in ${seconds(delayMs)}…`),
+      onRetry: (reason, delayMs) => {
+        console.warn(`PCS server not available: ${reason}. Trying again in ${seconds(delayMs)}…`);
+        explainCertificate(reason);
+      },
+      send: tls.ca ? postWithCa(tls.ca) : undefined,
     });
     config = { ...config, serverUrl: SERVER_URL, deviceId: result.deviceId, deviceToken: result.deviceToken };
     saveConfig(config);
@@ -116,7 +144,7 @@ async function main(): Promise<void> {
 
   const readOnly = process.env.PCS_READ_ONLY === 'true';
   if (readOnly) console.log('Read-only mode: copy, move, rename, delete and new folder are turned off.');
-  const agent = new RelayAgent(RELAY_URL, config.deviceToken!, new FsHandler(shares), new FileOps(shares, { readOnly }), new Uploads(shares, { readOnly }), new Previews(shares));
+  const agent = new RelayAgent(RELAY_URL, config.deviceToken!, new FsHandler(shares), new FileOps(shares, { readOnly }), new Uploads(shares, { readOnly }), new Previews(shares), { ca: tls.ca });
 
   // Server down or unreachable: keep retrying (1 s doubling to 60 s), one line per try
   let online = false;
@@ -135,6 +163,7 @@ async function main(): Promise<void> {
   });
   agent.on('reconnecting', (delayMs: number) => {
     console.warn(`Can't reach the PCS server${lastError ? ` (${lastError})` : ''}. Trying again in ${seconds(delayMs)}…`);
+    explainCertificate(lastError);
   });
   agent.on('unauthorized', () => {
     console.error('✗ This device was removed from your account or its token is invalid.');
