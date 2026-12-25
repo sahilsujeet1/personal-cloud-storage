@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { ActivityIndicator, Platform, View, StyleSheet } from 'react-native';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef, LinkingOptions } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { authService } from './services/auth.service';
 import { loadServerUrl } from './services/api';
 import { learnLanAddresses, startServerRoute } from './services/serverRoute';
@@ -51,6 +51,9 @@ const documentTitle = {
 };
 const navigationRef = createNavigationContainerRef<any>();
 
+// Full-screen black viewer: no header, no padding (it keeps its own controls clear of the system bars)
+const VIEWER_OPTIONS = { headerShown: false, cardStyle: { backgroundColor: '#000' } };
+
 /**
  * Share links: /s/<token> on web, pcs://s/<token> in the apps.
  * Only the share page gets a URL; other screens keep "/" so long route params
@@ -91,6 +94,23 @@ const screenOptions = {
   headerTintColor: colors.primary,
   headerBackButtonDisplayMode: 'minimal' as const,
   cardStyle: { backgroundColor: colors.background },
+};
+
+/**
+ * The stack, keeping every screen clear of the system bars: the header handles the top;
+ * the bottom (Android navigation buttons, iPhone home indicator) and the sides (landscape)
+ * are padded here. Screens without a header handle their own insets.
+ */
+const SafeStack: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const insets = useSafeAreaInsets();
+  const options = useMemo(
+    () => ({
+      ...screenOptions,
+      cardStyle: { ...screenOptions.cardStyle, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right },
+    }),
+    [insets.bottom, insets.left, insets.right]
+  );
+  return <Stack.Navigator screenOptions={options}>{children}</Stack.Navigator>;
 };
 
 const styles = StyleSheet.create({
@@ -159,12 +179,12 @@ const App: React.FC = () => {
           </View>
         ) : (
           <NavigationContainer theme={navigationTheme} linking={linking} ref={navigationRef} documentTitle={documentTitle}>
-            <Stack.Navigator screenOptions={screenOptions}>
+            <SafeStack>
               {userToken == null ? (
                 <Stack.Group>
                   <Stack.Screen name="Login" component={LoginScreen} options={{ headerShown: false }} />
                   <Stack.Screen name="SharedView" component={SharedViewScreen} options={{ title: 'Shared with you' }} />
-                  <Stack.Screen name="FileViewer" component={FileViewerScreen} options={{ headerShown: false }} />
+                  <Stack.Screen name="FileViewer" component={FileViewerScreen} options={VIEWER_OPTIONS} />
                 </Stack.Group>
               ) : (
                 <Stack.Group
@@ -175,7 +195,7 @@ const App: React.FC = () => {
                 >
                   <Stack.Screen name="DeviceList" component={DeviceListScreen} options={{ title: 'PCS' }} />
                   <Stack.Screen name="FileBrowser" component={FileBrowserScreen} options={{ title: 'Files' }} />
-                  <Stack.Screen name="FileViewer" component={FileViewerScreen} options={{ headerShown: false }} />
+                  <Stack.Screen name="FileViewer" component={FileViewerScreen} options={VIEWER_OPTIONS} />
                   <Stack.Screen name="AddDevice" component={AddDeviceScreen} options={{ title: 'Add Device' }} />
                   <Stack.Screen name="ManageShares" component={ManageSharesScreen} options={{ title: 'Shared folders' }} />
                   <Stack.Screen name="SharedLinks" component={SharedLinksScreen} options={{ title: 'Shared links' }} />
@@ -188,7 +208,7 @@ const App: React.FC = () => {
                   />
                 </Stack.Group>
               )}
-            </Stack.Navigator>
+            </SafeStack>
           </NavigationContainer>
         )}
         {!isLoading && userToken != null && (

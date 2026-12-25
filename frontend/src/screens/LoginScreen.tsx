@@ -16,9 +16,11 @@ import { errorMessage } from '../services/api';
 import { Button } from '../components/ui/Button';
 import { TextField } from '../components/ui/TextField';
 import { ServerSettings } from '../components/ServerSettings';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius, shadow, spacing } from '../theme';
 
 const LoginScreen: React.FC = () => {
+  const insets = useSafeAreaInsets();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
@@ -73,7 +75,10 @@ const LoginScreen: React.FC = () => {
   };
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.page}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={[styles.page, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}
+    >
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.brand}>
           <Image source={require('../../assets/icon.png')} style={styles.logoImage} accessibilityLabel="PCS logo" />

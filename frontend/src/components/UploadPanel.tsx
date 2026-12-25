@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions,
 import { Ionicons } from '@expo/vector-icons';
 import { uploadManager, UploadItem, useUploads } from '../state/uploads';
 import { useBottomOverlay } from '../state/overlays';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatFileSize } from '../utils/format';
 import { pickUploads } from '../utils/pickUploads';
 import { notify } from '../utils/confirm';
@@ -108,6 +109,7 @@ export const UploadPanel: React.FC<{ onOpenHistory: () => void }> = ({ onOpenHis
   const items = useUploads();
   const [collapsed, setCollapsed] = useState(false);
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets(); // above the Android navigation buttons / iPhone home indicator
   const narrow = width < 480; // phones: full width with margins (a 380 px card would overflow to the left)
   useBottomOverlay(items.length > 0); // bottom controls (e.g. scroll to bottom) step aside
   if (items.length === 0) return null;
@@ -125,7 +127,11 @@ export const UploadPanel: React.FC<{ onOpenHistory: () => void }> = ({ onOpenHis
       : `${done} upload${done !== 1 ? 's' : ''} complete`;
 
   return (
-    <View style={[styles.panel, narrow && styles.panelNarrow]} testID="upload-panel" pointerEvents="box-none">
+    <View
+      style={[styles.panel, narrow && styles.panelNarrow, insets.bottom > 0 && { bottom: (narrow ? spacing.md : spacing.lg) + insets.bottom }]}
+      testID="upload-panel"
+      pointerEvents="box-none"
+    >
       <View style={styles.card}>
         <View style={styles.header}>
           <Pressable style={styles.headerText} onPress={() => setCollapsed(!collapsed)} testID="upload-panel-toggle">

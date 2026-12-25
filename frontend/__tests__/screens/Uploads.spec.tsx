@@ -255,6 +255,17 @@ describe('UploadPanel', () => {
     fireEvent.press(screen.getByTestId('upload-history-button'));
     expect(openHistory).toHaveBeenCalled();
   });
+
+  it('floats above the Android navigation buttons', async () => {
+    const safeArea = require('react-native-safe-area-context');
+    jest.spyOn(safeArea, 'useSafeAreaInsets').mockReturnValue({ top: 24, bottom: 48, left: 0, right: 0 });
+    jest.spyOn(uploadService, 'start').mockImplementation(() => new Promise(() => {}));
+    render(<UploadPanel onOpenHistory={jest.fn()} />);
+    act(() => uploadManager.add([file('bars.mp4', 10)], dest));
+    const panel = await screen.findByTestId('upload-panel');
+    const style = Object.assign({}, ...[panel.props.style].flat(3).filter(Boolean));
+    expect(style.bottom).toBeGreaterThanOrEqual(48);
+  });
 });
 
 describe('UploadsScreen', () => {
