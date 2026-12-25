@@ -6,7 +6,8 @@
  * `.pcs-upload-<id>.json` listing the chunks received. So an upload can be
  * paused and resumed — even after the agent restarts — and cancelled.
  * complete() checks every byte arrived, then renames the part to its final
- * name ("name (1).ext" on clashes; never overwrites).
+ * name ("name (1).ext" on clashes, unless the upload was started with `replace`:
+ * then it takes the existing file's place — never a folder's).
  *
  * Same safety rules as other changes: the folder is resolved inside a share
  * (ShareResolver.resolve, registered-disk boundary included), names are
@@ -35,6 +36,7 @@ export interface UploadStart extends UploadTarget {
   name: string;
   size: number;
   chunkSize: number;
+  replace?: boolean;
 }
 
 interface Sidecar {
@@ -42,6 +44,7 @@ interface Sidecar {
   size: number;
   chunkSize: number;
   received: number[];
+  replace?: boolean;
 }
 
 export const chunkCount = (size: number, chunkSize: number) => Math.ceil(size / chunkSize);
@@ -79,7 +82,7 @@ export class Uploads {
     }
 
     await fsp.writeFile(files.part, '');
-    const sidecar: Sidecar = { name, size: op.size, chunkSize: op.chunkSize, received: [] };
+    const sidecar: Sidecar = { name, size: op.size, chunkSize: op.chunkSize, received: [], ...(op.replace ? { replace: true } : {}) };
     await this.writeSidecar(files.sidecar, sidecar);
     return state(sidecar);
   }
@@ -123,7 +126,10 @@ export class Uploads {
       const size = (await fsp.stat(files.part)).size;
       if (size !== sidecar.size) throw new PathError('BAD_REQUEST', 'The received file has the wrong size');
 
-      const target = await uniqueTarget(files.dir, sidecar.name, false);
+      const wanted = path.join(files.dir, sidecar.name);
+      const replaceable = sidecar.replace && (await fsp.stat(wanted).then((s) => s.isFile(), () => false));
+      // rename() replaces an existing file atomically (also on Windows)
+      const target = replaceable ? wanted : await uniqueTarget(files.dir, sidecar.name, false);
       await fsp.rename(files.part, target);
       await fsp.rm(files.sidecar, { force: true });
       return { name: path.basename(target) };

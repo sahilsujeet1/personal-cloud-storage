@@ -78,6 +78,26 @@ describe('Uploads', () => {
     expect(fs.readFileSync(path.join(dir, 'Photos', 'note.txt'), 'utf8')).toBe('original');
   });
 
+  it('replaces the existing file when asked to (also after a resume)', async () => {
+    fs.writeFileSync(path.join(dir, 'Photos', 'note.txt'), 'original');
+    const id = randomUUID();
+    await uploads.start({ ...target(id), name: 'note.txt', size: 3, chunkSize: CHUNK, replace: true });
+    await new Uploads(shares).start({ ...target(id), name: 'note.txt', size: 3, chunkSize: CHUNK }); // resumed without the flag
+    await uploads.chunk({ ...target(id), index: 0 }, Buffer.from('new'));
+    expect(await uploads.complete(target(id))).toEqual({ name: 'note.txt' });
+    expect(fs.readFileSync(path.join(dir, 'Photos', 'note.txt'), 'utf8')).toBe('new');
+    expect(fs.readdirSync(path.join(dir, 'Photos')).filter((n) => !n.startsWith('.pcs-upload'))).toEqual(['note.txt']);
+  });
+
+  it('never replaces a folder: the upload gets "name (1)"', async () => {
+    fs.mkdirSync(path.join(dir, 'Photos', 'album'));
+    const id = randomUUID();
+    await uploads.start({ ...target(id), name: 'album', size: 3, chunkSize: CHUNK, replace: true });
+    await uploads.chunk({ ...target(id), index: 0 }, Buffer.from('new'));
+    expect(await uploads.complete(target(id))).toEqual({ name: 'album (1)' });
+    expect(fs.statSync(path.join(dir, 'Photos', 'album')).isDirectory()).toBe(true);
+  });
+
   it('uploads empty files', async () => {
     const id = randomUUID();
     await uploads.start({ ...target(id), name: 'empty.txt', size: 0, chunkSize: CHUNK });

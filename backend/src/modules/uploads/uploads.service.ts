@@ -55,6 +55,8 @@ export interface CreateUploadInput {
   path?: string;
   name?: string;
   size?: number;
+  /** Overwrite a file with the same name (otherwise the upload is saved as "name (1)") */
+  replace?: boolean;
 }
 
 export class UploadError extends Error {
@@ -135,7 +137,7 @@ export class UploadsService {
     );
     try {
       const state = await connection.request<UploadState>(
-        { op: 'uploadStart', ...target(row!), name, size, chunkSize: UPLOAD_CHUNK_BYTES },
+        { op: 'uploadStart', ...target(row!), name, size, chunkSize: UPLOAD_CHUNK_BYTES, replace: input.replace === true },
         AGENT_TIMEOUT_MS
       );
       return { upload: await this.summary(row!.id), chunkSize: UPLOAD_CHUNK_BYTES, received: state.received };

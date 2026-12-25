@@ -433,6 +433,10 @@ async function main() {
   const again = await api('POST', `/v1/devices/${deviceId}/uploads`, { token, body: { root, path: 'Uploads', name: 'movie.mkv', size: 5 } });
   assert((await putChunk(again.data.upload.id, 0, Buffer.from('hello'))).status === 200, 'small upload chunk');
   assert((await api('POST', `/v1/uploads/${again.data.upload.id}/complete`, { token, body: {} })).data.finalName === 'movie (1).mkv', 'never overwrites');
+  const replacing = await api('POST', `/v1/devices/${deviceId}/uploads`, { token, body: { root, path: 'Uploads', name: 'movie (1).mkv', size: 5, replace: true } });
+  assert((await putChunk(replacing.data.upload.id, 0, Buffer.from('HELLO'))).status === 200, 'replacing upload chunk');
+  assert((await api('POST', `/v1/uploads/${replacing.data.upload.id}/complete`, { token, body: {} })).data.finalName === 'movie (1).mkv', 'replace keeps the name');
+  assert(fs.readFileSync(path.join(share, 'Uploads', 'movie (1).mkv'), 'utf8') === 'HELLO', 'replace overwrote the file');
 
   const dropped = await api('POST', `/v1/devices/${deviceId}/uploads`, { token, body: { root, path: 'Uploads', name: 'unwanted.bin', size: chunkSize + 1 } });
   await putChunk(dropped.data.upload.id, 0, randomBytes(chunkSize));
@@ -440,11 +444,11 @@ async function main() {
   assert(JSON.stringify(fs.readdirSync(path.join(share, 'Uploads')).sort()) === '["movie (1).mkv","movie.mkv"]', `cancel removed temp files: ${fs.readdirSync(path.join(share, 'Uploads'))}`);
 
   const history = await api('GET', '/v1/uploads', { token });
-  assert(history.data.length === 3 && history.data.some((u) => u.id === uploadId && u.status === 'completed' && u.deviceName === 'E2E PC'), 'upload history');
+  assert(history.data.length === 4 && history.data.some((u) => u.id === uploadId && u.status === 'completed' && u.deviceName === 'E2E PC'), 'upload history');
   assert((await api('GET', '/v1/uploads', { token: stranger.token })).data.length === 0, "others don't see my uploads");
   assert((await api('POST', `/v1/uploads/${uploadId}/resume`, { token: stranger.token, body: {} })).status === 404, "others can't touch my uploads");
-  assert((await api('DELETE', '/v1/uploads', { token })).data.removed === 3, 'clear finished');
-  ok('Uploads: 3 chunks out of order, pause blocks stragglers, resume reports missing parts, base64 chunk, byte-identical, no overwrite, cancel cleans up, history');
+  assert((await api('DELETE', '/v1/uploads', { token })).data.removed === 4, 'clear finished');
+  ok('Uploads: 3 chunks out of order, pause blocks stragglers, resume reports missing parts, base64 chunk, byte-identical, no overwrite unless replace, cancel cleans up, history');
 
   // Photo previews (HEIC converted) and recursive search
   const sharp = require(require.resolve('sharp', { paths: [path.join(ROOT, 'client-service')] }));
