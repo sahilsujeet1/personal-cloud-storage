@@ -23,6 +23,13 @@ import { PathError } from './safe-path';
 import { ShareResolver } from './shares';
 
 export const PREVIEW_SIZES = [320, 1600];
+
+/** The preview was no longer wanted when its turn came. */
+export class PreviewCancelled extends PathError {
+  constructor() {
+    super('BAD_REQUEST', 'Preview cancelled');
+  }
+}
 const HEIC = new Set(['heic', 'heif']);
 const SUPPORTED = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'tif', 'tiff', 'avif', ...HEIC]);
 const MAX_INPUT_BYTES = 200 * 1024 * 1024;
@@ -53,7 +60,8 @@ export class Previews {
    * A JPEG preview no larger than size × size (never enlarged).
    * @throws PathError BAD_REQUEST (size / type) | NOT_A_FILE | NOT_FOUND | FORBIDDEN_PATH
    */
-  async preview(root: string, remotePath: string, size: number): Promise<{ meta: ReadMeta; stream: Readable }> {
+  /** @param signal cancelled while waiting for its turn: the preview isn't made (unless others want it too) */
+  async preview(root: string, remotePath: string, size: number, signal?: AbortSignal): Promise<{ meta: ReadMeta; stream: Readable }> {
     if (!PREVIEW_SIZES.includes(size)) throw new PathError('BAD_REQUEST', 'Unsupported preview size');
     const { target } = await this.shares.resolve(root, remotePath);
     const stats = await fsp.stat(target);
@@ -67,7 +75,7 @@ export class Previews {
     try {
       data = await fsp.readFile(cached);
     } catch {
-      data = await this.renderOnce(key, () => this.limit(() => this.render(target, size), size > 320), cached);
+      data = await this.renderShared(key, size, target, cached, signal);
     }
 
     const base = path.basename(target, path.extname(target));
@@ -95,6 +103,21 @@ export class Previews {
         .toBuffer();
     } catch {
       throw new PathError('BAD_REQUEST', 'This image could not be read');
+    }
+  }
+
+  /**
+   * One rendering per preview at a time: later requests wait for the same result. A
+   * rendering cancelled before it started (its requester left) is made again for the
+   * others who still want it.
+   */
+  private async renderShared(key: string, size: number, target: string, cached: string, signal?: AbortSignal): Promise<Buffer> {
+    for (;;) {
+      try {
+        return await this.renderOnce(key, () => this.limit(() => this.render(target, size), size > 320, signal), cached);
+      } catch (error) {
+        if (!(error instanceof PreviewCancelled) || signal?.aborted) throw error;
+      }
     }
   }
 
@@ -139,9 +162,13 @@ export class Previews {
   }
 
   /** At most MAX_PARALLEL at a time; `urgent` work (the viewer's photo) waits at the front. */
-  private async limit<T>(work: () => Promise<T>, urgent = false): Promise<T> {
+  private async limit<T>(work: () => Promise<T>, urgent = false, signal?: AbortSignal): Promise<T> {
     if (this.running >= MAX_PARALLEL) {
       await new Promise<void>((resolve) => (urgent ? this.waiting.unshift(resolve) : this.waiting.push(resolve)));
+    }
+    if (signal?.aborted) {
+      this.waiting.shift()?.(); // pass the turn on
+      throw new PreviewCancelled();
     }
     this.running++;
     try {

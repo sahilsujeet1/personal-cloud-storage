@@ -41,6 +41,8 @@ interface ActiveRead {
 export class RelayAgent extends EventEmitter {
   private ws?: WebSocket;
   private reads = new Map<string, ActiveRead>();
+  // Previews not started yet: the server may cancel them (nobody waiting any more)
+  private pendingPreviews = new Map<string, AbortController>();
   // uploadChunk requests waiting for their binary frame
   private chunkRequests = new Map<string, { message: Extract<ServerMessage, { t: 'req' }>; timer: NodeJS.Timeout }>();
   private backoffMs = MIN_BACKOFF_MS;
@@ -170,6 +172,7 @@ export class RelayAgent extends EventEmitter {
         void this.handleRequest(message);
         return;
       case 'cancel': {
+        this.pendingPreviews.get(message.id)?.abort();
         const read = this.reads.get(message.id);
         if (read) {
           this.reads.delete(message.id);
@@ -212,9 +215,18 @@ export class RelayAgent extends EventEmitter {
           });
         case 'read':
           return this.startStream(id, await this.fsHandler.read(message.root, message.path, message.range));
-        case 'preview':
+        case 'preview': {
           if (!this.previews) throw new PathError('BAD_REQUEST', 'Previews are not available on this computer');
-          return this.startStream(id, await this.previews.preview(message.root, message.path, message.size));
+          const cancel = new AbortController();
+          this.pendingPreviews.set(id, cancel);
+          try {
+            const opened = await this.previews.preview(message.root, message.path, message.size, cancel.signal);
+            if (cancel.signal.aborted) return; // the server stopped waiting
+            return this.startStream(id, opened);
+          } finally {
+            this.pendingPreviews.delete(id);
+          }
+        }
         case 'search':
           return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.search(message.root, message.path, message.query, message.limit) });
         case 'detect':

@@ -13,6 +13,8 @@ interface FileTileProps {
   variant: 'icons' | 'thumbnails';
   width: number;
   thumbnailUrl?: string;
+  /** Don't start loading the thumbnail now (e.g. a file is open in the viewer); loaded ones stay. */
+  paused?: boolean;
   onPress: (entry: Entry) => void;
   onLongPress?: (entry: Entry) => void;
   selectionMode?: boolean;
@@ -25,16 +27,19 @@ export const FileTile: React.FC<FileTileProps> = ({
   variant,
   width,
   thumbnailUrl,
+  paused = false,
   onPress,
   onLongPress,
   selectionMode = false,
   selected = false,
 }) => {
   const [thumbFailed, setThumbFailed] = useState(false);
+  const [thumbLoaded, setThumbLoaded] = useState(false);
   const isFolder = entry.type === 'dir';
   const kind = isFolder ? 'folder' : fileKind(entry.name);
   const previewHeight = variant === 'thumbnails' ? Math.round(width * 0.75) : Math.round(width * 0.62);
-  const showImage = variant === 'thumbnails' && kind === 'image' && !!thumbnailUrl && !thumbFailed;
+  // Paused: an unfinished thumbnail is dropped (its download stops) and loads again later
+  const showImage = variant === 'thumbnails' && kind === 'image' && !!thumbnailUrl && !thumbFailed && (!paused || thumbLoaded);
 
   return (
     <Pressable
@@ -54,6 +59,7 @@ export const FileTile: React.FC<FileTileProps> = ({
             source={{ uri: thumbnailUrl }}
             style={StyleSheet.absoluteFill}
             resizeMode="cover"
+            onLoad={() => setThumbLoaded(true)}
             onError={() => setThumbFailed(true)}
             testID={`thumbnail-${entry.name}`}
           />

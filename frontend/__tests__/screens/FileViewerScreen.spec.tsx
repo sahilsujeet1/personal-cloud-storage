@@ -87,11 +87,23 @@ describe('FileViewerScreen', () => {
       expect(screen.queryByTestId('viewer-prev-button')).toBeNull(); // first file
     });
 
-    it('pre-loads only neighbouring photos (previews), after the current file', async () => {
+    it("doesn't pre-load neighbouring photos while a video streams", async () => {
       openGallery(1);
       await screen.findByTestId('video-player');
-      await waitFor(() => expect(fileService.getStreamUrl).toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/a.jpg'), { timeout: 3000 });
-      expect(fileService.getStreamUrl).not.toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/c.txt');
+      await new Promise((resolve) => setTimeout(resolve, 1600)); // past the pre-load delay
+      expect(fileService.getStreamUrl).not.toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/a.jpg');
+    });
+
+    it('pre-loads only neighbouring photos (previews), after the current file', async () => {
+      render(
+        <FileViewerScreen
+          navigation={navigation}
+          route={{ params: { deviceId: 'dev-1', root: 'root-d', folder: 'Trip', files: [{ name: 'x.jpg', size: 1 }, { name: 'y.jpg', size: 1 }, { name: 'z.mp4', size: 1 }], index: 1 } }}
+        />
+      );
+      await screen.findByTestId('image-viewer');
+      await waitFor(() => expect(fileService.getStreamUrl).toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/x.jpg'), { timeout: 3000 });
+      expect(fileService.getStreamUrl).not.toHaveBeenCalledWith('dev-1', 'root-d', 'Trip/z.mp4');
     });
 
     it('shows a photo preview first and the original once zoomed in', async () => {

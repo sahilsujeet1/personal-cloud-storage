@@ -14,7 +14,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { fileService, Drive, Entry, joinPath, PropertiesResult, PREVIEW_TILE, SearchHit, SearchResult, withPreview } from '../services/file.service';
 import { deviceService } from '../services/device.service';
 import { storageService } from '../services/storage.service';
@@ -103,6 +103,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const [storageUnlocking, setStorageUnlocking] = useState(false);
   const openedInitial = useRef(false);
   const { download, overlay: transferOverlay } = useFileTransfer(deviceId);
+  const focused = useIsFocused();
   const jump = useScrollJump();
 
   const handleError = useCallback(
@@ -829,6 +830,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       variant={layout === 'thumbnails' ? 'thumbnails' : 'icons'}
       width={tileWidth}
       thumbnailUrl={thumbnails[item.name]}
+      paused={!focused} // a file open in the viewer gets the connection; the rest load on return
       onPress={pressItem}
       onLongPress={longPressItem}
       selectionMode={selectionMode}

@@ -9,6 +9,7 @@ jest.mock('@react-navigation/native', () => ({
     params: {},
   })),
   useFocusEffect: jest.fn(),
+  useIsFocused: jest.fn(() => true),
 }));
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
