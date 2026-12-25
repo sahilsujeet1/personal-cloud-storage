@@ -35,6 +35,7 @@ import { FileTile } from '../components/FileTile';
 import { useFileLayout, useGroupBy, useSortOrder } from '../state/preferences';
 import { arrange, CATEGORY_LABELS, DATE_LABELS, Filters, filtersActive, NO_FILTERS, SIZE_BUCKETS } from '../utils/arrange';
 import { ArrangeMenu } from '../components/ArrangeMenu';
+import { useScrollJump } from '../components/ScrollJump';
 import { fileKind } from '../utils/fileKind';
 import { confirmAction, notify } from '../utils/confirm';
 import { SelectionBar, SelectionAction } from '../components/SelectionBar';
@@ -102,6 +103,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const [storageUnlocking, setStorageUnlocking] = useState(false);
   const openedInitial = useRef(false);
   const { download, overlay: transferOverlay } = useFileTransfer(deviceId);
+  const jump = useScrollJump();
 
   const handleError = useCallback(
     (err: any, fallback: string, retry?: () => void) => {
@@ -863,6 +865,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       const where = scope === 'below' ? `${scopeName} and subfolders` : scopeName;
       return (
         <FlatList
+          {...jump.listProps}
           data={result?.results || []}
           keyExtractor={(hit) => hit.path}
           contentContainerStyle={styles.entriesList}
@@ -943,6 +946,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     if (!drive) {
       return (
         <FlatList
+          {...jump.listProps}
           data={drives}
           keyExtractor={(item) => item.id}
           renderItem={renderDrive}
@@ -980,6 +984,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     if (groupBy !== 'none' && layout === 'list') {
       return (
         <SectionList
+          {...jump.listProps}
           key="list-grouped"
           sections={arranged.sections.map((sec) => ({ ...sec, count: sec.data.length }))}
           keyExtractor={(item) => `${item.type}:${item.name}`}
@@ -1003,6 +1008,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       });
       return (
         <SectionList
+          {...jump.listProps}
           key={`grid-grouped-${layout}-${columns}`}
           sections={sections}
           keyExtractor={(row) => row.map((e) => `${e.type}:${e.name}`).join('|')}
@@ -1019,6 +1025,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     if (layout === 'list') {
       return (
         <FlatList
+          {...jump.listProps}
           key="list"
           data={visibleEntries}
           keyExtractor={(item) => `${item.type}:${item.name}`}
@@ -1033,6 +1040,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     }
     return (
       <FlatList
+        {...jump.listProps}
         key={`grid-${layout}-${columns}`} // FlatList can't change numColumns in place
         data={visibleEntries}
         numColumns={columns}
@@ -1185,7 +1193,10 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         </View>
       )}
       </View>
-      {renderBody()}
+      <View style={styles.body}>
+        {renderBody()}
+        {jump.buttons}
+      </View>
       {transferOverlay}
       <ArrangeMenu
         visible={arrangeOpen}
@@ -1356,6 +1367,9 @@ const ToolbarButton: React.FC<ToolbarButtonProps> = ({ icon, label, onPress, com
 );
 
 const styles = StyleSheet.create({
+  body: {
+    flex: 1,
+  },
   toolbarButton: {
     flexDirection: 'row',
     alignItems: 'center',

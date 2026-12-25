@@ -9,6 +9,7 @@ import { confirmAction, notify } from '../utils/confirm';
 import { ShareModal } from '../components/ShareModal';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Screen } from '../components/ui/Screen';
+import { useScrollJump } from '../components/ScrollJump';
 import { colors, radius, shadow, spacing } from '../theme';
 
 type Tab = 'mine' | 'received';
@@ -16,6 +17,7 @@ type Tab = 'mine' | 'received';
 /** Links I shared (manage access, copy, stop sharing) and links shared with me. */
 const SharedLinksScreen: React.FC<any> = ({ navigation }) => {
   const [tab, setTab] = useState<Tab>('mine');
+  const jump = useScrollJump();
   const [mine, setMine] = useState<ShareSummary[]>([]);
   const [received, setReceived] = useState<ReceivedShare[]>([]);
   const [loading, setLoading] = useState(true);
@@ -137,6 +139,7 @@ const SharedLinksScreen: React.FC<any> = ({ navigation }) => {
         <EmptyState icon="alert-circle-outline" tone="danger" title="Something went wrong" message={error} />
       ) : tab === 'mine' ? (
         <FlatList
+          {...jump.listProps}
           data={mine}
           keyExtractor={(s) => s.id}
           renderItem={renderMine}
@@ -152,6 +155,7 @@ const SharedLinksScreen: React.FC<any> = ({ navigation }) => {
         />
       ) : (
         <FlatList
+          {...jump.listProps}
           data={received}
           keyExtractor={(s) => s.token}
           renderItem={renderReceived}
@@ -162,6 +166,7 @@ const SharedLinksScreen: React.FC<any> = ({ navigation }) => {
           }
         />
       )}
+      {jump.buttons}
 
       <ShareModal
         visible={!!editing}

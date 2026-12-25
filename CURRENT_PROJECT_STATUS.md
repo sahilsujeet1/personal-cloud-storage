@@ -9,6 +9,8 @@
 
 **Next up:** phone backup sync (Google Photos-style, planned for later), running the Android/iOS apps on real devices, and deployment over HTTPS. See `docs/AI_AGENT_CONTEXT.md` §8.
 
+**Scroll buttons (2026-12-25):** on phones, long lists get a small translucent "to the top" button in the top-right corner once you scroll down, and "to the bottom" in the bottom-right corner until you reach the end (it steps aside while the upload panel is open). Opening a file and going back keeps the folder where you were.
+
 **Agent keeps running (2026-12-25):** if the PCS server is down or unreachable, the agent waits and tries again (after 1 s, 2 s, 4 s … up to every minute) instead of stopping, both while pairing and once paired. Pairing codes now last 5 minutes, and the agent shows a new code by itself when one expires.
 
 **Web too (2026-12-25):** the web app's sign-in screen shows and can change the server address, and My Devices shows the connection. A web page opened over https (e.g. on Cloudflare) can't use the PC's http Wi-Fi address (browsers block it) and says so; opened over http on the home network it connects directly like the phones.

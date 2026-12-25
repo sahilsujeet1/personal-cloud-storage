@@ -11,6 +11,7 @@ import { FolderItem } from '../components/FolderItem';
 import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Screen } from '../components/ui/Screen';
+import { useScrollJump } from '../components/ScrollJump';
 import { colors, radius, shadow, spacing } from '../theme';
 
 interface Row {
@@ -28,6 +29,7 @@ interface Row {
  * Route params: { token, signedIn }
  */
 const SharedViewScreen: React.FC<any> = ({ navigation, route }) => {
+  const jump = useScrollJump();
   const { token } = route.params;
   const signedIn: boolean = !!route.params?.signedIn;
   const [share, setShare] = useState<PublicShareView | null>(null);
@@ -178,6 +180,7 @@ const SharedViewScreen: React.FC<any> = ({ navigation, route }) => {
   return (
     <Screen>
       <FlatList
+        {...jump.listProps}
         data={rows}
         keyExtractor={(row) => `${row.index}:${row.path}:${row.name}`}
         contentContainerStyle={styles.content}
@@ -242,6 +245,7 @@ const SharedViewScreen: React.FC<any> = ({ navigation, route }) => {
         }
         ListEmptyComponent={loading ? <ActivityIndicator color={colors.primary} /> : <Text style={styles.empty}>This folder is empty</Text>}
       />
+      {jump.buttons}
       {overlay}
     </Screen>
   );

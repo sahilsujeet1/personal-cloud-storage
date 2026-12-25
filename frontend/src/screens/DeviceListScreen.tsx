@@ -18,6 +18,7 @@ import { useDismissedVolumes, useStorageOverview } from '../state/storageOvervie
 import DeviceCard from '../components/DeviceCard';
 import StorageCard from '../components/StorageCard';
 import { ConnectionStatus } from '../components/ConnectionStatus';
+import { useScrollJump } from '../components/ScrollJump';
 import { PasswordModal } from '../components/PasswordModal';
 import { StoragePasswordModal } from '../components/StoragePasswordModal';
 import { TextPromptModal } from '../components/TextPromptModal';
@@ -37,6 +38,7 @@ const DeviceListScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const navigation = useNavigation<any>();
+  const jump = useScrollJump();
   const { overview, refresh: refreshStorage } = useStorageOverview();
   const [dismissed, dismiss] = useDismissedVolumes();
 
@@ -301,6 +303,7 @@ const DeviceListScreen: React.FC = () => {
   return (
     <Screen>
       <FlatList
+        {...jump.listProps}
         data={devices}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.list}
@@ -312,6 +315,7 @@ const DeviceListScreen: React.FC = () => {
         )}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} testID="devices-refresh-control" />}
       />
+      {jump.buttons}
 
       <Modal visible={!!menuFor} transparent animationType={MODAL_ANIMATION} onRequestClose={() => setMenuFor(null)}>
         <Pressable style={styles.menuOverlay} onPress={() => setMenuFor(null)}>
