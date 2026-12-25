@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { blockedByPage, checkServer, getHomeUrl, isServerConfigured, normalizeServerUrl, setServerUrl } from '../services/api';
 import { checkRoute } from '../services/serverRoute';
@@ -19,6 +19,8 @@ export const ServerSettings = ({ onChanged }: { onChanged?: () => void }) => {
   const [value, setValue] = useState(isServerConfigured() ? display(getHomeUrl()) : '');
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
+  // Web + https address that didn't answer: maybe the browser doesn't trust its certificate yet
+  const [certificateFor, setCertificateFor] = useState<string | null>(null);
 
   const connect = async () => {
     const url = normalizeServerUrl(value);
@@ -32,9 +34,12 @@ export const ServerSettings = ({ onChanged }: { onChanged?: () => void }) => {
     }
     setChecking(true);
     setError('');
+    setCertificateFor(null);
     try {
       if (!(await checkServer(url))) {
-        setError(`No PCS server answered at ${display(url)}. Check the address, that the backend is running, and that the phone is on the same Wi-Fi.`);
+        const device = Platform.OS === 'web' ? 'this device' : 'the phone';
+        setError(`No PCS server answered at ${display(url)}. Check the address, that the backend is running, and that ${device} is on the same network.`);
+        if (Platform.OS === 'web' && /^https:/i.test(url)) setCertificateFor(url);
         return;
       }
       await setServerUrl(url);
@@ -82,6 +87,19 @@ export const ServerSettings = ({ onChanged }: { onChanged?: () => void }) => {
         testID="server-input"
       />
       {error ? <Text style={styles.error}>{error}</Text> : null}
+      {certificateFor ? (
+        <Text style={styles.help} testID="server-certificate-help">
+          Is this your computer's local https address (port 3443)? Your browser has to trust its certificate first:{' '}
+          <Text style={styles.link} onPress={() => Linking.openURL(`${certificateFor}/v1/health`)} testID="server-certificate-open">
+            open the address
+          </Text>
+          , choose Advanced → Proceed (it's your computer's own certificate), then press Connect again. To stop the warning for good,{' '}
+          <Text style={styles.link} onPress={() => Linking.openURL(`${certificateFor}/v1/server/certificate`)} testID="server-certificate-download">
+            download the certificate
+          </Text>{' '}
+          and install it as trusted on this device.
+        </Text>
+      ) : null}
       <Button title="Connect" loadingTitle="Checking…" icon="link" onPress={connect} loading={checking} testID="server-connect" />
     </View>
   );

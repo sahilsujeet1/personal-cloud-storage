@@ -7,7 +7,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { ServerModule } from '../../src/modules/server/server.module';
 import { signToken } from '../../src/modules/auth/tokens';
-import { serverId } from '../../src/modules/server/lan-addresses';
+import { serverId, setLanHttpsPort } from '../../src/modules/server/lan-addresses';
 
 describe('Server info (integration)', () => {
   let app: INestApplication;
@@ -30,6 +30,21 @@ describe('Server info (integration)', () => {
     const res = await request(app.getHttpServer()).get('/api/v1/health').expect(200);
     expect(res.body).toMatchObject({ status: 'ok', serverId: serverId() });
     expect(new Date(res.body.time).getTime()).toBeGreaterThan(0);
+  });
+
+  it('offers the local https certificate for download (only while that address is on)', async () => {
+    await request(app.getHttpServer()).get('/api/v1/server/certificate').expect(404);
+    setLanHttpsPort(3443, '-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n');
+    try {
+      const res = await request(app.getHttpServer()).get('/api/v1/server/certificate').buffer(true).parse((r, done) => {
+        let body = '';
+        r.on('data', (c: Buffer) => (body += c)).on('end', () => done(null, body));
+      }).expect(200);
+      expect(res.headers['content-disposition']).toContain('pcs-local-network.crt');
+      expect(res.body).toContain('BEGIN CERTIFICATE');
+    } finally {
+      setLanHttpsPort(null);
+    }
   });
 
   it('tells anyone which server this is', async () => {

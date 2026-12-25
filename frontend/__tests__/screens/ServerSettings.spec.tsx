@@ -121,3 +121,25 @@ describe('ServerSettings on an https web page', () => {
     expect(get).not.toHaveBeenCalled();
   });
 });
+
+describe('ServerSettings: local https address on the web', () => {
+  const { Platform, Linking } = require('react-native');
+  const originalOS = Platform.OS;
+  afterEach(() => Object.defineProperty(Platform, 'OS', { get: () => originalOS, configurable: true }));
+
+  it('explains how to trust the computer’s certificate when its https address does not answer', async () => {
+    Object.defineProperty(Platform, 'OS', { get: () => 'web', configurable: true });
+    jest.spyOn(axios, 'get').mockRejectedValue(new Error('Network Error')); // what an untrusted certificate looks like
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    render(<ServerSettings />);
+    fireEvent.press(screen.getByTestId('server-change'));
+    fireEvent.changeText(screen.getByTestId('server-input'), 'https://192.168.2.184:3443');
+    fireEvent.press(screen.getByTestId('server-connect'));
+
+    expect(await screen.findByTestId('server-certificate-help')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('server-certificate-open'));
+    expect(open).toHaveBeenCalledWith('https://192.168.2.184:3443/api/v1/health');
+    fireEvent.press(screen.getByTestId('server-certificate-download'));
+    expect(open).toHaveBeenCalledWith('https://192.168.2.184:3443/api/v1/server/certificate');
+  });
+});
