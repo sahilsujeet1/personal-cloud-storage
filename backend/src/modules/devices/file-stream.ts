@@ -52,6 +52,16 @@ export async function streamFile(options: StreamFileOptions): Promise<void> {
   res.on?.('close', () => gone.abort());
 
   if (preview && !download && PREVIEW_SIZES.includes(preview) && canPreview(path)) {
+    // Thumbnails turned off on the computer: don't send the full original for a tile
+    let thumbnailsOff = false;
+    try {
+      thumbnailsOff = !!relay.get(deviceId).capabilities?.has('no-thumbnails');
+    } catch {
+      // offline: reported below
+    }
+    if (preview <= 320 && thumbnailsOff) {
+      throw new HttpException({ error: 'Thumbnails are turned off on this computer', code: 'THUMBNAILS_OFF' }, HttpStatus.NOT_FOUND);
+    }
     try {
       const { meta, stream } = await relay.get(deviceId).openPreview(root, path, preview, gone.signal);
       res.status(HttpStatus.OK);

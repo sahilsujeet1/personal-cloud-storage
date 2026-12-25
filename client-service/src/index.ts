@@ -17,6 +17,9 @@
  *   PCS_READ_ONLY         "true" to refuse every change (copy/move/rename/delete/new folder)
  *   PCS_AGENT_CONFIG      config file path (default ~/.pcs-agent/config.json)
  *   PCS_VOLUME_POLL_MS    how often to check for attached/removed disks (default 3000)
+ *   PCS_THUMBNAILS        "off": no thumbnails for the app's tiles (it shows icons)
+ *   PCS_PREVIEWS          "off": no viewer previews (originals are sent; iPhone HEIC then only shows in Safari)
+ *   PCS_PREVIEW_PREGENERATE "off": make thumbnails only when asked for (not after listing a folder)
  *   PCS_PARENT_PID        set by the PCS server when it runs this agent for its own computer:
  *                         the agent exits when that server process is gone
  */
@@ -28,7 +31,7 @@ import { isCertificateError, postWithCa, serverTls } from './server-tls';
 import { FsHandler } from './relay/fs-handler';
 import { FileOps } from './relay/file-ops';
 import { Uploads } from './relay/uploads';
-import { Previews } from './relay/previews';
+import { Previews, previewOptionsFromEnv } from './relay/previews';
 import { RelayAgent } from './relay/relay-agent';
 import { ShareResolver } from './relay/shares';
 import { VolumeMonitor } from './relay/volumes';
@@ -142,9 +145,13 @@ async function main(): Promise<void> {
     console.log('  Waiting for confirmation…');
   }
 
+  const previewOptions = previewOptionsFromEnv();
+  const off = [!previewOptions.thumbnails && 'thumbnails', !previewOptions.viewer && 'viewer previews', !previewOptions.pregenerate && 'background thumbnails'].filter(Boolean);
+  if (off.length) console.log(`Turned off: ${off.join(', ')}`);
   const readOnly = process.env.PCS_READ_ONLY === 'true';
   if (readOnly) console.log('Read-only mode: copy, move, rename, delete and new folder are turned off.');
-  const agent = new RelayAgent(RELAY_URL, config.deviceToken!, new FsHandler(shares), new FileOps(shares, { readOnly }), new Uploads(shares, { readOnly }), new Previews(shares), { ca: tls.ca });
+  const previews = new Previews(shares, previewOptions);
+  const agent = new RelayAgent(RELAY_URL, config.deviceToken!, new FsHandler(shares), new FileOps(shares, { readOnly }), new Uploads(shares, { readOnly }), previews, { ca: tls.ca });
 
   // Server down or unreachable: keep retrying (1 s doubling to 60 s), one line per try
   let online = false;
@@ -185,6 +192,7 @@ async function main(): Promise<void> {
     console.log('\nShutting down…');
     agent.stop();
     volumes.stop();
+    void previews.close();
     setTimeout(() => process.exit(0), 200);
   };
   process.on('SIGINT', shutdown);
