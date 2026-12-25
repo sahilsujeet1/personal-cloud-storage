@@ -1,7 +1,8 @@
 /**
  * Choosing files to upload on Android/iOS: any files (document picker) or
  * photos and videos from the gallery (image picker). Folders can't be picked
- * on phones.
+ * on phones. Photos and videos are uploaded as stored (HEIC/HEVC originals),
+ * Live Photos with their motion video.
  */
 
 import * as DocumentPicker from 'expo-document-picker';
@@ -20,28 +21,57 @@ async function sizeOf(uri: string, known?: number | null): Promise<number> {
   return info.exists && typeof (info as any).size === 'number' ? (info as any).size : 0;
 }
 
+const extensionOf = (name: string) => (/\.[^./]+$/.exec(name)?.[0] ?? '');
+const baseOf = (name: string) => name.slice(0, name.length - extensionOf(name).length);
+
+/**
+ * The files for one picked photo or video: the original file and, for an iPhone
+ * Live Photo, its motion video named like the photo (IMG_1234.HEIC + IMG_1234.MOV,
+ * as the iPhone stores them, so the two can be paired again).
+ */
+async function mediaFiles(asset: ImagePicker.ImagePickerAsset, index: number): Promise<PickedFile[]> {
+  const isVideo = asset.type === 'video';
+  const fromUri = extensionOf(asset.uri.split('/').pop() || '');
+  const fallback = `${isVideo ? 'video' : 'photo'}-${Date.now()}-${index}${fromUri || (isVideo ? '.mov' : '.heic')}`;
+  // The library's name, with the extension of the file actually handed over (a converted copy is named for what it is)
+  const stored = asset.fileName;
+  const name = !stored
+    ? fallback
+    : fromUri && fromUri.toLowerCase() !== extensionOf(stored).toLowerCase()
+      ? `${baseOf(stored)}${fromUri}`
+      : stored;
+  const files: PickedFile[] = [{ name, size: await sizeOf(asset.uri, asset.fileSize), source: { kind: 'uri', uri: asset.uri } }];
+
+  const video = asset.pairedVideoAsset;
+  if (video?.uri) {
+    const videoExt = extensionOf(video.fileName || video.uri.split('/').pop() || '') || '.mov';
+    files.push({
+      name: `${baseOf(name)}${videoExt}`,
+      size: await sizeOf(video.uri, video.fileSize),
+      source: { kind: 'uri', uri: video.uri },
+    });
+  }
+  return files;
+}
+
 /** Resolves with nothing if the user cancels or denies access. */
 export async function pickUploads(kind: PickKind, _onPreparing?: () => void): Promise<PickedFile[]> {
   if (kind === 'media') {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) throw new Error('Allow access to your photos to upload them');
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.All,
+      // Live Photos come back as the unaltered photo plus its motion video (iOS)
+      mediaTypes: ['images', 'videos', 'livePhotos'],
       allowsMultipleSelection: true,
       quality: 1, // the original, not a recompressed copy
       exif: false,
+      // iOS: the file as stored (HEIC/HEVC), not a JPEG/H.264 copy made for compatibility
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+      // iOS: fetch originals kept in iCloud ("Optimise iPhone Storage") instead of failing
+      shouldDownloadFromNetwork: true,
     });
     if (result.canceled) return [];
-    return Promise.all(
-      result.assets.map(async (asset, i) => {
-        const fallback = `${asset.type === 'video' ? 'video' : 'photo'}-${Date.now()}-${i}.${asset.type === 'video' ? 'mp4' : 'jpg'}`;
-        return {
-          name: asset.fileName || asset.uri.split('/').pop() || fallback,
-          size: await sizeOf(asset.uri, asset.fileSize),
-          source: { kind: 'uri' as const, uri: asset.uri },
-        };
-      })
-    );
+    return (await Promise.all(result.assets.map(mediaFiles))).flat();
   }
 
   const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
