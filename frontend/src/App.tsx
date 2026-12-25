@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { ActivityIndicator, Platform, View, StyleSheet } from 'react-native';
+import { ActivityIndicator, AppState, Platform, View, StyleSheet } from 'react-native';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef, LinkingOptions } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -138,6 +138,14 @@ const App: React.FC = () => {
     setReturnToShare(null);
   }, [userToken, returnToShare]);
 
+  // Back in front (app, or browser tab): end a web session whose hour is up
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void authService.checkExpiry();
+    });
+    return () => subscription.remove();
+  }, []);
+
   // Signed in: learn the server's local-network addresses (to connect directly on the same Wi-Fi)
   useEffect(() => {
     if (userToken) void learnLanAddresses();
@@ -156,8 +164,12 @@ const App: React.FC = () => {
         await loadServerUrl(); // the server chosen on the sign-in screen
         void startServerRoute(); // direct on the same Wi-Fi when possible, else that address
         const token = await authService.getStoredToken();
-        const isValid = token ? await authService.isTokenValid() : false;
-        setUserToken(token && isValid ? token : null);
+        let restored = token && (await authService.isTokenValid()) ? token : null;
+        // Ended while the app was closed: phone apps renew; the web signs in again
+        if (token && !restored) restored = await authService.refreshToken().catch(() => null);
+        if (token && !restored) await authService.logout('expired');
+        setUserToken(restored);
+        if (restored) authService.watchExpiry();
       } catch (e) {
         console.error('Failed to restore token:', e);
         setUserToken(null);

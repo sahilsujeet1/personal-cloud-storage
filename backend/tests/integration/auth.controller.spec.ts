@@ -36,6 +36,8 @@ describe('AuthController (Integration Tests)', () => {
       login: jest.fn(),
       generateToken: jest.fn(),
       generateRefreshToken: jest.fn(),
+      startSession: jest.fn(),
+      endSession: jest.fn(),
       getCurrentUser: jest.fn(),
       logout: jest.fn(),
       refreshAccessToken: jest.fn(),
@@ -84,8 +86,7 @@ describe('AuthController (Integration Tests)', () => {
         email: validUser.email,
         username: validUser.username,
       });
-      authService.generateToken.mockResolvedValueOnce('token-jwt');
-      authService.generateRefreshToken.mockResolvedValueOnce('refresh-token-jwt');
+      authService.startSession.mockResolvedValueOnce({ token: 'token-jwt', refreshToken: 'refresh-token-jwt', expiresIn: 86400 });
 
       // WHEN: POST /api/v1/auth/register called
       const response = await request(app.getHttpServer())

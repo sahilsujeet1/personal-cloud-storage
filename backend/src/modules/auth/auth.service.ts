@@ -12,9 +12,10 @@
 
 import * as bcrypt from 'bcrypt';
 import { v4 as uuidv4 } from 'uuid';
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleInit } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service';
 import { signToken, verifyToken, TokenType } from './tokens';
+import { forgetSession, setSessionLookup } from './sessions';
 
 // Custom error types
 export class AuthError extends Error {
@@ -57,8 +58,14 @@ export class TokenExpiredError extends AuthError {
 // Constants
 const BCRYPT_COST = 12;
 const PASSWORD_MIN_LENGTH = 8;
-export const JWT_EXPIRY_SECONDS = 86400; // 24 hours
+export const JWT_EXPIRY_SECONDS = 86400; // 24 hours (phone apps; renewed with the refresh token)
 const REFRESH_EXPIRY_SECONDS = 7 * 24 * 60 * 60; // 7 days
+/** Web sessions end after one hour (no refresh token): sign in again. */
+export const WEB_SESSION_SECONDS = 60 * 60;
+
+/** Who signs in: the web app (short sessions) or a phone app. */
+export type SessionClient = 'web' | 'app';
+export const sessionClient = (value: unknown): SessionClient => (value === 'app' ? 'app' : 'web');
 
 // DTO types
 export interface RegisterRequest {
@@ -80,7 +87,7 @@ export interface LoginRequest {
 
 export interface LoginResponse {
   token: string;
-  refreshToken: string;
+  refreshToken?: string; // phone apps only
   expiresIn: number;
 }
 
@@ -89,6 +96,7 @@ export interface TokenPayload {
   type: TokenType;
   iat: number; // issued at
   exp: number; // expiration
+  sid?: string; // sign-in session
 }
 
 export interface UserProfile {
@@ -99,8 +107,46 @@ export interface UserProfile {
 }
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
   constructor(private db: DatabaseService) {}
+
+  onModuleInit(): void {
+    // Guards check every token's session here (revoked sessions end their tokens)
+    setSessionLookup(async (sid) => {
+      const row = await this.db.queryOne<{ revoked_at: Date | null; expires_at: Date }>(
+        'SELECT revoked_at, expires_at FROM auth_sessions WHERE id = $1',
+        [sid]
+      );
+      return row ? { revokedAt: row.revoked_at, expiresAt: row.expires_at } : null;
+    });
+  }
+
+  /**
+   * Starts a sign-in session and issues its tokens. Web: a 1-hour access token, no
+   * refresh token. Phone apps: a 24-hour access token and a 7-day refresh token.
+   */
+  async startSession(userId: string, client: SessionClient): Promise<LoginResponse> {
+    const lifetime = client === 'web' ? WEB_SESSION_SECONDS : REFRESH_EXPIRY_SECONDS;
+    const session = await this.db.queryOne<{ id: string }>(
+      `INSERT INTO auth_sessions (user_id, client, expires_at) VALUES ($1, $2, NOW() + make_interval(secs => $3)) RETURNING id`,
+      [userId, client, lifetime]
+    );
+    const sid = session!.id;
+    if (client === 'web') {
+      return { token: signToken({ sub: userId, type: 'access', sid }, WEB_SESSION_SECONDS), expiresIn: WEB_SESSION_SECONDS };
+    }
+    return {
+      token: signToken({ sub: userId, type: 'access', sid }, JWT_EXPIRY_SECONDS),
+      refreshToken: signToken({ sub: userId, type: 'refresh', sid }, REFRESH_EXPIRY_SECONDS),
+      expiresIn: JWT_EXPIRY_SECONDS,
+    };
+  }
+
+  /** Signing out: the session's tokens stop working at once. */
+  async endSession(sid: string): Promise<void> {
+    await this.db.query('UPDATE auth_sessions SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL', [sid]);
+    forgetSession(sid);
+  }
 
   /**
    * Register a new user
@@ -170,7 +216,7 @@ export class AuthService {
    * @throws InvalidCredentialsError if email not found or password wrong
    * @throws RateLimitError if too many failed attempts (future implementation)
    */
-  async login(email: string, password: string): Promise<LoginResponse> {
+  async login(email: string, password: string, client: SessionClient = 'web'): Promise<LoginResponse> {
     // Find user by email (case-insensitive)
     const user = await this.db.queryOne(
       'SELECT id, email, password_hash FROM users WHERE email = $1 AND deleted_at IS NULL',
@@ -188,15 +234,7 @@ export class AuthService {
       throw new InvalidCredentialsError();
     }
 
-    // Generate tokens
-    const token = await this.generateToken(user.id);
-    const refreshToken = await this.generateRefreshToken(user.id);
-
-    return {
-      token,
-      refreshToken,
-      expiresIn: JWT_EXPIRY_SECONDS,
-    };
+    return this.startSession(user.id, client);
   }
 
   /**
@@ -206,8 +244,8 @@ export class AuthService {
    * Token expires in 24 hours
    * Algorithm: HS256
    */
-  async generateToken(userId: string): Promise<string> {
-    return signToken({ sub: userId, type: 'access' }, JWT_EXPIRY_SECONDS);
+  async generateToken(userId: string, sid?: string): Promise<string> {
+    return signToken({ sub: userId, type: 'access', ...(sid ? { sid } : {}) }, JWT_EXPIRY_SECONDS);
   }
 
   /**

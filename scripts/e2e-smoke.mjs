@@ -122,8 +122,19 @@ async function main() {
   const me = await api('GET', '/v1/auth/me', { token });
   assert(me.status === 200 && me.data.email === email, 'me returns the real user');
   assert((await api('GET', '/v1/devices')).status === 401, 'devices require auth');
-  assert((await api('GET', '/v1/devices', { token: login.data.refreshToken })).status === 401, 'refresh token is not an access token');
-  ok('User registered, logged in; unauthenticated and refresh-token access rejected');
+  assert(login.data.expiresIn === 3600 && !login.data.refreshToken, `web sign-in: 1-hour session, no refresh token (${JSON.stringify(login.data)})`);
+  // A phone app's session: refresh token works until it signs out; then everything of that session is refused
+  const app = await api('POST', '/v1/auth/login', { body: { email, password: 'Str0ng!Passw0rd', client: 'app' } });
+  assert(app.status === 200 && app.data.refreshToken && app.data.expiresIn === 86400, `app sign-in → ${JSON.stringify(app.data)}`);
+  assert((await api('GET', '/v1/devices', { token: app.data.refreshToken })).status === 401, 'refresh token is not an access token');
+  const renewed = await api('POST', '/v1/auth/refresh', { body: { refreshToken: app.data.refreshToken } });
+  assert(renewed.status === 200 && renewed.data.token, `refresh → ${renewed.status}`);
+  assert((await api('POST', '/v1/auth/logout', { token: app.data.token, body: {} })).status === 200, 'sign out');
+  const afterOut = await api('GET', '/v1/auth/me', { token: renewed.data.token });
+  assert(afterOut.status === 401 && afterOut.data.code === 'SESSION_ENDED', `token of a signed-out session → ${afterOut.status} ${JSON.stringify(afterOut.data)}`);
+  assert((await api('POST', '/v1/auth/refresh', { body: { refreshToken: app.data.refreshToken } })).status === 401, 'refresh after sign-out refused');
+  assert((await api('GET', '/v1/auth/me', { token })).status === 200, 'other sessions unaffected');
+  ok('Sign-in sessions: web 1 h without refresh; app refresh; sign-out revokes the session at once; unauthenticated and refresh-token access rejected');
 
   // Agent pairs
   // NODE_ENV=test lets the agent read fake disks from PCS_TEST_VOLUMES_FILE

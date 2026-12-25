@@ -178,7 +178,7 @@ export class RemoteFsController {
     }
 
     return {
-      url: signedStreamUrl(req.user.userId, deviceId, root, path, grants.length ? { sv: grants } : {}),
+      url: signedStreamUrl(req.user.userId, deviceId, root, path, { ...(grants.length ? { sv: grants } : {}), ...sessionClaim(req) }),
       expiresIn: STREAM_LINK_EXPIRY_SECONDS,
     };
   }
@@ -409,7 +409,7 @@ export class RemoteFsController {
       throw toHttpException(error);
     }
 
-    const extra = grants.length ? { sv: grants } : {};
+    const extra = { ...(grants.length ? { sv: grants } : {}), ...sessionClaim(req) };
     const links: Record<string, string> = {};
     for (const path of paths) {
       links[path] = signedStreamUrl(req.user.userId, deviceId, root, path, extra);
@@ -417,6 +417,9 @@ export class RemoteFsController {
     return { links, expiresIn: STREAM_LINK_EXPIRY_SECONDS };
   }
 }
+
+/** File links of a signed-in user end with their sign-in session (share links don't). */
+const sessionClaim = (req: any) => (req.user?.sessionId ? { sid: req.user.sessionId } : {});
 
 /** URL (relative to the API base) that streams one file without an auth header. */
 export function signedStreamUrl(userId: string, deviceId: string, root: string, path: string, extra: Record<string, unknown> = {}): string {

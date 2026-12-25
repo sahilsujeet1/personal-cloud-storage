@@ -24,6 +24,7 @@ describe('Rate limiting (integration)', () => {
             register: jest.fn().mockResolvedValue({ userId: 'u', email: 'a@b.co', username: 'a' }),
             generateToken: jest.fn().mockResolvedValue('t'),
             generateRefreshToken: jest.fn().mockResolvedValue('r'),
+            startSession: jest.fn().mockResolvedValue({ token: 't', expiresIn: 3600 }),
           },
         },
       ],

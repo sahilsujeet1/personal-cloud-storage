@@ -33,7 +33,7 @@ describe('HeaderActions', () => {
 
   it('puts them in a dropdown on phones, with a way home from other screens', () => {
     setWidth(390);
-    const logout = jest.spyOn(authService, 'logout').mockResolvedValue();
+    const logout = jest.spyOn(authService, 'signOut').mockResolvedValue(); // ends the session on the server too
     render(<HeaderActions navigation={{ navigate }} routeName="FileBrowser" />);
     expect(screen.queryByTestId('header-uploads')).toBeNull();
 

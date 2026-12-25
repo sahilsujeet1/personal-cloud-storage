@@ -41,7 +41,7 @@ export const HeaderActions: React.FC<HeaderActionsProps> = ({ navigation, routeN
       : []),
     { key: 'uploads', label: 'Uploads', icon: 'cloud-upload-outline', onPress: () => navigation.navigate('Uploads'), tone: 'primary' },
     { key: 'shared', label: 'Shared', icon: 'share-social-outline', onPress: () => navigation.navigate('SharedLinks'), tone: 'primary' },
-    { key: 'logout', label: 'Sign out', icon: 'log-out-outline', onPress: () => authService.logout(), tone: 'muted' },
+    { key: 'logout', label: 'Sign out', icon: 'log-out-outline', onPress: () => authService.signOut(), tone: 'muted' },
   ];
 
   if (width >= HEADER_MENU_BREAKPOINT) {

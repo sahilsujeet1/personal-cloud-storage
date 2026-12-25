@@ -6,16 +6,19 @@
 
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { verifyToken } from './tokens';
+import { isSessionActive } from './sessions';
 
 @Injectable()
 export class OptionalJwtGuard implements CanActivate {
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest();
     const header: string | undefined = req.headers?.authorization;
     req.user = null;
     if (header && header.startsWith('Bearer ')) {
       try {
-        req.user = { userId: verifyToken(header.substring('Bearer '.length), 'access').sub };
+        const payload = verifyToken(header.substring('Bearer '.length), 'access');
+        const sessionId = typeof payload.sid === 'string' ? payload.sid : undefined;
+        if (!sessionId || (await isSessionActive(sessionId))) req.user = { userId: payload.sub, sessionId };
       } catch {
         // invalid or expired token: treat as signed out
       }
