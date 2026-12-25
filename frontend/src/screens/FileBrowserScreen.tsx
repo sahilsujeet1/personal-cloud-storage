@@ -50,6 +50,8 @@ import { MODAL_ANIMATION } from '../theme';
 import { closeModalThen } from '../utils/afterModal';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useDragSelect } from '../components/DragSelect';
+import { dragSelection } from '../utils/dragSelect';
+import { modifierKeys } from '../utils/modifierKeys';
 import { ConflictChoice, UploadConflict, UploadConflictModal } from '../components/UploadConflictModal';
 import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
 
@@ -876,14 +878,32 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   };
 
   // In selection mode a tap toggles; a long-press starts selecting
+  // Like Windows: Shift+click selects from the last clicked item (Ctrl+Shift adds the
+  // range), Ctrl/Cmd+click toggles one item
+  const anchor = useRef<string | null>(null);
+  const selectRange = (name: string, keep: boolean) => {
+    const from = anchor.current && visibleOrder.includes(anchor.current) ? anchor.current : visibleOrder[0];
+    setSelectionMode(true);
+    setSelected(dragSelection(visibleOrder, keep ? selected : new Set(), from, name, true));
+    if (Platform.OS === 'web') window.getSelection?.()?.removeAllRanges(); // Shift+click also selects page text
+  };
   const pressItem = (entry: Entry) => {
     if (drag.justDragged()) return; // the touch that ended a drag
+    const keys = modifierKeys();
+    if (keys.shift) return selectRange(entry.name, keys.ctrl);
+    anchor.current = entry.name;
+    if (keys.ctrl) {
+      if (selectionMode) toggle(entry.name);
+      else startSelection(entry.name);
+      return;
+    }
     if (selectionMode) toggle(entry.name);
     else if (entry.type === 'dir') openFolder(entry.name);
     else handleOpenFile(entry.name);
   };
   const longPressItem = (entry: Entry) => {
     if (drag.justDragged()) return; // holding to drag already selected it
+    anchor.current = entry.name;
     if (selectionMode) toggle(entry.name);
     else startSelection(entry.name);
   };
