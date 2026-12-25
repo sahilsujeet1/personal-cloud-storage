@@ -496,7 +496,13 @@ async function main() {
   await waitFor(() => agent.exitCode !== null, 'agent exit after revocation', 15_000);
   const after = await api('GET', `/v1/devices/${deviceId}/drives`, { token });
   assert(after.status === 404, `deleted device → ${after.status}`);
-  ok('Deleting the device disconnected the agent and revoked access');
+  // The same computer (same device id) can be paired again after being removed
+  const { deviceUuid } = JSON.parse(fs.readFileSync(path.join(work, 'agent.json'), 'utf8'));
+  const reinit = await api('POST', '/v1/devices/register-init', { body: { deviceName: 'E2E PC', deviceType: 'WINDOWS', deviceUuid } });
+  assert(reinit.status === 200, `pair again: init → ${reinit.status} ${JSON.stringify(reinit.data)}`);
+  const repaired = await api('POST', '/v1/devices/register-confirm', { token, body: { registrationCode: reinit.data.registrationCode } });
+  assert(repaired.status === 200 && repaired.data.deviceId && repaired.data.deviceId !== deviceId, `pair again: confirm → ${repaired.status} ${JSON.stringify(repaired.data)}`);
+  ok('Deleting the device disconnected the agent and revoked access; the computer can be paired again');
 
   console.log('\nALL CHECKS PASSED\n');
 }

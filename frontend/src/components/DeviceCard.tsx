@@ -73,8 +73,8 @@ const DeviceCard: React.FC<DeviceCardProps> = ({ device, onPress, onRemove }) =>
         </Text>
       </View>
 
-      <Pressable onPress={onRemove} hitSlop={10} style={styles.menu} testID={`device-menu-${device.id}`} accessibilityLabel="Device options">
-        <Ionicons name="ellipsis-vertical" size={18} color={colors.textFaint} />
+      <Pressable onPress={onRemove} hitSlop={10} style={styles.menu} testID={`device-menu-${device.id}`} accessibilityLabel={`Remove ${device.name}`}>
+        <Ionicons name="trash-outline" size={18} color={colors.textFaint} />
       </Pressable>
     </Pressable>
   );
