@@ -301,7 +301,7 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
       <StatusBar barStyle="light-content" />
 
       <View style={[styles.topBar, { paddingTop: insets.top + spacing.sm }]}>
