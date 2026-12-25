@@ -12,6 +12,7 @@
 import { Controller, ForbiddenException, Get, Headers, HttpException, HttpStatus, NotFoundException, Param, Query, Res, UnauthorizedException } from '@nestjs/common';
 import { Response } from 'express';
 import { verifyToken } from '../auth/tokens';
+import { isSessionActive } from '../auth/sessions';
 import { RelayRegistry } from '../relay/relay.registry';
 import { DeviceService } from './device.service';
 import { toHttpException } from './device-errors';
@@ -50,7 +51,7 @@ export class FileStreamController {
     @Headers('range') rangeHeader?: string,
     @Query('preview') preview?: string
   ): Promise<void> {
-    const claims = this.verify(token);
+    const claims = await this.verify(token);
     validateFile(claims.root, claims.path);
 
     try {
@@ -91,10 +92,11 @@ export class FileStreamController {
     });
   }
 
-  private verify(token: string): FileAccessClaims {
+  private async verify(token: string): Promise<FileAccessClaims> {
     try {
       const claims = verifyToken(token, 'file-access');
-      if (typeof claims.deviceId === 'string' && typeof claims.root === 'string' && typeof claims.path === 'string') {
+      const sessionOk = typeof claims.sid !== 'string' || (await isSessionActive(claims.sid)); // signed out: links end too
+      if (sessionOk && typeof claims.deviceId === 'string' && typeof claims.root === 'string' && typeof claims.path === 'string') {
         return claims as unknown as FileAccessClaims;
       }
     } catch {

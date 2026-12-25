@@ -26,7 +26,14 @@ const LoginScreen: React.FC = () => {
   const [username, setUsername] = useState('');
   const [isSignUp, setIsSignUp] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  // Signed out because the session ended: say why
+  const [error, setError] = useState(() =>
+    authService.takeSignOutReason() === 'expired'
+      ? Platform.OS === 'web'
+        ? 'For your security you were signed out after 1 hour. Sign in again.'
+        : 'Your session ended. Sign in again.'
+      : ''
+  );
 
   const validateEmail = (emailStr: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailStr);
 

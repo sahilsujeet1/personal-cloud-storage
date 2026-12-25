@@ -8,6 +8,7 @@
 
 import * as bcrypt from 'bcrypt';
 import { AuthService } from '../../src/modules/auth/auth.service';
+import { verifyToken } from '../../src/modules/auth/tokens';
 
 describe('AuthService', () => {
   let authService: AuthService;
@@ -238,15 +239,28 @@ describe('AuthService', () => {
         password_hash: passwordHash,
       });
 
+      mockDb.queryOne.mockResolvedValueOnce({ id: 'session-1' }); // the new sign-in session
+
       // WHEN
       const result = await authService.login(email, password);
 
-      // THEN
+      // THEN: web (default) — a 1-hour session, no refresh token
       expect(result).toBeDefined();
-      expect(result.token).toBeDefined();
       expect(typeof result.token).toBe('string');
-      expect(result.refreshToken).toBeDefined();
-      expect(result.expiresIn).toBe(86400); // 24 hours
+      expect(result.refreshToken).toBeUndefined();
+      expect(result.expiresIn).toBe(3600);
+      expect(verifyToken(result.token, 'access').sid).toBe('session-1');
+      expect(mockDb.queryOne.mock.calls[1][0]).toContain('INSERT INTO auth_sessions');
+      expect(mockDb.queryOne.mock.calls[1][1].slice(1)).toEqual(['web', 3600]);
+    });
+
+    it('gives phone apps a 24-hour token and a refresh token for the same session', async () => {
+      const passwordHash = await bcrypt.hash('Password123!', 12);
+      mockDb.queryOne.mockResolvedValueOnce({ id: 'user-123', email: 'user@example.com', password_hash: passwordHash });
+      mockDb.queryOne.mockResolvedValueOnce({ id: 'session-2' });
+      const result = await authService.login('user@example.com', 'Password123!', 'app');
+      expect(result.expiresIn).toBe(86400);
+      expect(verifyToken(result.refreshToken!, 'refresh').sid).toBe('session-2');
     });
 
     /**

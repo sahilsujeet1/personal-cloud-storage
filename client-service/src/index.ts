@@ -35,7 +35,12 @@ const SERVER_URL = (process.env.PCS_SERVER_URL || 'http://localhost:3001').repla
 const API_BASE = `${SERVER_URL}/api`;
 const RELAY_URL = SERVER_URL.replace(/^http/, 'ws') + RELAY_PATH;
 
-const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))} s`;
+/** https, or a server on this computer / the local network (http is fine there). */
+function isSecureServer(url: string): boolean {
+  return /^https:\/\//i.test(url) || /^http:\/\/(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/i.test(url);
+}
+
+const seconds = (ms: number) =>`${Math.max(1, Math.round(ms / 1000))} s`;
 
 // A long-running agent: log unexpected failures instead of stopping
 process.on('unhandledRejection', (reason) => {
@@ -47,6 +52,10 @@ async function main(): Promise<void> {
   console.log('  PCS Agent');
   console.log('========================================\n');
   console.log(`Server: ${SERVER_URL}`);
+  if (!isSecureServer(SERVER_URL)) {
+    // The device token and file contents would cross the internet unencrypted
+    console.warn('⚠ The server address uses http. Use https (e.g. the Cloudflare address) unless the server is on this network.');
+  }
 
   let config = loadConfig();
 

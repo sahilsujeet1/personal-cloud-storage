@@ -166,7 +166,7 @@ const SharedViewScreen: React.FC<any> = ({ navigation, route }) => {
               variant="secondary"
               onPress={() => {
                 setPendingShare(token);
-                authService.logout();
+                void authService.signOut();
               }}
               testID="shared-switch-account"
             />

@@ -26,13 +26,17 @@ import {
 } from '@nestjs/common';
 import { RateLimit, RATE_LIMITS } from '../../common/decorators/rate-limit.decorator';
 import { RateLimitInterceptor } from '../../common/interceptors/rate-limit.interceptor';
-import { AuthService, RegisterRequest, LoginRequest, ValidationError, DuplicateEmailError, DuplicateUsernameError, InvalidCredentialsError, TokenExpiredError, JWT_EXPIRY_SECONDS } from './auth.service';
+import { AuthService, RegisterRequest, LoginRequest, ValidationError, DuplicateEmailError, DuplicateUsernameError, InvalidCredentialsError, TokenExpiredError, JWT_EXPIRY_SECONDS, sessionClient } from './auth.service';
+import { isSessionActive } from './sessions';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
 // DTO: Refresh token request
 export interface RefreshTokenRequest {
   refreshToken: string;
 }
+
+/** Sign-in from the web app ("web", the default: 1-hour session) or a phone app ("app"). */
+type WithClient = { client?: string };
 
 // DTO: Refresh token response
 export interface RefreshTokenResponse {
@@ -59,13 +63,14 @@ export interface RegisterResponse {
   email: string;
   username: string;
   token: string;
-  refreshToken: string;
+  refreshToken?: string;
+  expiresIn: number;
 }
 
 // DTO: Login response
 export interface LoginResponse {
   token: string;
-  refreshToken: string;
+  refreshToken?: string; // phone apps only
   expiresIn: number;
 }
 
@@ -92,7 +97,7 @@ export class AuthController {
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
   @RateLimit(RATE_LIMITS.AUTH_REGISTER.limit, RATE_LIMITS.AUTH_REGISTER.windowMs)
-  async register(@Body() registerRequest: RegisterRequest): Promise<RegisterResponse> {
+  async register(@Body() registerRequest: RegisterRequest & WithClient): Promise<RegisterResponse> {
     try {
       // Validate request body exists
       if (!registerRequest.email || !registerRequest.password || !registerRequest.username) {
@@ -102,16 +107,14 @@ export class AuthController {
       // Call auth service (will throw on validation errors)
       const user = await this.authService.register(registerRequest);
 
-      // Generate tokens
-      const token = await this.authService.generateToken(user.userId);
-      const refreshToken = await this.authService.generateRefreshToken(user.userId);
+      // Signed in right away: a session like a sign-in
+      const session = await this.authService.startSession(user.userId, sessionClient(registerRequest.client));
 
       return {
         userId: user.userId,
         email: user.email,
         username: user.username,
-        token,
-        refreshToken,
+        ...session,
       };
     } catch (error) {
       // Handle validation errors (400)
@@ -158,7 +161,7 @@ export class AuthController {
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @RateLimit(RATE_LIMITS.AUTH_LOGIN.limit, RATE_LIMITS.AUTH_LOGIN.windowMs)
-  async login(@Body() loginRequest: LoginRequest): Promise<LoginResponse> {
+  async login(@Body() loginRequest: LoginRequest & WithClient): Promise<LoginResponse> {
     try {
       // Validate request body
       if (!loginRequest.email || !loginRequest.password) {
@@ -166,11 +169,11 @@ export class AuthController {
       }
 
       // Call auth service (will throw InvalidCredentialsError if wrong)
-      const result = await this.authService.login(loginRequest.email, loginRequest.password);
+      const result = await this.authService.login(loginRequest.email, loginRequest.password, sessionClient(loginRequest.client));
 
       return {
         token: result.token,
-        refreshToken: result.refreshToken,
+        ...(result.refreshToken ? { refreshToken: result.refreshToken } : {}),
         expiresIn: result.expiresIn,
       };
     } catch (error) {
@@ -211,9 +214,14 @@ export class AuthController {
       if (!payload.sub) {
         throw new UnauthorizedException('Invalid token payload');
       }
+      // The session must still be active (not signed out)
+      const sid = typeof payload.sid === 'string' ? payload.sid : undefined;
+      if (sid && !(await isSessionActive(sid))) {
+        throw new UnauthorizedException({ error: 'This session has ended. Sign in again.', code: 'SESSION_ENDED' });
+      }
 
-      // Generate new access token
-      const token = await this.authService.generateToken(payload.sub);
+      // Generate new access token (same session)
+      const token = await this.authService.generateToken(payload.sub, sid);
 
       return {
         token,
@@ -252,9 +260,9 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
-  async logout(): Promise<LogoutResponse> {
-    // Tokens are stateless; the client discards them. Server-side revocation
-    // (session table / denylist) is tracked as follow-up work.
+  async logout(@Request() req: any): Promise<LogoutResponse> {
+    // Revoke the session: its access and refresh tokens (and file links) stop working
+    if (req.user?.sessionId) await this.authService.endSession(req.user.sessionId);
     return { success: true };
   }
 

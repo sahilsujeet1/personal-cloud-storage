@@ -133,6 +133,15 @@ export function setUnauthorizedListener(listener: UnauthorizedListener | null): 
   onUnauthorized = listener;
 }
 
+/** Renews an expired access token (phone apps); resolves null when it can't. */
+type TokenRefresher = () => Promise<string | null>;
+let tokenRefresher: TokenRefresher | null = null;
+let refreshing: Promise<string | null> | null = null;
+
+export function setTokenRefresher(refresher: TokenRefresher | null): void {
+  tokenRefresher = refresher;
+}
+
 /** Gets a request that got no response (unreachable address); may retry it elsewhere. */
 type NetworkErrorHandler = (error: any) => Promise<any | null>;
 let networkErrorHandler: NetworkErrorHandler | null = null;
@@ -166,6 +175,11 @@ api.interceptors.response.use(
     // and treating those as a logout caused an endless sign-out/reload loop.
     const sentToken = !!error.config?.headers?.Authorization;
     if (error.response?.status === 401 && !isAuthCall && sentToken) {
+      // An expired access token: renew it once (requests failing together share one renewal)
+      if (errorCode(error) === 'TOKEN_EXPIRED' && tokenRefresher && !error.config.__pcsRenewed) {
+        refreshing = refreshing || tokenRefresher().finally(() => (refreshing = null));
+        if (await refreshing) return api.request({ ...error.config, __pcsRenewed: true });
+      }
       onUnauthorized?.();
     }
     return Promise.reject(error);
