@@ -687,6 +687,8 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     scroller: jump.scroller,
     resetKey: `${folderKey}|${layout}|${groupBy}|${columns}`,
   });
+  // The last clicked item, where a Shift+click range starts (hooks must stay above the early returns)
+  const anchor = useRef<string | null>(null);
 
   const runOperation = async <T,>(work: () => Promise<T>, success: (result: T) => string) => {
     setStatus({ tone: 'info', text: 'Working on this computer…' });
@@ -879,8 +881,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
 
   // In selection mode a tap toggles; a long-press starts selecting
   // Like Windows: Shift+click selects from the last clicked item (Ctrl+Shift adds the
-  // range), Ctrl/Cmd+click toggles one item
-  const anchor = useRef<string | null>(null);
+  // range), Ctrl/Cmd+click toggles one item (anchor: see useDragSelect above)
   const selectRange = (name: string, keep: boolean) => {
     const from = anchor.current && visibleOrder.includes(anchor.current) ? anchor.current : visibleOrder[0];
     setSelectionMode(true);
