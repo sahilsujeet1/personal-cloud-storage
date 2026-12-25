@@ -908,51 +908,53 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       const result: SearchResult | null = folderMatches ? { results: folderMatches, truncated: false } : search.result;
       const where = scope === 'below' ? `${scopeName} and subfolders` : scopeName;
       return (
-        <FlatList
-          {...jump.listProps}
-          data={result?.results || []}
-          keyExtractor={(hit) => hit.path}
-          contentContainerStyle={styles.entriesList}
-          testID="search-results"
-          ListHeaderComponent={
-            <View style={styles.searchSummary}>
-              {search.loading && <ActivityIndicator size="small" color={colors.primary} />}
-              <Text style={styles.searchSummaryText} testID="search-summary">
-                {search.error
-                  ? search.error
-                  : !result
-                    ? `Searching in ${where}…`
-                    : `${result.results.length}${result.truncated ? '+' : ''} result${result.results.length === 1 ? '' : 's'} for “${searchTerm}” in ${where}`}
-              </Text>
-            </View>
-          }
-          ListEmptyComponent={
-            result && !search.loading ? <EmptyState icon="search-outline" title="Nothing found" message="Try another word, or search from a folder higher up." /> : undefined
-          }
-          ItemSeparatorComponent={() => <View style={styles.separator} />}
-          renderItem={({ item: hit }) => {
-            const parent = hit.path.split('/').slice(0, -1).join(' › ');
-            return (
-              <Pressable
-                style={({ pressed }) => [styles.searchHit, pressed && styles.pressed]}
-                onPress={() => openSearchHit(hit)}
-                testID={`search-hit-${hit.path}`}
-              >
-                <Ionicons name={hit.type === 'dir' ? 'folder' : 'document-outline'} size={22} color={hit.type === 'dir' ? '#d97706' : colors.textMuted} />
-                <View style={styles.searchHitText}>
-                  <Text style={styles.searchHitName} numberOfLines={1}>
-                    {hit.name}
-                  </Text>
-                  <Text style={styles.searchHitPath} numberOfLines={1}>
-                    {[drive?.name, parent].filter(Boolean).join(' › ')}
-                    {hit.type === 'file' ? ` · ${formatFileSize(hit.size)}` : ''}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
-              </Pressable>
-            );
-          }}
-        />
+        <View style={styles.entriesCard}>
+          <FlatList
+            {...jump.listProps}
+            data={result?.results || []}
+            keyExtractor={(hit) => hit.path}
+            style={styles.entriesScroll}
+            testID="search-results"
+            ListHeaderComponent={
+              <View style={styles.searchSummary}>
+                {search.loading && <ActivityIndicator size="small" color={colors.primary} />}
+                <Text style={styles.searchSummaryText} testID="search-summary">
+                  {search.error
+                    ? search.error
+                    : !result
+                      ? `Searching in ${where}…`
+                      : `${result.results.length}${result.truncated ? '+' : ''} result${result.results.length === 1 ? '' : 's'} for “${searchTerm}” in ${where}`}
+                </Text>
+              </View>
+            }
+            ListEmptyComponent={
+              result && !search.loading ? <EmptyState icon="search-outline" title="Nothing found" message="Try another word, or search from a folder higher up." /> : undefined
+            }
+            ItemSeparatorComponent={() => <View style={styles.separator} />}
+            renderItem={({ item: hit }) => {
+              const parent = hit.path.split('/').slice(0, -1).join(' › ');
+              return (
+                <Pressable
+                  style={({ pressed }) => [styles.searchHit, pressed && styles.pressed]}
+                  onPress={() => openSearchHit(hit)}
+                  testID={`search-hit-${hit.path}`}
+                >
+                  <Ionicons name={hit.type === 'dir' ? 'folder' : 'document-outline'} size={22} color={hit.type === 'dir' ? '#d97706' : colors.textMuted} />
+                  <View style={styles.searchHitText}>
+                    <Text style={styles.searchHitName} numberOfLines={1}>
+                      {hit.name}
+                    </Text>
+                    <Text style={styles.searchHitPath} numberOfLines={1}>
+                      {[drive?.name, parent].filter(Boolean).join(' › ')}
+                      {hit.type === 'file' ? ` · ${formatFileSize(hit.size)}` : ''}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+                </Pressable>
+              );
+            }}
+          />
+        </View>
       );
     }
     if (loading && !refreshing) {
@@ -1027,20 +1029,22 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       ) : null;
     if (groupBy !== 'none' && layout === 'list') {
       return (
-        <SectionList
-          {...jump.listProps}
-          key="list-grouped"
-          sections={arranged.sections.map((sec) => ({ ...sec, count: sec.data.length }))}
-          keyExtractor={(item) => `${item.type}:${item.name}`}
-          renderItem={renderEntry}
-          renderSectionHeader={sectionHeader as any}
-          stickySectionHeadersEnabled={false}
-          refreshControl={refresh}
-          contentContainerStyle={styles.entriesList}
-          ItemSeparatorComponent={() => <View style={styles.separator} />}
-          ListFooterComponent={footer}
-          testID="file-list"
-        />
+        <View style={styles.entriesCard}>
+          <SectionList
+            {...jump.listProps}
+            key="list-grouped"
+            sections={arranged.sections.map((sec) => ({ ...sec, count: sec.data.length }))}
+            keyExtractor={(item) => `${item.type}:${item.name}`}
+            renderItem={renderEntry}
+            renderSectionHeader={sectionHeader as any}
+            stickySectionHeadersEnabled={false}
+            refreshControl={refresh}
+            style={styles.entriesScroll}
+            ItemSeparatorComponent={() => <View style={styles.separator} />}
+            ListFooterComponent={footer}
+            testID="file-list"
+          />
+        </View>
       );
     }
     if (groupBy !== 'none') {
@@ -1068,18 +1072,20 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     }
     if (layout === 'list') {
       return (
-        <FlatList
-          {...jump.listProps}
-          key="list"
-          data={visibleEntries}
-          keyExtractor={(item) => `${item.type}:${item.name}`}
-          renderItem={renderEntry}
-          refreshControl={refresh}
-          contentContainerStyle={styles.entriesList}
-          ItemSeparatorComponent={() => <View style={styles.separator} />}
-          ListFooterComponent={footer}
-          testID="file-list"
-        />
+        <View style={styles.entriesCard}>
+          <FlatList
+            {...jump.listProps}
+            key="list"
+            data={visibleEntries}
+            keyExtractor={(item) => `${item.type}:${item.name}`}
+            renderItem={renderEntry}
+            refreshControl={refresh}
+            style={styles.entriesScroll}
+            ItemSeparatorComponent={() => <View style={styles.separator} />}
+            ListFooterComponent={footer}
+            testID="file-list"
+          />
+        </View>
       );
     }
     return (
@@ -1777,7 +1783,15 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   // The whole list renders as one rounded card, matching the drive and device screens
-  entriesList: {
+  // The card frames the scrolling list (rather than being its content), so its rounded
+  // corners stay visible while scrolling; it shrinks to short lists, fills the space for long ones
+  entriesScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  entriesCard: {
+    flexGrow: 0,
+    flexShrink: 1,
     margin: spacing.lg,
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
