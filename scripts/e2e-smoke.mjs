@@ -156,8 +156,10 @@ async function main() {
   // NODE_ENV=test lets the agent read fake disks from PCS_TEST_VOLUMES_FILE
   const volumesFile = path.join(work, 'volumes.json');
   fs.writeFileSync(volumesFile, '[]');
+  // The agent uses the server's local https address, trusting its own (self-signed) certificate
   const agentEnv = {
-    PCS_SERVER_URL: `http://127.0.0.1:${API_PORT}`,
+    PCS_SERVER_URL: `https://127.0.0.1:${LAN_HTTPS_PORT}`,
+    PCS_SERVER_CA: path.join(work, 'lan-https', 'lan-cert.pem'),
     SHARE_PATHS: share,
     PCS_AGENT_CONFIG: path.join(work, 'agent.json'),
     NODE_ENV: 'test',
@@ -168,7 +170,8 @@ async function main() {
   let agent = startAgent();
   let code;
   await waitFor(() => (code = /Pairing code:\s+([A-Z0-9]{6})/.exec(agent.output)?.[1]), 'pairing code');
-  ok(`Agent showed pairing code ${code}`);
+  assert(agent.output.includes("Trusting the PCS server's certificate"), 'agent trusts the server certificate');
+  ok(`Agent (over the local https address) showed pairing code ${code}`);
 
   const confirm = await api('POST', '/v1/devices/register-confirm', { token, body: { registrationCode: code, deviceName: 'E2E PC' } });
   assert(confirm.status === 200, `confirm → ${confirm.status} ${JSON.stringify(confirm.data)}`);

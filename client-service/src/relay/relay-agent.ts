@@ -57,7 +57,9 @@ export class RelayAgent extends EventEmitter {
     private readonly fsHandler: FsHandler,
     private readonly fileOps?: FileOps,
     private readonly uploads?: Uploads,
-    private readonly previews?: Previews
+    private readonly previews?: Previews,
+    /** The server's own certificate to trust (its self-signed local https address) */
+    private readonly tls: { ca?: string } = {}
   ) {
     super();
   }
@@ -103,6 +105,7 @@ export class RelayAgent extends EventEmitter {
         [CAPABILITIES_HEADER]: SUPPORTED_OPERATIONS.join(','),
       },
       perMessageDeflate: false, // most media is already compressed
+      ...(this.tls.ca ? { ca: this.tls.ca } : {}),
     });
     this.ws = ws;
 

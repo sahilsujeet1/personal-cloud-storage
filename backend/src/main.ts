@@ -87,6 +87,8 @@ async function bootstrap() {
       const dir = process.env.LAN_CERT_DIR || path.join(os.homedir(), '.pcs-server', 'lan-https');
       const { key, cert } = await lanCertificate(dir, lanAddresses(os.networkInterfaces()));
       const server = https.createServer({ key, cert }, app.getHttpAdapter().getInstance());
+      // Agents keep their relay connection (WebSocket) over this address too
+      server.on('upgrade', (req, socket, head) => app.getHttpServer().emit('upgrade', req, socket, head));
       await new Promise<void>((resolve, reject) => {
         server.once('error', reject);
         server.listen(httpsPort, () => resolve());
