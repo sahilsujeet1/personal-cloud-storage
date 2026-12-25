@@ -64,8 +64,14 @@ export function serverId(secret = process.env.JWT_SECRET || ''): string {
 
 /** The https port on the local network, once that listener is running (see main.ts). */
 let activeHttpsPort: number | null = null;
-export function setLanHttpsPort(port: number | null): void {
+let activeCertificate: string | null = null;
+export function setLanHttpsPort(port: number | null, certificate: string | null = null): void {
   activeHttpsPort = port;
+  activeCertificate = port ? certificate : null;
+}
+/** The local https certificate (PEM) in use, for devices that want to trust it. */
+export function lanCertificatePem(): string | null {
+  return activeCertificate;
 }
 export function lanHttpsPort(): number | null {
   return activeHttpsPort;

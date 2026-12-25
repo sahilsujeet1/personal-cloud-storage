@@ -93,7 +93,7 @@ async function bootstrap() {
         server.once('error', reject);
         server.listen(httpsPort, () => resolve());
       });
-      setLanHttpsPort(httpsPort);
+      setLanHttpsPort(httpsPort, cert);
       console.log(`🔒 Local network over https: port ${httpsPort} (${lanAddresses(os.networkInterfaces()).map((a) => `https://${a}:${httpsPort}`).join(', ') || 'no LAN address'})`);
     } catch (error) {
       console.warn(`Local https not available: ${(error as Error).message}`);
