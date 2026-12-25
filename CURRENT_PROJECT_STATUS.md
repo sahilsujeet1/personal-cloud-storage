@@ -9,6 +9,8 @@
 
 **Next up:** phone backup sync (Google Photos-style, planned for later), running the Android/iOS apps on real devices, and deployment over HTTPS. See `docs/AI_AGENT_CONTEXT.md` §8.
 
+**Web too (2026-12-25):** the web app's sign-in screen shows and can change the server address, and My Devices shows the connection. A web page opened over https (e.g. on Cloudflare) can't use the PC's http Wi-Fi address (browsers block it) and says so; opened over http on the home network it connects directly like the phones.
+
 **Phone uploads (2026-12-25):** Photos & videos now uploads the files as the iPhone stores them (HEIC photos, HEVC videos, full quality) instead of converted JPEG/MP4 copies; a Live Photo uploads its motion video too, with the same name (IMG_1234.HEIC + IMG_1234.mov). Upload → Files works on iPhone (it failed when opened from the Upload menu).
 
 **Faster at home (2026-12-25):** when the phone is on the same Wi-Fi as the PCS server, the app now talks to it directly (much faster than through the internet address, e.g. Cloudflare) and switches back to the internet address automatically when you leave or the direct address stops answering. My Devices shows which one is in use. The PC's firewall must allow port 3001 on the Wi-Fi.

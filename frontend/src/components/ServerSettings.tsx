@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { checkServer, getHomeUrl, isServerConfigured, normalizeServerUrl, setServerUrl } from '../services/api';
+import { blockedByPage, checkServer, getHomeUrl, isServerConfigured, normalizeServerUrl, setServerUrl } from '../services/api';
 import { checkRoute } from '../services/serverRoute';
 import { Button } from './ui/Button';
 import { TextField } from './ui/TextField';
@@ -10,7 +10,7 @@ import { colors, radius, spacing } from '../theme';
 const display = (apiUrl: string) => apiUrl.replace(/\/api$/i, '');
 
 /**
- * Phone apps: which PCS server to use — the computer running the backend on the
+ * Which PCS server to use (phones and web) — the computer running the backend on the
  * Wi-Fi (e.g. 192.168.1.20:3001) or its internet address (e.g. a Cloudflare URL).
  * Open until a server is set; then a summary with "Change".
  */
@@ -24,6 +24,10 @@ export const ServerSettings = ({ onChanged }: { onChanged?: () => void }) => {
     const url = normalizeServerUrl(value);
     if (!url) {
       setError('Enter an address like 192.168.1.20:3001 or https://pcs.example.com');
+      return;
+    }
+    if (blockedByPage(url)) {
+      setError('This page was opened over https, so the browser blocks http addresses. Enter the server’s https address (e.g. its Cloudflare address).');
       return;
     }
     setChecking(true);

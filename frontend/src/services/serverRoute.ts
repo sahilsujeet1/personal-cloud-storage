@@ -1,5 +1,5 @@
 /**
- * Phones: talk to the PCS server directly over the local network when the phone
+ * Talk to the PCS server directly over the local network when the phone
  * is on the same Wi-Fi (much faster than an internet tunnel such as Cloudflare),
  * and use the chosen ("home") address otherwise.
  *
@@ -12,15 +12,16 @@
  * - A request that gets no response on a local address switches back to the home
  *   address and is sent once more there.
  *
- * Not on web: the web app is opened from the server's own address already, and an
- * https page can't call an http local address.
+ * Web: the same, except that a page opened over https can only use https local
+ * addresses (browsers block http requests from https pages), so a web app opened
+ * over the internet usually stays on the chosen address.
  */
 
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
-import { api, getHomeUrl, setActiveApiUrl, setNetworkErrorHandler } from './api';
+import { api, blockedByPage, getHomeUrl, isLocalAddress, setActiveApiUrl, setNetworkErrorHandler } from './api';
 
 export type RouteMode = 'direct' | 'home';
 
@@ -40,14 +41,18 @@ let started = false;
 const cleanups: (() => void)[] = [];
 const listeners = new Set<(mode: RouteMode) => void>();
 
-const enabled = () => Platform.OS !== 'web';
-
-/** Addresses that are on a local network already (nothing faster to switch to). */
-const isLocalAddress = (url: string) =>
-  /^https?:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost[:/])/i.test(url);
-
 export function getRouteMode(): RouteMode {
   return mode;
+}
+
+/** Local addresses this page could use (all of them, except http ones on an https web page). */
+function usableLanUrls(info: LanInfo): string[] {
+  return info.lanUrls.filter((url) => url !== info.home && !blockedByPage(url));
+}
+
+/** Web over https: the server has local addresses, but the browser won't let the page use them. */
+export function directBlockedByPage(): boolean {
+  return !!lan && lan.home === getHomeUrl() && lan.lanUrls.length > 0 && lan.lanUrls.every(blockedByPage);
 }
 
 /** Subscribe to route changes ('direct' = on the same network). Returns an unsubscribe function. */
@@ -89,12 +94,11 @@ function firstReachable(urls: string[], serverId: string): Promise<string | null
 
 /** Picks the fastest reachable address of the server (direct if possible). */
 export function checkRoute(): Promise<void> {
-  if (!enabled()) return Promise.resolve();
   if (checking) return checking;
   checking = (async () => {
     const home = getHomeUrl();
     const known = lan && lan.home === home && !isLocalAddress(home) ? lan : null;
-    const direct = known ? await firstReachable(known.lanUrls.filter((url) => url !== home), known.serverId) : null;
+    const direct = known ? await firstReachable(usableLanUrls(known), known.serverId) : null;
     // The home address may have changed while probing
     if (getHomeUrl() !== home) return;
     if (direct) use('direct', direct);
@@ -107,7 +111,6 @@ export function checkRoute(): Promise<void> {
 
 /** Signed in: asks the server for its local addresses, then picks the route. */
 export async function learnLanAddresses(): Promise<void> {
-  if (!enabled()) return;
   const home = getHomeUrl();
   try {
     const res = await api.get<{ serverId: string; lanUrls: string[] }>('/v1/server/addresses');
@@ -129,9 +132,9 @@ async function fallBack(error: any): Promise<any | null> {
   return api.request({ ...config, baseURL: home, __pcsRetried: true });
 }
 
-/** Starts choosing the route (phones; call once after the saved server address is loaded). */
+/** Starts choosing the route (call once after the saved server address is loaded). */
 export async function startServerRoute(): Promise<void> {
-  if (!enabled() || started) return;
+  if (started) return;
   started = true;
   setNetworkErrorHandler(fallBack);
   try {

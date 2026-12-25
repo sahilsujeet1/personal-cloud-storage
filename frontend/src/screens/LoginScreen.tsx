@@ -82,7 +82,7 @@ const LoginScreen: React.FC = () => {
         </View>
 
         {/* Phone apps choose their server; the web app always uses the one it was opened from */}
-        {Platform.OS !== 'web' && <ServerSettings onChanged={() => setError('')} />}
+        <ServerSettings onChanged={() => setError('')} />
 
         <View style={styles.card}>
           <Text style={styles.heading}>{isSignUp ? 'Create your account' : 'Welcome back'}</Text>
