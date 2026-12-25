@@ -48,6 +48,7 @@ import { PickedFile, uploadManager } from '../state/uploads';
 import { canPickFolders, filesFromDrop, isIOSBrowser, pickUploads, PickKind } from '../utils/pickUploads';
 import { MODAL_ANIMATION } from '../theme';
 import { closeModalThen } from '../utils/afterModal';
+import { ConflictChoice, UploadConflict, UploadConflictModal } from '../components/UploadConflictModal';
 import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
 
 /**
@@ -433,6 +434,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       }
       // Create each sub-folder once, parents first (an existing folder is fine)
       const made = new Set<string>();
+      const created = new Set<string>(); // new (empty) folders: nothing in them can clash
       try {
         for (const dir of [...groups.keys()].sort((a, b) => a.split('/').length - b.split('/').length)) {
           const parts = dir.split('/').filter(Boolean);
@@ -442,6 +444,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
             made.add(key);
             try {
               await fileService.createFolder(deviceId, drive.id, joinPath([...segments, ...parts.slice(0, i)]), parts[i]);
+              created.add(key);
             } catch (err) {
               if (errorCode(err) !== 'ALREADY_EXISTS') throw err;
             }
@@ -452,6 +455,44 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         return;
       }
       if (made.size > 0) load(drive, segments);
+
+      // Name clashes: ask like Windows (replace / skip / keep both, for all or per file)
+      const conflicts: { file: PickedFile; info: UploadConflict }[] = [];
+      for (const [dir, files] of groups) {
+        const parts = [...segments, ...dir.split('/').filter(Boolean)];
+        let existing: Entry[] = [];
+        if (!dir) existing = entries; // the open folder is listed already
+        else if (!created.has(dir)) {
+          existing = await fileService.list(deviceId, drive.id, joinPath(parts)).then((l) => l.entries, () => []);
+        }
+        const byName = new Map(existing.map((e) => [e.name.toLowerCase(), e]));
+        for (const file of files) {
+          const clash = byName.get(file.name.toLowerCase());
+          if (clash) conflicts.push({ file, info: { name: file.name, folder: [drive.name, ...parts].join(' › '), existingIsFolder: clash.type === 'dir' } });
+        }
+      }
+      if (conflicts.length > 0) {
+        const choices = await new Promise<ConflictChoice[] | null>((resolve) => setConflictPrompt({ conflicts: conflicts.map((c) => c.info), resolve }));
+        setConflictPrompt(null);
+        if (!choices) {
+          setStatus({ tone: 'info', text: 'Upload cancelled' });
+          setTimeout(() => setStatus(null), 2500);
+          return;
+        }
+        const decided = new Map(conflicts.map((c, i) => [c.file, choices[i]]));
+        for (const [dir, files] of [...groups]) {
+          const kept = files
+            .filter((f) => decided.get(f) !== 'skip')
+            .map((f) => (decided.get(f) === 'replace' ? { ...f, replace: true } : f));
+          if (kept.length) groups.set(dir, kept);
+          else groups.delete(dir);
+        }
+        picked = [...groups.values()].flat();
+        if (picked.length === 0) {
+          setStatus({ tone: 'success', text: 'Nothing uploaded: every file was skipped' });
+          return;
+        }
+      }
 
       for (const [dir, files] of groups) {
         const parts = [...segments, ...dir.split('/').filter(Boolean)];
@@ -466,8 +507,9 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       // The upload panel shows progress; this just confirms (and fades)
       setStatus({ tone: 'success', text: `Uploading ${picked.length} file${picked.length > 1 ? 's' : ''} to ${segments[segments.length - 1] || drive.name}` });
     },
-    [drive, segments, deviceId, deviceName, load]
+    [drive, segments, deviceId, deviceName, load, entries]
   );
+  const [conflictPrompt, setConflictPrompt] = useState<{ conflicts: UploadConflict[]; resolve: (choices: ConflictChoice[] | null) => void } | null>(null);
 
   const uploadMenuDismissed = useRef<() => void>(() => {});
   const chooseUploads = async (kind: PickKind) => {
@@ -1200,6 +1242,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         {jump.buttons}
       </View>
       {transferOverlay}
+      <UploadConflictModal conflicts={conflictPrompt?.conflicts ?? null} onDone={(choices) => conflictPrompt?.resolve(choices)} />
       <ArrangeMenu
         visible={arrangeOpen}
         sort={sort}

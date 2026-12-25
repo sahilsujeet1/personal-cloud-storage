@@ -28,6 +28,7 @@ export interface PickedFile {
   size: number;
   source: UploadSource;
   relativeDir?: string; // folder uploads: sub-folder inside the chosen folder ("" = top)
+  replace?: boolean; // overwrite a file with the same name (chosen when names clashed)
 }
 
 export interface UploadDestination {
@@ -51,6 +52,7 @@ export interface UploadItem extends UploadDestination {
   error?: string;
   needsFile?: boolean; // the file became unreadable: choose it again to continue
   finalName?: string;
+  replace?: boolean;
   addedAt: number;
 }
 
@@ -264,7 +266,7 @@ async function run(entry: Entry): Promise<void> {
   try {
     const session = item.uploadId
       ? await uploadService.resume(item.deviceId, item.uploadId)
-      : await uploadService.start(item.deviceId, item.root, item.path, item.name, item.size);
+      : await uploadService.start(item.deviceId, item.root, item.path, item.name, item.size, !!item.replace);
     if (item.status !== 'uploading') {
       if (!item.uploadId) item.uploadId = session.upload.id;
       return;
@@ -377,7 +379,7 @@ export const uploadManager = {
     for (const file of files) {
       const key = `u${Date.now()}-${counter++}`;
       entries.set(key, {
-        item: { ...destination, key, name: file.name, size: file.size, sent: 0, status: 'queued', speed: 0, addedAt: Date.now() },
+        item: { ...destination, key, name: file.name, size: file.size, sent: 0, status: 'queued', speed: 0, addedAt: Date.now(), ...(file.replace ? { replace: true } : {}) },
         source: file.source,
         chunkSize: 0,
         missing: [],

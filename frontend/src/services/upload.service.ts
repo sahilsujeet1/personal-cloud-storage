@@ -32,10 +32,11 @@ export interface UploadSession {
 export type ChunkBody = { kind: 'binary'; data: Blob | ArrayBuffer } | { kind: 'base64'; data: string };
 
 class UploadService {
-  async start(deviceId: string, root: string, path: string, name: string, size: number): Promise<UploadSession> {
+  /** @param replace overwrite a file with the same name (otherwise it is saved as "name (1)") */
+  async start(deviceId: string, root: string, path: string, name: string, size: number, replace = false): Promise<UploadSession> {
     const response = await api.post<UploadSession>(
       `/v1/devices/${deviceId}/uploads`,
-      { root, path, name, size },
+      { root, path, name, size, ...(replace ? { replace: true } : {}) },
       { headers: deviceService.unlockHeaders(deviceId) }
     );
     return response.data;

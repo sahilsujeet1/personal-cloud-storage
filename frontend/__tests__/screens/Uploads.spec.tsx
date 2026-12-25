@@ -56,7 +56,7 @@ describe('upload manager', () => {
     uploadManager.add([file()], dest);
     await waitFor(() => expect(only().status).toBe('completed'));
 
-    expect(uploadService.start).toHaveBeenCalledWith('d1', 'r1', 'Photos', 'a.bin', 10);
+    expect(uploadService.start).toHaveBeenCalledWith('d1', 'r1', 'Photos', 'a.bin', 10, false);
     expect(send.mock.calls.map((c) => c[2]).sort()).toEqual([0, 1, 2]); // 10 bytes in 4-byte chunks
     expect(send.mock.calls[0][3]).toMatchObject({ kind: 'base64' });
     expect(FileSystem.readAsStringAsync).toHaveBeenCalledWith('file:///a.bin', expect.objectContaining({ position: 8, length: 2 }));
@@ -324,6 +324,80 @@ describe('File browser: Upload', () => {
     await waitFor(() => expect(add).toHaveBeenCalledWith([expect.objectContaining({ name: 'a.jpg' }), expect.objectContaining({ name: 'b.jpg' })], {
       deviceId: 'd1', deviceName: 'Office PC', root: 'r1', path: '', label: 'Data',
     }));
+  });
+
+  describe('name clashes', () => {
+    const existing = (names: string[]) =>
+      (fileService.list as jest.Mock).mockResolvedValue({
+        path: '',
+        truncated: false,
+        entries: names.map((name) => ({ name, type: 'file', size: 1, modifiedAt: '2026-01-01T00:00:00Z' })),
+      });
+    const pick = async (names: string[]) => {
+      jest.spyOn(picker, 'pickUploads').mockResolvedValue(names.map((n) => file(n, 3)));
+      await openDrive();
+      fireEvent.press(screen.getByTestId('upload-button'));
+      fireEvent.press(screen.getByTestId('upload-pick-files'));
+      return screen.findByTestId('upload-conflicts');
+    };
+    const uploaded = (add: jest.SpyInstance) => add.mock.calls.flatMap((c) => c[0]).map((f: any) => `${f.name}${f.replace ? ' (replace)' : ''}`);
+
+    it('asks, and replaces the existing files', async () => {
+      existing(['a.jpg']);
+      const add = jest.spyOn(uploadManager, 'add').mockImplementation(() => {});
+      await pick(['a.jpg', 'b.jpg']);
+      expect(screen.getByText('“a.jpg” already exists in Data.')).toBeTruthy();
+      fireEvent.press(screen.getByTestId('conflict-replace-all'));
+      await waitFor(() => expect(uploaded(add)).toEqual(['a.jpg (replace)', 'b.jpg']));
+    });
+
+    it('skips the clashing files', async () => {
+      existing(['a.jpg', 'B.JPG']);
+      const add = jest.spyOn(uploadManager, 'add').mockImplementation(() => {});
+      await pick(['a.jpg', 'b.jpg', 'c.jpg']);
+      expect(screen.getByText('The destination already has 2 files with the same names.')).toBeTruthy();
+      fireEvent.press(screen.getByTestId('conflict-skip-all'));
+      await waitFor(() => expect(uploaded(add)).toEqual(['c.jpg']));
+    });
+
+    it('lets the user decide for each file, or apply a choice to the rest', async () => {
+      existing(['1.jpg', '2.jpg', '3.jpg']);
+      const add = jest.spyOn(uploadManager, 'add').mockImplementation(() => {});
+      await pick(['1.jpg', '2.jpg', '3.jpg']);
+      fireEvent.press(screen.getByTestId('conflict-decide'));
+      expect(screen.getByText('File 1 of 3')).toBeTruthy();
+      fireEvent.press(screen.getByTestId('conflict-replace'));
+      expect(screen.getByText('File 2 of 3')).toBeTruthy();
+      fireEvent.press(screen.getByTestId('conflict-apply-rest'));
+      fireEvent.press(screen.getByTestId('conflict-keep'));
+      await waitFor(() => expect(uploaded(add)).toEqual(['1.jpg (replace)', '2.jpg', '3.jpg']));
+    });
+
+    it('cancels the whole upload', async () => {
+      existing(['a.jpg']);
+      const add = jest.spyOn(uploadManager, 'add').mockImplementation(() => {});
+      await pick(['a.jpg', 'b.jpg']);
+      fireEvent.press(screen.getByTestId('conflict-cancel'));
+      expect(await screen.findByText('Upload cancelled')).toBeTruthy();
+      expect(add).not.toHaveBeenCalled();
+    });
+
+    it('checks existing sub-folders of a folder upload', async () => {
+      const add = jest.spyOn(uploadManager, 'add').mockImplementation(() => {});
+      jest.spyOn(fileService, 'createFolder').mockRejectedValue({ response: { status: 409, data: { code: 'ALREADY_EXISTS' } } });
+      (fileService.list as jest.Mock).mockImplementation(async (_d: string, _r: string, path: string) => ({
+        path,
+        truncated: false,
+        entries: path === 'Trip' ? [{ name: 'top.jpg', type: 'file', size: 1, modifiedAt: '2026-01-01T00:00:00Z' }] : [],
+      }));
+      jest.spyOn(picker, 'pickUploads').mockResolvedValue([{ ...file('top.jpg', 1), relativeDir: 'Trip' }]);
+      await openDrive();
+      fireEvent.press(screen.getByTestId('upload-button'));
+      fireEvent.press(screen.getByTestId('upload-pick-files'));
+      expect(await screen.findByText('“top.jpg” already exists in Data › Trip.')).toBeTruthy();
+      fireEvent.press(screen.getByTestId('conflict-keep-all'));
+      await waitFor(() => expect(uploaded(add)).toEqual(['top.jpg']));
+    });
   });
 
   it('recreates sub-folders for folder uploads, then uploads into them', async () => {

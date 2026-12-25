@@ -59,7 +59,7 @@ export type RelayOperation =
   | { op: 'move'; root: string; paths: string[]; destRoot: string; destPath: string }
   | { op: 'stat'; root: string; paths: string[] }
   // Uploads (chunked, resumable; see client-service/src/relay/uploads.ts)
-  | { op: 'uploadStart'; uploadId: string; root: string; path: string; name: string; size: number; chunkSize: number }
+  | { op: 'uploadStart'; uploadId: string; root: string; path: string; name: string; size: number; chunkSize: number; replace?: boolean }
   | { op: 'uploadChunk'; uploadId: string; root: string; path: string; index: number }
   | { op: 'uploadComplete'; uploadId: string; root: string; path: string }
   | { op: 'uploadCancel'; uploadId: string; root: string; path: string };
