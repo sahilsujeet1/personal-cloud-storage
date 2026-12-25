@@ -26,6 +26,12 @@ describe('Server info (integration)', () => {
     await app.close();
   });
 
+  it('answers the health check without signing in', async () => {
+    const res = await request(app.getHttpServer()).get('/api/v1/health').expect(200);
+    expect(res.body).toMatchObject({ status: 'ok', serverId: serverId() });
+    expect(new Date(res.body.time).getTime()).toBeGreaterThan(0);
+  });
+
   it('tells anyone which server this is', async () => {
     const res = await request(app.getHttpServer()).get('/api/v1/server/info').expect(200);
     expect(res.body).toEqual({ serverId: serverId() });

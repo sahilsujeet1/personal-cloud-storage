@@ -16,7 +16,7 @@ const VIRTUAL = 'http://172.24.160.1:3001/api';
 /** Probes: which local addresses answer, and as which server. */
 function mockProbes(answers: Record<string, string>) {
   return jest.spyOn(axios, 'get').mockImplementation(async (url: string) => {
-    const base = url.replace('/v1/server/info', '');
+    const base = url.replace('/v1/health', '');
     if (answers[base]) return { status: 200, data: { serverId: answers[base] } };
     throw Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
   });
@@ -144,6 +144,23 @@ describe('web', () => {
     expect(probes).not.toHaveBeenCalled();
     expect(getRouteMode()).toBe('home');
     expect(require('../../src/services/serverRoute').directBlockedByPage()).toBe(true);
+  });
+
+  it('an https page uses the https local address once the browser trusts it', async () => {
+    openedAt('https:');
+    const SECURE = 'https://192.168.1.20:3443/api';
+    mockAddresses([LAN, SECURE]);
+    const probes = mockProbes({}); // certificate not accepted yet: no answer
+    await learnLanAddresses();
+    expect(probes).toHaveBeenCalledWith(`${SECURE}/v1/health`, expect.any(Object));
+    expect(probes).not.toHaveBeenCalledWith(`${LAN}/v1/health`, expect.any(Object));
+    const route = require('../../src/services/serverRoute');
+    expect(route.certificateLink()).toBe(`${SECURE}/v1/health`);
+
+    mockProbes({ [SECURE]: 'srv-1' }); // accepted
+    await checkRoute();
+    expect(getApiUrl()).toBe(SECURE);
+    expect(route.certificateLink()).toBeNull();
   });
 
   it('an http page connects directly like the phone apps', async () => {

@@ -26,12 +26,21 @@ describe('server address', () => {
     expect(api.normalizeServerUrl('http://')).toBeNull();
   });
 
-  it('recognises a PCS server by its 401 on /v1/auth/me', async () => {
-    const get = jest.spyOn(axios, 'get').mockResolvedValueOnce({ status: 401 }).mockResolvedValueOnce({ status: 404 }).mockRejectedValueOnce(new Error('timeout'));
+  it('recognises a PCS server by its health check (no sign-in needed)', async () => {
+    const get = jest.spyOn(axios, 'get').mockResolvedValueOnce({ status: 200, data: { status: 'ok', serverId: 's' } });
     expect(await api.checkServer('http://pc:3001/api')).toBe(true);
-    expect(get).toHaveBeenCalledWith('http://pc:3001/api/v1/auth/me', expect.any(Object));
+    expect(get).toHaveBeenCalledWith('http://pc:3001/api/v1/health', expect.any(Object));
+
+    get.mockResolvedValueOnce({ status: 200, data: '<html>some other site</html>' });
     expect(await api.checkServer('http://pc:3001/api')).toBe(false);
+    get.mockRejectedValueOnce(new Error('timeout'));
     expect(await api.checkServer('http://pc:3001/api')).toBe(false);
+  });
+
+  it('still recognises servers from before the health check', async () => {
+    const get = jest.spyOn(axios, 'get').mockResolvedValueOnce({ status: 404 }).mockResolvedValueOnce({ status: 401 });
+    expect(await api.checkServer('http://pc:3001/api')).toBe(true);
+    expect(get).toHaveBeenLastCalledWith('http://pc:3001/api/v1/auth/me', expect.any(Object));
   });
 
   it('restores the saved address on start', async () => {
@@ -45,7 +54,7 @@ describe('server address', () => {
 
 describe('ServerSettings', () => {
   it('asks for the server until one is set, then saves it after checking', async () => {
-    jest.spyOn(axios, 'get').mockResolvedValue({ status: 401 });
+    jest.spyOn(axios, 'get').mockResolvedValue({ status: 200, data: { status: 'ok' } });
     const onChanged = jest.fn();
     render(<ServerSettings onChanged={onChanged} />);
 

@@ -92,11 +92,15 @@ export function isLocalAddress(url: string): boolean {
   return /^https?:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost[:/])/i.test(url);
 }
 
-/** Is there a PCS server at this address? (an unauthenticated call that must answer 401) */
+/** Is there a PCS server at this address? (its public health check, GET /v1/health) */
 export async function checkServer(url: string): Promise<boolean> {
   try {
-    const res = await axios.get(`${url}/v1/auth/me`, { timeout: 8000, validateStatus: () => true });
-    return res.status === 401 || res.status === 200;
+    const res = await axios.get(`${url}/v1/health`, { timeout: 8000, validateStatus: () => true });
+    if (res.status === 200) return res.data?.status === 'ok';
+    if (res.status !== 404) return false;
+    // Servers from before the health check: an unauthenticated call that must answer 401
+    const old = await axios.get(`${url}/v1/auth/me`, { timeout: 8000, validateStatus: () => true });
+    return old.status === 401 || old.status === 200;
   } catch {
     return false;
   }

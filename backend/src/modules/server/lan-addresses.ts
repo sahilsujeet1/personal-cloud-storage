@@ -20,8 +20,25 @@ function isPrivateIPv4(address: string): boolean {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
-/** API base URLs (ending in /api) to try on the local network, best first. */
-export function lanApiUrls(interfaces: Interfaces, port: number | string, override = process.env.LAN_URLS): string[] {
+/** This computer's private IPv4 addresses, physical adapters first. */
+export function lanAddresses(interfaces: Interfaces): string[] {
+  const found: { address: string; virtual: boolean }[] = [];
+  for (const [name, addresses] of Object.entries(interfaces)) {
+    for (const info of addresses || []) {
+      const ipv4 = info.family === 'IPv4' || (info.family as unknown) === 4;
+      if (!ipv4 || info.internal || !isPrivateIPv4(info.address)) continue;
+      found.push({ address: info.address, virtual: VIRTUAL.test(name) });
+    }
+  }
+  const unique = [...new Map(found.map((f) => [f.address, f])).values()];
+  return [...unique.filter((f) => !f.virtual), ...unique.filter((f) => f.virtual)].map((f) => f.address);
+}
+
+/**
+ * API base URLs (ending in /api) to try on the local network, best first: http
+ * (phone apps), then https on `httpsPort` (web apps opened over https can only use those).
+ */
+export function lanApiUrls(interfaces: Interfaces, port: number | string, override = process.env.LAN_URLS, httpsPort?: number | string | null): string[] {
   if (override?.trim()) {
     return override
       .split(',')
@@ -29,16 +46,11 @@ export function lanApiUrls(interfaces: Interfaces, port: number | string, overri
       .filter(Boolean)
       .map((url) => (/\/api$/i.test(url) ? url : `${url}/api`));
   }
-  const found: { url: string; virtual: boolean }[] = [];
-  for (const [name, addresses] of Object.entries(interfaces)) {
-    for (const info of addresses || []) {
-      const ipv4 = info.family === 'IPv4' || (info.family as unknown) === 4;
-      if (!ipv4 || info.internal || !isPrivateIPv4(info.address)) continue;
-      found.push({ url: `http://${info.address}:${port}/api`, virtual: VIRTUAL.test(name) });
-    }
-  }
-  const unique = [...new Map(found.map((f) => [f.url, f])).values()];
-  return [...unique.filter((f) => !f.virtual), ...unique.filter((f) => f.virtual)].map((f) => f.url);
+  const addresses = lanAddresses(interfaces);
+  return [
+    ...addresses.map((address) => `http://${address}:${port}/api`),
+    ...(httpsPort ? addresses.map((address) => `https://${address}:${httpsPort}/api`) : []),
+  ];
 }
 
 /**
@@ -48,4 +60,13 @@ export function lanApiUrls(interfaces: Interfaces, port: number | string, overri
  */
 export function serverId(secret = process.env.JWT_SECRET || ''): string {
   return createHash('sha256').update(`pcs-server-id:${secret}`).digest('hex').slice(0, 16);
+}
+
+/** The https port on the local network, once that listener is running (see main.ts). */
+let activeHttpsPort: number | null = null;
+export function setLanHttpsPort(port: number | null): void {
+  activeHttpsPort = port;
+}
+export function lanHttpsPort(): number | null {
+  return activeHttpsPort;
 }

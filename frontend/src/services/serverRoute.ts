@@ -5,16 +5,17 @@
  *
  * - After sign-in the server lists its local addresses (GET /v1/server/addresses,
  *   signed in only) and its id; both are remembered per home address.
- * - Each local address is probed (GET /v1/server/info, 1.5 s); the first one that
+ * - Each local address is probed (GET /v1/health, 1.5 s); the first one that
  *   answers with the same server id is used. No answer: the home address.
  * - Checked again when the app comes to the foreground, when the network changes,
  *   and every minute while on the home address.
  * - A request that gets no response on a local address switches back to the home
  *   address and is sent once more there.
  *
- * Web: the same, except that a page opened over https can only use https local
- * addresses (browsers block http requests from https pages), so a web app opened
- * over the internet usually stays on the chosen address.
+ * Web: the same, except that a page opened over https can only use the server's
+ * https local addresses (browsers block http requests from https pages). Their
+ * certificate is self-signed, so each browser has to accept it once: until then
+ * `certificateLink()` points to the page that asks.
  */
 
 import { AppState } from 'react-native';
@@ -50,7 +51,19 @@ function usableLanUrls(info: LanInfo): string[] {
   return info.lanUrls.filter((url) => url !== info.home && !blockedByPage(url));
 }
 
-/** Web over https: the server has local addresses, but the browser won't let the page use them. */
+/**
+ * Web over https, not connected directly although the server has https local addresses:
+ * the browser may not trust their certificate yet (or the computer isn't on this network).
+ * The page to open (and accept) once, or null.
+ */
+export function certificateLink(): string | null {
+  if (mode === 'direct' || !lan || lan.home !== getHomeUrl()) return null;
+  const secure = lan.lanUrls.filter((url) => /^https:/i.test(url) && !blockedByPage(url));
+  if (!secure.length || !blockedByPage('http://x')) return null; // only pages that block http
+  return `${secure[0]}/v1/health`;
+}
+
+/** Web over https: the server has local addresses, but the browser won't let the page use any (older server without https). */
 export function directBlockedByPage(): boolean {
   return !!lan && lan.home === getHomeUrl() && lan.lanUrls.length > 0 && lan.lanUrls.every(blockedByPage);
 }
@@ -71,7 +84,7 @@ function use(next: RouteMode, url: string): void {
 
 async function probe(url: string, serverId: string): Promise<boolean> {
   try {
-    const res = await axios.get(`${url}/v1/server/info`, { timeout: routeTiming.probeMs });
+    const res = await axios.get(`${url}/v1/health`, { timeout: routeTiming.probeMs });
     return res.data?.serverId === serverId;
   } catch {
     return false;
