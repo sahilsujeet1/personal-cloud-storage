@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { uploadManager, UploadItem, useUploads } from '../state/uploads';
+import { useBottomOverlay } from '../state/overlays';
 import { formatFileSize } from '../utils/format';
 import { pickUploads } from '../utils/pickUploads';
 import { notify } from '../utils/confirm';
@@ -108,6 +109,7 @@ export const UploadPanel: React.FC<{ onOpenHistory: () => void }> = ({ onOpenHis
   const [collapsed, setCollapsed] = useState(false);
   const { width } = useWindowDimensions();
   const narrow = width < 480; // phones: full width with margins (a 380 px card would overflow to the left)
+  useBottomOverlay(items.length > 0); // bottom controls (e.g. scroll to bottom) step aside
   if (items.length === 0) return null;
 
   const active = items.filter((i) => ACTIVE.includes(i.status));
