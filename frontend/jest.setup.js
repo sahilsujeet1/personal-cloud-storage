@@ -87,3 +87,6 @@ jest.mock('react-native-gesture-handler', () => {
 });
 
 jest.mock('@react-native-community/netinfo', () => require('@react-native-community/netinfo/jest/netinfo-mock.js'));
+
+// Pickers open as soon as a menu closes (no wait for the iOS Modal dismissal in tests)
+require('./src/utils/afterModal').modalTiming.closeMs = 0;

@@ -46,6 +46,7 @@ import { sharingService } from '../services/sharing.service';
 import { PickedFile, uploadManager } from '../state/uploads';
 import { canPickFolders, filesFromDrop, isIOSBrowser, pickUploads, PickKind } from '../utils/pickUploads';
 import { MODAL_ANIMATION } from '../theme';
+import { closeModalThen } from '../utils/afterModal';
 import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
 
 /**
@@ -465,8 +466,12 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     [drive, segments, deviceId, deviceName, load]
   );
 
+  const uploadMenuDismissed = useRef<() => void>(() => {});
   const chooseUploads = async (kind: PickKind) => {
-    setUploadMenu(false);
+    // iOS: the picker must open after the menu has closed, or it is torn down with it
+    const closing = closeModalThen(() => setUploadMenu(false));
+    uploadMenuDismissed.current = closing.notify;
+    await closing.done;
     try {
       let preparing = false;
       const picked = await pickUploads(kind, () => {
@@ -1214,7 +1219,13 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           </View>
         </Pressable>
       </Modal>
-      <Modal visible={uploadMenu} transparent animationType={MODAL_ANIMATION} onRequestClose={() => setUploadMenu(false)}>
+      <Modal
+        visible={uploadMenu}
+        transparent
+        animationType={MODAL_ANIMATION}
+        onRequestClose={() => setUploadMenu(false)}
+        onDismiss={() => uploadMenuDismissed.current()}
+      >
         <Pressable style={styles.menuOverlay} onPress={() => setUploadMenu(false)}>
           <View style={styles.menu} testID="upload-menu">
             <Text style={styles.menuTitle} numberOfLines={1}>

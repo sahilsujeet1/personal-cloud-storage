@@ -313,6 +313,7 @@ Bugs found while verifying sharing in a real browser:
 - **Rate limits in tests:** register is 3/min per IP; reuse accounts.
 - **Relay op fields named `id`** collide with the envelope id. Use another name.
 - **React Navigation:** a screen that exists in both the signed-out and signed-in stacks stays mounted across sign-in; navigate after the new navigator mounts (effect), not in the auth callback.
+- **iOS system pickers after a Modal:** open the Files/photo picker only after the menu Modal has closed (`utils/afterModal.ts` `closeModalThen` + Modal `onDismiss`); presented while the Modal is closing, the picker is torn down with it and expo-document-picker then rejects every later call ("Different document picking in progress").
 - **react-native-web modals:** focus moves only after the open animation; use `MODAL_ANIMATION`.
 - **Headless Chrome downloads** often aren't written to disk; the browser check then verifies the requested download URL instead.
 - **Browser check selectors:** React Navigation keeps lower screens mounted, and puppeteer text selectors match substrings ("Viewer PC" also matches "on Viewer PC" in a storage card), so a text locator may pick a hidden element and time out. Click by `data-testid` (`device-button-<id>`, `drive-button-…`). `locator.fill()` **appends** to pre-filled react-native-web inputs: click, Ctrl+A, Backspace, then type.
