@@ -10,7 +10,7 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DeviceListScreen from '../../src/screens/DeviceListScreen';
 import AddDeviceScreen from '../../src/screens/AddDeviceScreen';
-import FileBrowserScreen from '../../src/screens/FileBrowserScreen';
+import { renderBrowser } from '../../test-utils/browserStack';
 import { deviceService, Device } from '../../src/services/device.service';
 import { AvailableVolume, Storage, StorageOverview, storageService } from '../../src/services/storage.service';
 import { fileService } from '../../src/services/file.service';
@@ -300,7 +300,7 @@ describe('File browser: protected storage', () => {
       .mockRejectedValueOnce(lockedError('s1', 'Backup'))
       .mockResolvedValueOnce({ path: '', truncated: false, entries: [{ name: 'photo.jpg', type: 'file', size: 10, modifiedAt: '2026-01-01T00:00:00Z' }] });
     const unlock = jest.spyOn(storageService, 'unlock').mockResolvedValue();
-    render(<FileBrowserScreen navigation={navigation} route={route()} />);
+    renderBrowser((route()).params, navigation);
 
     expect(await screen.findByTestId('drive-locked-r_backup')).toBeTruthy();
     fireEvent.press(screen.getByTestId('drive-button-r_backup'));
@@ -315,7 +315,7 @@ describe('File browser: protected storage', () => {
   it('opens the storage it was launched for', async () => {
     jest.spyOn(fileService, 'getDrives').mockResolvedValue([{ ...disk, locked: false }]);
     const list = jest.spyOn(fileService, 'list').mockResolvedValue({ path: '', truncated: false, entries: [] });
-    render(<FileBrowserScreen navigation={navigation} route={route({ initialRootId: 'r_backup' })} />);
+    renderBrowser((route({ initialRootId: 'r_backup' })).params, navigation);
     await waitFor(() => expect(list).toHaveBeenCalledWith('d1', 'r_backup', ''));
   });
 
@@ -323,7 +323,7 @@ describe('File browser: protected storage', () => {
     jest.spyOn(fileService, 'getDrives').mockResolvedValue([{ ...disk, locked: false, status: 'detached' as const }]);
     const list = jest.spyOn(fileService, 'list');
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    render(<FileBrowserScreen navigation={navigation} route={route()} />);
+    renderBrowser((route()).params, navigation);
 
     expect(await screen.findByText('Not connected')).toBeTruthy();
     fireEvent.press(screen.getByTestId('drive-button-r_backup'));

@@ -50,7 +50,9 @@ import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
 
 /**
  * Browse a device's drives live through the relay.
- * Location = selected drive + path segments inside it.
+ * Location = selected drive + path segments inside it. Every location is its own
+ * stack screen (params `initialDrive` + `initialPath`), so back, the Android back
+ * gesture and the iOS edge swipe return to the parent folder like any native app.
  */
 const SEARCH_MIN_CHARS = 2;
 const SEARCH_DEBOUNCE_MS = 350;
@@ -63,8 +65,21 @@ const SEARCH_SCOPES: { key: SearchScope; label: string; short: string; icon: key
   { key: 'drive', label: 'Entire drive', short: 'Entire drive', icon: 'server-outline' },
 ];
 
+const locationKey = (rootId: string | null, segments: string[]) => (rootId === null ? '' : `${rootId}/${joinPath(segments)}`);
+
+/** The location an earlier file browser screen shows, from its params. */
+const shownLocation = (params: any) =>
+  locationKey(params?.initialDrive?.id ?? params?.initialRootId ?? null, params?.initialPath ?? []);
+
 const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
-  const { deviceId, deviceName, isPasswordProtected, initialRootId } = route.params;
+  const { deviceId, deviceName, isPasswordProtected, initialRootId, initialDrive, initialPath } = route.params as {
+    deviceId: string;
+    deviceName: string;
+    isPasswordProtected?: boolean;
+    initialRootId?: string;
+    initialDrive?: Drive;
+    initialPath?: string[];
+  };
 
   const [drives, setDrives] = useState<Drive[]>([]);
   const [drive, setDrive] = useState<Drive | null>(null);
@@ -76,7 +91,8 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
 
-  const [locked, setLocked] = useState<boolean>(!!isPasswordProtected);
+  // Folders opened after the password was entered don't ask again
+  const [locked, setLocked] = useState<boolean>(!!isPasswordProtected && !deviceService.isUnlocked(deviceId));
   const [unlockError, setUnlockError] = useState('');
   const [unlocking, setUnlocking] = useState(false);
   // A password-protected storage asked for its password; retry runs once it is entered
@@ -138,8 +154,11 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     [deviceId, handleError]
   );
 
+  // This screen's location: a folder pushed from another screen, else the drive list
+  const startDrive = useRef(initialDrive ?? null);
+  const startPath = useRef(initialPath ?? []);
   useEffect(() => {
-    if (!locked) load(null, []);
+    if (!locked) load(startDrive.current, startPath.current);
   }, [locked, load]);
 
   // Opened from a storage card: go straight into that drive
@@ -180,27 +199,34 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     navigation.setOptions({ tabTitle: segments[segments.length - 1] || drive?.name || deviceName } as any);
   }, [navigation, segments, drive, deviceName]);
 
-  const goUp = useCallback((): boolean => {
-    if (!drive) return false;
-    load(segments.length ? drive : null, segments.slice(0, -1));
-    return true;
-  }, [drive, segments, load]);
-
-  // Back (header arrow, Android back button, iOS edge swipe) goes up one folder;
-  // it leaves the computer only from its drive list. Explicit navigation (e.g. the
-  // header's "My devices") isn't held back.
-  const backTarget = useRef({ drive, goUp });
-  backTarget.current = { drive, goUp };
-  useEffect(() => {
-    if (!navigation.addListener) return undefined;
-    return navigation.addListener('beforeRemove', (event: any) => {
-      const type = event.data?.action?.type;
-      if (type !== 'GO_BACK' && type !== 'POP') return;
-      if (!backTarget.current.drive) return;
-      event.preventDefault();
-      backTarget.current.goUp();
+  /**
+   * Shows another location: reloads when it is this one, goes back when an
+   * earlier screen of this computer shows it (breadcrumbs), else pushes a screen.
+   */
+  const openLocation = (target: Drive | null, targetSegments: string[]) => {
+    const key = locationKey(target?.id ?? null, targetSegments);
+    if (key === locationKey(drive?.id ?? null, segments)) {
+      load(target, targetSegments);
+      return;
+    }
+    const state = navigation.getState?.();
+    const here = state ? state.routes.findIndex((r: any) => r.key === route.key) : -1;
+    for (let i = here - 1; i >= 0; i--) {
+      const earlier = state.routes[i];
+      if (earlier.name !== 'FileBrowser' || earlier.params?.deviceId !== deviceId) break;
+      if (shownLocation(earlier.params) === key) {
+        navigation.pop(here - i);
+        return;
+      }
+    }
+    navigation.push('FileBrowser', {
+      deviceId,
+      deviceName,
+      isPasswordProtected,
+      initialDrive: target ?? undefined,
+      initialPath: targetSegments,
     });
-  }, [navigation]);
+  };
 
   const handleUnlock = useCallback(
     async (password: string) => {
@@ -223,14 +249,14 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       notify('Disk not connected', `${target.name} isn’t connected to ${deviceName} right now. Connect it and try again.`);
       return;
     }
-    load(target, []);
+    openLocation(target, []);
   };
-  const openFolder = (name: string) => load(drive, [...segments, name]);
+  const openFolder = (name: string) => openLocation(drive, [...segments, name]);
 
   const handleBreadcrumb = (id: string) => {
-    if (id === 'home') return load(null, []);
+    if (id === 'home') return openLocation(null, []);
     const depth = Number(id); // breadcrumb ids are depth indexes
-    return load(drive, depth < 0 ? [] : segments.slice(0, depth + 1));
+    return openLocation(drive, depth < 0 ? [] : segments.slice(0, depth + 1));
   };
 
   const breadcrumb: BreadcrumbItem[] = drive
@@ -375,7 +401,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     if (!drive) return;
     const parts = hit.path.split('/').filter(Boolean);
     if (hit.type === 'dir') {
-      load(drive, parts);
+      openLocation(drive, parts); // back returns to the results
       return;
     }
     navigation.navigate('FileViewer', {

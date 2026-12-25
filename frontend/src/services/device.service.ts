@@ -76,6 +76,11 @@ export class DeviceService {
     this.unlockTokens.set(id, response.data.unlockToken);
   }
 
+  /** Was this computer's password entered in this session? */
+  isUnlocked(id: string): boolean {
+    return this.unlockTokens.has(id);
+  }
+
   /** Headers for requests to one computer: its unlock token and those of its unlocked storages. */
   unlockHeaders(id: string): Record<string, string> {
     const headers: Record<string, string> = {};
