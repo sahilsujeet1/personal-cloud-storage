@@ -47,6 +47,8 @@ interface ActiveStream {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+// Making a preview can wait behind others on the computer (iPhone HEIC conversion is slow)
+const PREVIEW_TIMEOUT_MS = 120_000;
 const STREAM_HIGH_WATER_MARK = 4 * 1024 * 1024;
 
 export class AgentConnection extends EventEmitter {
@@ -90,11 +92,12 @@ export class AgentConnection extends EventEmitter {
 
   /** A JPEG preview of a photo (size: one of the agent's preview sizes). */
   openPreview(root: string, path: string, size: number): Promise<{ meta: ReadMeta; stream: Readable }> {
-    return this.openStream({ op: 'preview', root, path, size });
+    return this.openStream({ op: 'preview', root, path, size }, PREVIEW_TIMEOUT_MS);
   }
 
   private async openStream(
-    operation: Extract<RelayOperation, { op: 'read' | 'preview' }>
+    operation: Extract<RelayOperation, { op: 'read' | 'preview' }>,
+    timeoutMs?: number
   ): Promise<{ meta: ReadMeta; stream: Readable }> {
     const id = randomUUID();
     const stream = new Readable({
@@ -117,7 +120,7 @@ export class AgentConnection extends EventEmitter {
     // Register before sending so no early chunk is dropped
     this.streams.set(id, { stream, paused: false });
     try {
-      const meta = await this.send<ReadMeta>(id, operation);
+      const meta = await this.send<ReadMeta>(id, operation, timeoutMs);
       return { meta, stream };
     } catch (error) {
       this.streams.delete(id);

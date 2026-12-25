@@ -32,6 +32,8 @@ const ZOOM_STEP = 1.25;
 const SWIPE_DISTANCE = 80;
 const SWIPE_VELOCITY = 600;
 const NEIGHBOUR_PRELOAD_DELAY_MS = 1200;
+const HEIC_RETRIES = 4; // previews of iPhone photos: tries after the first (2, 4, 6, 8 s apart)
+const HEIC_RETRY_MS = 2_000;
 
 /**
  * Full-screen viewer for any file, with previous/next navigation
@@ -61,9 +63,16 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
   const hasPrev = index > 0;
   const hasNext = index < files.length - 1;
 
-  const [url, setUrl] = useState<string | null>(null);
+  // Link, viewer error and HEIC retries belong to one file: right after moving to another
+  // file the previous file's values must not be used (a stale image failing to load used
+  // to mark the new photo as "cannot be displayed")
+  const [link, setLink] = useState<{ path: string; url: string } | null>(null);
+  const url = link?.path === path ? link.url : null;
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [viewerError, setViewerError] = useState<{ path: string; message: string } | null>(null);
+  const previewError = viewerError?.path === path ? viewerError.message : null;
+  const [heicRetry, setHeicRetry] = useState<{ path: string; attempt: number; waiting: boolean } | null>(null);
+  const retry = heicRetry?.path === path ? heicRetry : null;
   const [zoom, setZoom] = useState(1);
   const { download, openExternally, downloadUrl, openUrl, overlay } = useFileTransfer(deviceId);
   const insets = useSafeAreaInsets();
@@ -80,9 +89,10 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
 
   const load = useCallback(async () => {
     setLoadError(null);
-    setUrl(null);
+    setLink(null);
     try {
-      setUrl(await resolveUrl(file, path));
+      const resolved = await resolveUrl(file, path);
+      setLink({ path, url: resolved });
     } catch (err) {
       setLoadError(
         errorCode(err) === 'DEVICE_OFFLINE'
@@ -95,7 +105,8 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
 
   // New file: reset zoom/errors and fetch its link
   useEffect(() => {
-    setPreviewError(null);
+    setViewerError(null);
+    setHeicRetry(null);
     setZoom(1);
     swipeX.setValue(0);
     load();
@@ -119,12 +130,14 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
   // Photos: a preview first (fast); the original once zoomed in. HEIC stays a preview
   // (only Safari can show the original).
   const isHeic = /\.(heic|heif)$/i.test(file.name);
-  const [wantOriginal, setWantOriginal] = useState(false);
-  useEffect(() => setWantOriginal(false), [index]);
+  const [originalFor, setOriginalFor] = useState<string | null>(null);
+  const wantOriginal = originalFor === path;
   useEffect(() => {
-    if (zoom > 1.01 && !isHeic) setWantOriginal(true);
-  }, [zoom, isHeic]);
-  const imageUrl = url && (wantOriginal ? url : withPreview(url, PREVIEW_VIEWER));
+    if (zoom > 1.01 && !isHeic) setOriginalFor(path);
+  }, [zoom, isHeic, path]);
+  const previewUrl = url && withPreview(url, PREVIEW_VIEWER);
+  // A retry asks again (the computer may still be converting the photo)
+  const imageUrl = url && (wantOriginal ? url : retry?.attempt ? `${previewUrl}&retry=${retry.attempt}` : previewUrl);
 
   const goTo = useCallback(
     (next: number) => {
@@ -151,7 +164,25 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
     if (share && url) openUrl(url, file.name, file.size);
     else openExternally(root, path, file.size);
   }, [share, url, openUrl, openExternally, root, path, file.name, file.size]);
-  const handlePreviewError = useCallback((message: string) => setPreviewError(message), []);
+  const handlePreviewError = useCallback((message: string) => setViewerError({ path, message }), [path]);
+
+  // HEIC can only be shown as a preview made on the computer, which can take a while when
+  // it is busy: try again a few times before offering to download it
+  const heicTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(heicTimer.current), [path]);
+  const handleImageError = useCallback(
+    (message: string) => {
+      const attempt = retry?.attempt ?? 0;
+      if (!isHeic || wantOriginal || attempt >= HEIC_RETRIES) {
+        handlePreviewError(message);
+        return;
+      }
+      setHeicRetry({ path, attempt, waiting: true });
+      clearTimeout(heicTimer.current);
+      heicTimer.current = setTimeout(() => setHeicRetry({ path, attempt: attempt + 1, waiting: false }), HEIC_RETRY_MS * (attempt + 1));
+    },
+    [retry, isHeic, wantOriginal, path, handlePreviewError]
+  );
 
   // Keyboard shortcuts on web
   useEffect(() => {
@@ -241,7 +272,15 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
       case 'audio':
         return <MediaPlayer key={path} url={url} kind={kind} onError={handlePreviewError} />;
       case 'image':
-        return <ZoomableImage key={path} url={imageUrl || url} zoom={zoom} onZoomChange={setZoom} onError={handlePreviewError} />;
+        if (retry?.waiting) {
+          return (
+            <View style={styles.centered} testID="viewer-preparing">
+              <ActivityIndicator size="large" color="#fff" />
+              <Text style={styles.preparingText}>Preparing photo…</Text>
+            </View>
+          );
+        }
+        return <ZoomableImage key={`${path}#${retry?.attempt ?? 0}`} url={imageUrl || url} zoom={zoom} onZoomChange={setZoom} onError={handleImageError} />;
       case 'text':
         return <TextViewer key={path} url={url} zoom={zoom} onError={handlePreviewError} />;
       case 'pdf':
@@ -419,6 +458,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: spacing.xl,
     gap: spacing.md,
+  },
+  preparingText: {
+    color: 'rgba(255,255,255,0.8)',
+    marginTop: 12,
+    fontSize: 14,
   },
   errorText: {
     color: 'rgba(255,255,255,0.85)',

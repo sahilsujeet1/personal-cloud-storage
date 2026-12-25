@@ -9,6 +9,8 @@
 
 **Next up:** phone backup sync (Google Photos-style, planned for later), running the Android/iOS apps on real devices, and deployment over HTTPS. See `docs/AI_AGENT_CONTEXT.md` §8.
 
+**iPhone photos in the viewer (2026-12-25):** HEIC photos no longer switch to "can't be displayed / download" when you slide away and back. The computer prepares the photo you're looking at first, the viewer waits ("Preparing photo…") and tries again while it's being converted, and the server no longer sends the original HEIC that browsers can't show.
+
 **Scroll buttons (2026-12-25):** on phones, long lists get a small translucent "to the top" button in the top-right corner once you scroll down, and "to the bottom" in the bottom-right corner until you reach the end (it steps aside while the upload panel is open). Opening a file and going back keeps the folder where you were.
 
 **Agent keeps running (2026-12-25):** if the PCS server is down or unreachable, the agent waits and tries again (after 1 s, 2 s, 4 s … up to every minute) instead of stopping, both while pairing and once paired. Pairing codes now last 5 minutes, and the agent shows a new code by itself when one expires.
