@@ -14,6 +14,7 @@ import { spawn } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
 import { createRequire } from 'module';
 import fs from 'fs';
+import https from 'https';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -24,6 +25,7 @@ const EmbeddedPostgres = require(require.resolve('embedded-postgres', { paths: [
 
 const PG_PORT = 54331;
 const API_PORT = 3901;
+const LAN_HTTPS_PORT = 3902;
 const API = `http://127.0.0.1:${API_PORT}/api`;
 const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pcs-e2e-')));
 const share = path.join(work, 'share');
@@ -100,8 +102,10 @@ async function main() {
   const backend = start('backend', path.join(ROOT, 'backend'), [tsNode, '--transpile-only', 'src/main.ts'], {
     DATABASE_URL, PORT: String(API_PORT), JWT_SECRET: randomBytes(32).toString('hex'), NODE_ENV: 'development',
     HOST_STORAGE_TEST_VOLUMES: hostVolumesFile, PCS_VOLUME_POLL_MS: '300',
+    LAN_HTTPS_PORT: String(LAN_HTTPS_PORT), LAN_CERT_DIR: path.join(work, 'lan-https'),
   });
   await waitFor(() => backend.output.includes('Backend API running'), 'backend start');
+  await waitFor(() => /Local network over https|Local https not available/.test(backend.output), 'local https listener');
   // The backend applies pending migrations itself on startup
   const { Client } = require(require.resolve('pg', { paths: [path.join(ROOT, 'backend')] }));
   const db = new Client({ connectionString: DATABASE_URL });
@@ -134,6 +138,18 @@ async function main() {
   assert(afterOut.status === 401 && afterOut.data.code === 'SESSION_ENDED', `token of a signed-out session → ${afterOut.status} ${JSON.stringify(afterOut.data)}`);
   assert((await api('POST', '/v1/auth/refresh', { body: { refreshToken: app.data.refreshToken } })).status === 401, 'refresh after sign-out refused');
   assert((await api('GET', '/v1/auth/me', { token })).status === 200, 'other sessions unaffected');
+  // Public health check (used by "Connect to server"), over http and the local https listener
+  const health = await api('GET', '/v1/health');
+  assert(health.status === 200 && health.data.status === 'ok' && health.data.serverId, `health → ${health.status} ${JSON.stringify(health.data)}`);
+  const secureHealth = await new Promise((resolve, reject) => {
+    https.get({ host: '127.0.0.1', port: LAN_HTTPS_PORT, path: '/api/v1/health', rejectUnauthorized: false }, (res) => {
+      let body = '';
+      res.on('data', (c) => (body += c)).on('end', () => resolve({ status: res.statusCode, data: JSON.parse(body || '{}') }));
+    }).on('error', reject);
+  });
+  assert(secureHealth.status === 200 && secureHealth.data.serverId === health.data.serverId, `https health → ${JSON.stringify(secureHealth)}`);
+  const addresses = await api('GET', '/v1/server/addresses', { token });
+  assert(addresses.status === 200 && (addresses.data.lanUrls.length === 0 || addresses.data.lanUrls.some((u) => u.startsWith('https://') && u.includes(`:${LAN_HTTPS_PORT}/`))), `https LAN addresses → ${JSON.stringify(addresses.data)}`);
   ok('Sign-in sessions: web 1 h without refresh; app refresh; sign-out revokes the session at once; unauthenticated and refresh-token access rejected');
 
   // Agent pairs

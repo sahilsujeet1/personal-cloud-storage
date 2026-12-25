@@ -9,6 +9,8 @@
 
 **Next up:** phone backup sync (Google Photos-style, planned for later), running the Android/iOS apps on real devices, and deployment over HTTPS. See `docs/AI_AGENT_CONTEXT.md` §8.
 
+**Fast Wi-Fi in the https web app (2026-12-25):** the PC now also offers the server over https on the home network (port 3443), so the web app opened from the internet (https) can switch to the direct Wi-Fi connection too. Each browser has to accept the PC's certificate once: My Devices shows a link for that. "Connect to server" now uses a public health check, so it works without being signed in.
+
 **Selecting and computers (2026-12-25):** press and hold a file, then drag over others to select them (like Google Photos), in every layout, with the mouse too. File lists keep rounded corners while scrolling. A removed computer can now be paired again, and the remove button shows a trash icon.
 
 **Sign-in security (2026-12-25):** on the web you're signed out after 1 hour (the sign-in page says why); phone apps stay signed in longer and renew themselves. Signing out now ends the session on the server: its tokens and file links stop working at once.

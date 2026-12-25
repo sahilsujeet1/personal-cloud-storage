@@ -25,6 +25,10 @@ describe('lanApiUrls', () => {
     expect(urls).toEqual(['http://192.168.1.20:3001/api', 'http://10.0.0.5:3001/api', 'http://172.24.160.1:3001/api']);
   });
 
+  it('adds the https addresses (for web apps opened over https) after the http ones', () => {
+    expect(lanApiUrls({ 'Wi-Fi': [iface('192.168.1.20')] }, 3001, '', 3443)).toEqual(['http://192.168.1.20:3001/api', 'https://192.168.1.20:3443/api']);
+  });
+
   it('uses LAN_URLS when set', () => {
     expect(lanApiUrls({ 'Wi-Fi': [iface('192.168.1.20')] }, 3001, 'http://pc.local:3001, http://192.168.1.9:3001/api/')).toEqual([
       'http://pc.local:3001/api',
