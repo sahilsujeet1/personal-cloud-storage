@@ -17,6 +17,7 @@ import { Storage, storageService } from '../services/storage.service';
 import { useDismissedVolumes, useStorageOverview } from '../state/storageOverview';
 import DeviceCard from '../components/DeviceCard';
 import StorageCard from '../components/StorageCard';
+import { ConnectionStatus } from '../components/ConnectionStatus';
 import { PasswordModal } from '../components/PasswordModal';
 import { StoragePasswordModal } from '../components/StoragePasswordModal';
 import { TextPromptModal } from '../components/TextPromptModal';
@@ -281,6 +282,7 @@ const DeviceListScreen: React.FC = () => {
         ))
       )}
       <Text style={styles.hint}>Tap a computer or storage to browse its files.</Text>
+      <ConnectionStatus />
     </View>
   );
 

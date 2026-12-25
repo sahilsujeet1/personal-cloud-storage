@@ -25,12 +25,23 @@ function defaultApiUrl(): string {
 
 const BUILT_IN_URL: string = (process.env.EXPO_PUBLIC_API_URL || defaultApiUrl()).replace(/\/+$/, '');
 const SERVER_KEY = 'pcs.serverUrl';
-let currentUrl = BUILT_IN_URL;
+let homeUrl = BUILT_IN_URL; // the address chosen (or built in)
+let currentUrl = BUILT_IN_URL; // the address in use: home, or the same server on the local network
 let savedServer = false;
 
 /** The API base URL in use, e.g. http://192.168.1.20:3001/api (it can change on phones). */
 export function getApiUrl(): string {
   return currentUrl;
+}
+
+/** The server address chosen on the sign-in screen (or built in), e.g. an internet address. */
+export function getHomeUrl(): string {
+  return homeUrl;
+}
+
+/** Sends requests to another address of the same server (see serverRoute.ts). */
+export function setActiveApiUrl(url: string): void {
+  applyServerUrl(url);
 }
 
 /** "192.168.1.20:3001" → "http://192.168.1.20:3001/api"; "https://pcs.example.com" → ".../api". */
@@ -64,6 +75,7 @@ export async function loadServerUrl(): Promise<void> {
     const saved = await AsyncStorage.getItem(SERVER_KEY);
     if (saved) {
       savedServer = true;
+      homeUrl = saved;
       applyServerUrl(saved);
     }
   } catch {
@@ -85,6 +97,7 @@ export async function checkServer(url: string): Promise<boolean> {
 export async function setServerUrl(input: string): Promise<string> {
   const url = normalizeServerUrl(input);
   if (!url) throw new Error('Enter an address like 192.168.1.20:3001 or https://pcs.example.com');
+  homeUrl = url;
   applyServerUrl(url);
   savedServer = true;
   try {
@@ -97,7 +110,9 @@ export async function setServerUrl(input: string): Promise<string> {
 
 export function resetServerUrlForTests(): void {
   savedServer = false;
+  homeUrl = BUILT_IN_URL;
   applyServerUrl(BUILT_IN_URL);
+  networkErrorHandler = null;
 }
 
 export const TOKEN_KEY = 'authToken';
@@ -107,6 +122,14 @@ let onUnauthorized: UnauthorizedListener | null = null;
 
 export function setUnauthorizedListener(listener: UnauthorizedListener | null): void {
   onUnauthorized = listener;
+}
+
+/** Gets a request that got no response (unreachable address); may retry it elsewhere. */
+type NetworkErrorHandler = (error: any) => Promise<any | null>;
+let networkErrorHandler: NetworkErrorHandler | null = null;
+
+export function setNetworkErrorHandler(handler: NetworkErrorHandler | null): void {
+  networkErrorHandler = handler;
 }
 
 export const api: AxiosInstance = axios.create({ baseURL: BUILT_IN_URL, timeout: 30000 });
@@ -121,7 +144,13 @@ api.interceptors.request.use(async (config) => {
 
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    // No response at all (not a cancel): the address may be unreachable, e.g. the
+    // phone left the Wi-Fi of a direct connection
+    if (!error.response && !axios.isCancel(error) && networkErrorHandler) {
+      const retried = await networkErrorHandler(error);
+      if (retried) return retried;
+    }
     const isAuthCall = String(error.config?.url || '').startsWith('/v1/auth/');
     // Only a request that carried a token can mean "session expired". Anonymous
     // requests (e.g. opening an invite-only share link signed out) also get 401,

@@ -85,3 +85,5 @@ jest.mock('react-native-gesture-handler', () => {
   const actual = jest.requireActual('react-native-gesture-handler');
   return { ...actual, GestureDetector: ({ children }) => children };
 });
+
+jest.mock('@react-native-community/netinfo', () => require('@react-native-community/netinfo/jest/netinfo-mock.js'));

@@ -144,6 +144,10 @@ cd frontend
 
    You can change the server later from the sign-in screen ("Server: … Change").
 
+   **Tip:** enter the **internet address** (e.g. your Cloudflare URL) here. When the phone is on the
+   same Wi-Fi as the PC, the app finds the PC's local address by itself and uses it (faster); away from
+   home it uses the internet address. The bottom of My Devices shows which connection is in use.
+
 ---
 
 ## Part E: every 7 days (or after code changes)
