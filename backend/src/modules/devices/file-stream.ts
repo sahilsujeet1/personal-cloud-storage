@@ -46,10 +46,14 @@ export interface StreamFileOptions {
  */
 export async function streamFile(options: StreamFileOptions): Promise<void> {
   const { res, relay, deviceId, root, path, rangeHeader, download, preview } = options;
+  // The client went away (scrolled past a thumbnail, opened another file, seeked a video):
+  // stop waiting for the computer and let it drop the work
+  const gone = new AbortController();
+  res.on?.('close', () => gone.abort());
 
   if (preview && !download && PREVIEW_SIZES.includes(preview) && canPreview(path)) {
     try {
-      const { meta, stream } = await relay.get(deviceId).openPreview(root, path, preview);
+      const { meta, stream } = await relay.get(deviceId).openPreview(root, path, preview, gone.signal);
       res.status(HttpStatus.OK);
       res.setHeader('Content-Type', 'image/jpeg');
       res.setHeader('Content-Length', String(meta.totalSize));
@@ -63,6 +67,7 @@ export async function streamFile(options: StreamFileOptions): Promise<void> {
       stream.pipe(res);
       return;
     } catch (error) {
+      if (gone.signal.aborted) return; // nobody is waiting any more
       // Browsers (except Safari) and Android can't show an original HEIC, so sending it
       // would look like "format not supported": say the preview isn't ready (the app
       // tries again) unless the computer is unreachable
@@ -89,7 +94,7 @@ export async function streamFile(options: StreamFileOptions): Promise<void> {
 
   let opened;
   try {
-    opened = await relay.get(deviceId).openRead(root, path, range);
+    opened = await relay.get(deviceId).openRead(root, path, range, gone.signal);
   } catch (error) {
     throw toHttpException(error);
   }

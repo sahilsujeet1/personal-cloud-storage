@@ -29,7 +29,7 @@ import {
 } from './relay.protocol';
 
 export class RelayRequestError extends Error {
-  constructor(public readonly code: RelayError['code'] | 'DEVICE_OFFLINE' | 'TIMEOUT' | 'AGENT_OUTDATED', message: string) {
+  constructor(public readonly code: RelayError['code'] | 'DEVICE_OFFLINE' | 'TIMEOUT' | 'AGENT_OUTDATED' | 'CANCELLED', message: string) {
     super(message);
     this.name = 'RelayRequestError';
   }
@@ -82,23 +82,27 @@ export class AgentConnection extends EventEmitter {
     return this.send<T>(randomUUID(), operation, timeoutMs, data);
   }
 
+  /** @param signal abort (e.g. the HTTP client went away): the agent stops working on it */
   async openRead(
     root: string,
     path: string,
-    range?: ByteRange
+    range?: ByteRange,
+    signal?: AbortSignal
   ): Promise<{ meta: ReadMeta; stream: Readable }> {
-    return this.openStream({ op: 'read', root, path, range });
+    return this.openStream({ op: 'read', root, path, range }, undefined, signal);
   }
 
   /** A JPEG preview of a photo (size: one of the agent's preview sizes). */
-  openPreview(root: string, path: string, size: number): Promise<{ meta: ReadMeta; stream: Readable }> {
-    return this.openStream({ op: 'preview', root, path, size }, PREVIEW_TIMEOUT_MS);
+  openPreview(root: string, path: string, size: number, signal?: AbortSignal): Promise<{ meta: ReadMeta; stream: Readable }> {
+    return this.openStream({ op: 'preview', root, path, size }, PREVIEW_TIMEOUT_MS, signal);
   }
 
   private async openStream(
     operation: Extract<RelayOperation, { op: 'read' | 'preview' }>,
-    timeoutMs?: number
+    timeoutMs?: number,
+    signal?: AbortSignal
   ): Promise<{ meta: ReadMeta; stream: Readable }> {
+    if (signal?.aborted) throw new RelayRequestError('CANCELLED', 'Request cancelled');
     const id = randomUUID();
     const stream = new Readable({
       highWaterMark: STREAM_HIGH_WATER_MARK,
@@ -119,13 +123,25 @@ export class AgentConnection extends EventEmitter {
 
     // Register before sending so no early chunk is dropped
     this.streams.set(id, { stream, paused: false });
+    // Given up before the agent answered (e.g. a thumbnail scrolled away or a file opened):
+    // tell the agent, which drops it from its queue
+    const onAbort = () => {
+      const pending = this.pending.get(id);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      this.pending.delete(id);
+      pending.reject(new RelayRequestError('CANCELLED', 'Request cancelled'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
       const meta = await this.send<ReadMeta>(id, operation, timeoutMs);
       return { meta, stream };
     } catch (error) {
+      stream.destroy(); // posts "cancel" to the agent while the stream is registered
       this.streams.delete(id);
-      stream.destroy();
       throw error;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 

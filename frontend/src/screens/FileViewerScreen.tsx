@@ -115,6 +115,7 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
   // Pre-load the neighbouring photos' previews (not originals, and not videos), after a
   // moment so the current file gets the connection first
   useEffect(() => {
+    if (kind === 'video' || kind === 'audio') return undefined; // the stream needs the connection
     const timer = setTimeout(() => {
       for (const neighbour of [files[index + 1], files[index - 1]]) {
         if (!neighbour || fileKind(neighbour.name) !== 'image') continue;
@@ -125,7 +126,7 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
       }
     }, NEIGHBOUR_PRELOAD_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [index, files, folder, resolveUrl]);
+  }, [index, files, folder, resolveUrl, kind]);
 
   // Photos: a preview first (fast); the original once zoomed in. HEIC stays a preview
   // (only Safari can show the original).

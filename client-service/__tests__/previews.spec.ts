@@ -68,8 +68,11 @@ describe('Previews', () => {
       return Buffer.from('jpeg');
     });
     for (const name of ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg']) fs.copyFileSync(path.join(dir, 'share', 'big.jpg'), path.join(dir, 'share', name));
-    const thumbs = ['a.jpg', 'b.jpg', 'c.jpg'].map((name) => fresh.preview(root, name, 320));
-    await new Promise((r) => setTimeout(r, 50)); // two busy, one waiting
+    const thumbs: Promise<unknown>[] = [];
+    for (const name of ['a.jpg', 'b.jpg', 'c.jpg']) {
+      thumbs.push(fresh.preview(root, name, 320)); // in this order: two busy, one waiting
+      await new Promise((r) => setTimeout(r, 30));
+    }
     const viewer = fresh.preview(root, 'd.jpg', 1600);
     await new Promise((r) => setTimeout(r, 50));
     while (gates.length) {
@@ -78,6 +81,31 @@ describe('Previews', () => {
     }
     await Promise.all([...thumbs, viewer]);
     expect(order).toEqual(['a.jpg@320', 'b.jpg@320', 'd.jpg@1600', 'c.jpg@320']);
+  });
+
+  it('skips a preview cancelled while it waited for its turn', async () => {
+    const fresh = new Previews(new ShareResolver({ sharePaths: [path.join(dir, 'share')] }), { cacheDir: path.join(dir, '.cache-cancel') });
+    const made: string[] = [];
+    const gates: (() => void)[] = [];
+    jest.spyOn(fresh as any, 'render').mockImplementation(async (file: unknown) => {
+      made.push(path.basename(String(file)));
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return Buffer.from('jpeg');
+    });
+    for (const name of ['p.jpg', 'q.jpg', 'r.jpg']) fs.copyFileSync(path.join(dir, 'share', 'big.jpg'), path.join(dir, 'share', name));
+    const busy: Promise<unknown>[] = [];
+    for (const name of ['p.jpg', 'q.jpg']) {
+      busy.push(fresh.preview(root, name, 320));
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    const cancel = new AbortController();
+    const unwanted = fresh.preview(root, 'r.jpg', 320, cancel.signal).catch((e) => e);
+    await new Promise((r) => setTimeout(r, 20));
+    cancel.abort();
+    gates.splice(0).forEach((open) => open());
+    await Promise.all(busy);
+    expect((await unwanted).message).toBe('Preview cancelled');
+    expect(made).toEqual(['p.jpg', 'q.jpg']);
   });
 
   it('converts iPhone HEIC photos so every browser can show them', async () => {

@@ -35,5 +35,22 @@ it('still reports an offline computer for HEIC', async () => {
 it('falls back to the original for photos the browser can show', async () => {
   const { run, openRead } = setup(new RelayRequestError('TIMEOUT', 'Device did not respond in time'));
   await run('Photos/beach.jpg').catch(() => {});
-  expect(openRead).toHaveBeenCalledWith('r1', 'Photos/beach.jpg', undefined);
+  expect(openRead).toHaveBeenCalledWith('r1', 'Photos/beach.jpg', undefined, expect.any(Object));
+});
+
+it('stops waiting for the computer when the client goes away', async () => {
+  let closed: () => void = () => {};
+  let signal: AbortSignal | undefined;
+  const openPreview = jest.fn((_r: string, _p: string, _s: number, sig: AbortSignal) => {
+    signal = sig;
+    return new Promise((_resolve, reject) => sig.addEventListener('abort', () => reject(new RelayRequestError('CANCELLED', 'Request cancelled'))));
+  });
+  const openRead = jest.fn();
+  const relay = { get: () => ({ openPreview, openRead }) } as any;
+  const res = { setHeader: jest.fn(), status: jest.fn(), on: jest.fn((event: string, fn: () => void) => event === 'close' && (closed = fn)) } as any;
+  const pending = streamFile({ res, relay, deviceId: 'd1', root: 'r1', path: 'IMG_9.HEIC', preview: 320 } as any);
+  closed();
+  await expect(pending).resolves.toBeUndefined();
+  expect(signal?.aborted).toBe(true);
+  expect(openRead).not.toHaveBeenCalled();
 });
