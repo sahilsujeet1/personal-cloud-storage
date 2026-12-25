@@ -14,6 +14,17 @@
       },
       "ios": {
         "buildConfiguration": "Debug"
+      },
+      "env": {
+        "PCS_ANDROID_ARCHS": "arm64-v8a",
+        "PCS_COMPRESS_NATIVE_LIBS": "1"
+      }
+    },
+    "development-emulator": {
+      "extends": "development",
+      "env": {
+        "PCS_ANDROID_ARCHS": "arm64-v8a,x86_64",
+        "PCS_COMPRESS_NATIVE_LIBS": "1"
       }
     },
     "development-simulator": {
@@ -30,6 +41,10 @@
       },
       "ios": {
         "buildConfiguration": "Release"
+      },
+      "env": {
+        "PCS_ANDROID_ARCHS": "arm64-v8a",
+        "PCS_COMPRESS_NATIVE_LIBS": "1"
       }
     },
     "production": {
@@ -41,6 +56,9 @@
       },
       "ios": {
         "buildConfiguration": "Release"
+      },
+      "env": {
+        "PCS_ANDROID_ARCHS": "arm64-v8a"
       }
     }
   },

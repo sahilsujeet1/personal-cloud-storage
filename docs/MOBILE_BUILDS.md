@@ -5,6 +5,7 @@ Run every command from `frontend/`. EAS builds in the cloud; log in once with `n
 | Profile | What you get | Needs Metro on your PC? | Use it for |
 |---|---|---|---|
 | `development` | Debug build with the dev launcher (looks like Expo Go) | **Yes**: `npm run start:dev-client` | Developing with live reload, incl. native modules Expo Go lacks |
+| `development-emulator` | Development build that also runs on the Android emulator (x86_64) | Yes | Android emulator on a PC |
 | `development-simulator` | Same, for the iOS Simulator | Yes | Mac + Simulator |
 | `preview` | **Standalone release app**: Android `.apk`, iOS ad-hoc | No | Installing on your own phones for testing |
 | `production` | Store build: Android `.aab`, iOS App Store | No | Google Play / App Store |
@@ -14,10 +15,26 @@ normal app, build `preview`.
 
 ## Android
 
+### App size
+
+Android builds include only what phones from 2020 on need (settings in `app.config.js`, chosen per
+profile with `env` in `eas.json`):
+
+| | `development` | `development-emulator` | `preview` (APK) | `production` (AAB) |
+|---|---|---|---|---|
+| CPU types | arm64-v8a | arm64-v8a + x86_64 | arm64-v8a | arm64-v8a |
+| Native libraries compressed in the file | yes | yes | yes | no (Google Play optimises downloads itself) |
+| Unused code/resources removed (R8) | no (debug build) | no (debug build) | yes | yes |
+
+Every Android phone sold since 2020 is 64-bit ARM (arm64-v8a); 32-bit ARM and x86 were dropped. A
+build won't install on a 32-bit-only phone or (except `development-emulator`) on an x86 emulator.
+Compressed native libraries make the file much smaller; Android unpacks them on install.
+
 ```
 npm run build:android:apk      # preview  -> .apk, install directly on phones
 npm run build:android:prod     # production -> .aab for Google Play
-npm run build:android:dev      # development client (.apk)
+npm run build:android:dev      # development client (.apk) for your phone
+npm run build:android:emulator # development client that also runs on the Android emulator
 ```
 
 - When the build finishes, EAS shows a link and QR code. Open it on the phone, download the APK, and allow
