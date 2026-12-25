@@ -9,6 +9,8 @@
 
 **Next up:** phone backup sync (Google Photos-style, planned for later), running the Android/iOS apps on real devices, and deployment over HTTPS. See `docs/AI_AGENT_CONTEXT.md` §8.
 
+**Phone uploads (2026-12-25):** Photos & videos now uploads the files as the iPhone stores them (HEIC photos, HEVC videos, full quality) instead of converted JPEG/MP4 copies; a Live Photo uploads its motion video too, with the same name (IMG_1234.HEIC + IMG_1234.mov). Upload → Files works on iPhone (it failed when opened from the Upload menu).
+
 **Faster at home (2026-12-25):** when the phone is on the same Wi-Fi as the PCS server, the app now talks to it directly (much faster than through the internet address, e.g. Cloudflare) and switches back to the internet address automatically when you leave or the direct address stops answering. My Devices shows which one is in use. The PC's firewall must allow port 3001 on the Wi-Fi.
 
 **iPhone app (2026-12-25):** the app moved to Expo SDK 58 (the current SDK, needed by today's Expo Go and Xcode). On a phone, the sign-in screen asks for the PCS server address (e.g. `192.168.1.20:3001` on the Wi-Fi, or the internet address) and checks it before saving. `docs/IOS_BUILD.md` explains how to install the app on an iPhone with a Mac and a free Apple ID. The web app now builds with Metro (`npm run web` still serves it on port 19006).

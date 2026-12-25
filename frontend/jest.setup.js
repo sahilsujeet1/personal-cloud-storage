@@ -50,6 +50,7 @@ jest.mock('expo-file-system/legacy', () => ({
 
 jest.mock('expo-image-picker', () => ({
   MediaTypeOptions: { All: 'All', Images: 'Images', Videos: 'Videos' },
+  UIImagePickerPreferredAssetRepresentationMode: { Automatic: 'automatic', Compatible: 'compatible', Current: 'current' },
   requestMediaLibraryPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true })),
   launchImageLibraryAsync: jest.fn(() => Promise.resolve({ canceled: true, assets: null })),
 }));
