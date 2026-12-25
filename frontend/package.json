@@ -18,6 +18,7 @@
     "export:web": "expo export --platform web",
     "build:android:apk": "eas build --platform android --profile preview",
     "build:android:dev": "eas build --platform android --profile development",
+    "build:android:emulator": "eas build --platform android --profile development-emulator",
     "build:android:prod": "eas build --platform android --profile production",
     "build:ios:preview": "eas build --platform ios --profile preview",
     "build:ios:dev": "eas build --platform ios --profile development",
