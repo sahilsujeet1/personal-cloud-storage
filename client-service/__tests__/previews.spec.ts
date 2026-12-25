@@ -33,7 +33,10 @@ describe('Previews', () => {
     root = shareId(path.join(dir, 'share'));
     previews = new Previews(shares, { cacheDir });
   });
-  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  afterAll(async () => {
+    await previews.close(); // its worker threads
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
   it('makes a small JPEG that fits the requested size, and caches it', async () => {
     const { meta, stream } = await previews.preview(root, 'big.jpg', 320);
@@ -56,6 +59,7 @@ describe('Previews', () => {
     const results = await Promise.all([1, 2, 3].map(() => fresh.preview(root, 'big.jpg', 1600).then((r) => read(r.stream))));
     expect(render).toHaveBeenCalledTimes(1);
     expect(results[1].equals(results[0]) && results[2].equals(results[0])).toBe(true);
+    await fresh.close();
   });
 
   it("puts the viewer's photo ahead of waiting thumbnails", async () => {
@@ -121,4 +125,52 @@ describe('Previews', () => {
     await expect(previews.preview(root, 'notes.txt', 320)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     await expect(previews.preview(root, '../secret.jpg', 320)).rejects.toMatchObject({ code: 'FORBIDDEN_PATH' });
   });
+
+  it('keeps the main thread free while converting an iPhone photo (streams keep flowing)', async () => {
+    const fresh = new Previews(new ShareResolver({ sharePaths: [path.join(dir, 'share')] }), { cacheDir: path.join(dir, '.cache-thread') });
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 5);
+    const started = Date.now();
+    try {
+      await read((await fresh.preview(root, 'iphone.HEIC', 1600)).stream);
+    } finally {
+      clearInterval(timer);
+      await fresh.close();
+    }
+    const elapsed = Date.now() - started;
+    // A blocked event loop would tick (almost) never during the conversion
+    expect(ticks).toBeGreaterThan(Math.min(20, elapsed / 5 / 4));
+  }, 60_000);
+
+  it('can be switched off, and tells the server', async () => {
+    const off = new Previews(new ShareResolver({ sharePaths: [path.join(dir, 'share')] }), { cacheDir: path.join(dir, '.cache-off'), thumbnails: false, viewer: false });
+    expect(off.flags()).toEqual(['no-thumbnails', 'no-previews']);
+    await expect(off.preview(root, 'big.jpg', 320)).rejects.toThrow('Thumbnails are turned off');
+    await expect(off.preview(root, 'big.jpg', 1600)).rejects.toThrow('Previews are turned off');
+    expect(new Previews(new ShareResolver({ sharePaths: [] })).flags()).toEqual([]);
+  });
+
+  it("makes a listed folder's thumbnails in the background, waiting while the agent is busy", async () => {
+    const cache = path.join(dir, '.cache-background');
+    const fresh = new Previews(new ShareResolver({ sharePaths: [path.join(dir, 'share')] }), { cacheDir: cache });
+    const render = jest.spyOn(fresh as any, 'render').mockResolvedValue(Buffer.from('jpeg'));
+    let busy = true;
+    fresh.setBusyCheck(() => busy);
+    fresh.pregenerate(root, '', [
+      { name: 'big.jpg', type: 'file' },
+      { name: 'iphone.HEIC', type: 'file' },
+      { name: 'notes.txt', type: 'file' },
+      { name: 'Album', type: 'dir' },
+    ]);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(render).not.toHaveBeenCalled(); // streaming: wait
+    busy = false;
+    for (let i = 0; i < 40 && render.mock.calls.length < 3; i++) await new Promise((r) => setTimeout(r, 100));
+    expect(render.mock.calls.map((c) => [path.basename(String(c[0])), c[1]])).toEqual([
+      ['big.jpg', 320],
+      ['iphone.HEIC', 320],
+      ['iphone.HEIC', 1600], // iPhone photos: the viewer's preview too
+    ]);
+  });
 });
+

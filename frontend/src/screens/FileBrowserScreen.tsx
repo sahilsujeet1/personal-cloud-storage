@@ -310,6 +310,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       .getStreamUrls(deviceId, drive.id, images.map((name) => prefix + name))
       .then((byPath) => {
         if (cancelled) return;
+        if (!fileService.thumbnailsEnabled(deviceId)) return setThumbnails({}); // icons only
         const byName: Record<string, string> = {};
         // Small previews, not the originals (a folder of photos would otherwise download every full file)
         for (const [path, url] of Object.entries(byPath)) byName[path.slice(prefix.length)] = withPreview(url, PREVIEW_TILE);

@@ -56,6 +56,7 @@ const FILE_OPERATION_TIMEOUT_MS = 10 * 60 * 1000;
 export interface StreamLinksResponse {
   links: Record<string, string>; // path → url relative to the API base
   expiresIn: number;
+  thumbnails: boolean; // false: the computer makes no thumbnails (PCS_THUMBNAILS=off) — show icons
 }
 
 export interface StreamLinkResponse {
@@ -414,7 +415,13 @@ export class RemoteFsController {
     for (const path of paths) {
       links[path] = signedStreamUrl(req.user.userId, deviceId, root, path, extra);
     }
-    return { links, expiresIn: STREAM_LINK_EXPIRY_SECONDS };
+    let thumbnails = true;
+    try {
+      thumbnails = !this.relay.get(deviceId).capabilities.has('no-thumbnails');
+    } catch {
+      // offline: the links will fail anyway
+    }
+    return { links, expiresIn: STREAM_LINK_EXPIRY_SECONDS, thumbnails };
   }
 }
 

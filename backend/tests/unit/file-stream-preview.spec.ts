@@ -54,3 +54,15 @@ it('stops waiting for the computer when the client goes away', async () => {
   expect(signal?.aborted).toBe(true);
   expect(openRead).not.toHaveBeenCalled();
 });
+
+it('answers 404 for a thumbnail when the computer has thumbnails turned off (no original sent)', async () => {
+  const openPreview = jest.fn();
+  const openRead = jest.fn();
+  const relay = { get: () => ({ capabilities: new Set(['preview', 'no-thumbnails']), openPreview, openRead }) } as any;
+  const res = { setHeader: jest.fn(), status: jest.fn(), on: jest.fn() } as any;
+  const error = await streamFile({ res, relay, deviceId: 'd1', root: 'r1', path: 'beach.jpg', preview: 320 } as any).catch((e) => e);
+  expect(error.getStatus()).toBe(404);
+  expect(error.getResponse()).toMatchObject({ code: 'THUMBNAILS_OFF' });
+  expect(openPreview).not.toHaveBeenCalled();
+  expect(openRead).not.toHaveBeenCalled();
+});

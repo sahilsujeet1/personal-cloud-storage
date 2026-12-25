@@ -62,6 +62,8 @@ export class RelayAgent extends EventEmitter {
     private readonly tls: { ca?: string } = {}
   ) {
     super();
+    // Background thumbnails wait while files or videos are being sent
+    this.previews?.setBusyCheck(() => this.reads.size > 0);
   }
 
   start(): void {
@@ -102,7 +104,7 @@ export class RelayAgent extends EventEmitter {
     const ws = new WebSocket(this.relayUrl, {
       headers: {
         Authorization: `Bearer ${this.deviceToken}`,
-        [CAPABILITIES_HEADER]: SUPPORTED_OPERATIONS.join(','),
+        [CAPABILITIES_HEADER]: [...SUPPORTED_OPERATIONS, ...(this.previews?.flags() || [])].join(','),
       },
       perMessageDeflate: false, // most media is already compressed
       ...(this.tls.ca ? { ca: this.tls.ca } : {}),
@@ -211,11 +213,13 @@ export class RelayAgent extends EventEmitter {
       switch (message.op) {
         case 'drives':
           return this.send({ t: 'res', id, ok: true, data: await this.fsHandler.drives() });
-        case 'list':
-          return this.send({
-            t: 'res', id, ok: true,
-            data: await this.fsHandler.list(message.root, message.path),
-          });
+        case 'list': {
+          const listing = await this.fsHandler.list(message.root, message.path);
+          this.send({ t: 'res', id, ok: true, data: listing });
+          // The listing first; then its thumbnails in the background
+          this.previews?.pregenerate(message.root, message.path, listing.entries);
+          return;
+        }
         case 'read':
           return this.startStream(id, await this.fsHandler.read(message.root, message.path, message.range));
         case 'preview': {

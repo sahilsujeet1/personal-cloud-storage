@@ -8,9 +8,19 @@
  * (iPhone) are converted, so they show in every browser and on Android.
  *
  * Previews are cached in the agent's folder (keyed by path, size and
- * modification time) and at most two are made at a time. The viewer's size
+ * modification time) and at most two are made at a time, in worker threads
+ * (so converting photos never pauses video and file streams). The viewer's size
  * goes ahead of waiting thumbnails (the photo someone is looking at comes
  * first), and requests for a preview already being made share that work.
+ *
+ * Thumbnails of a listed folder are made in the background (pregenerate), one
+ * at a time and only while nothing else is waiting or streaming, so they are
+ * usually ready when the app asks for them.
+ *
+ * Switches (agent environment): PCS_THUMBNAILS=off (no tile thumbnails),
+ * PCS_PREVIEWS=off (no viewer previews: originals are sent; iPhone HEIC photos
+ * then only show in Safari), PCS_PREVIEW_PREGENERATE=off (thumbnails only when
+ * asked for).
  */
 
 import { createHash } from 'crypto';
@@ -21,6 +31,7 @@ import { Readable } from 'stream';
 import { ReadMeta } from './relay.protocol';
 import { PathError } from './safe-path';
 import { ShareResolver } from './shares';
+import { PreviewPool } from './preview-pool';
 
 export const PREVIEW_SIZES = [320, 1600];
 
@@ -40,7 +51,23 @@ export const canPreview = (name: string) => SUPPORTED.has(path.extname(name).sli
 
 export interface PreviewOptions {
   cacheDir?: string;
+  thumbnails?: boolean; // 320 px tiles (default on)
+  viewer?: boolean; // 1600 px viewer previews (default on)
+  pregenerate?: boolean; // make a listed folder's thumbnails in the background (default on)
+  pool?: PreviewPool;
 }
+
+/** On unless set to off / false / 0. */
+export const envSwitch = (value: string | undefined) => !/^(off|false|0|no)$/i.test((value || '').trim());
+
+export const previewOptionsFromEnv = (env = process.env): PreviewOptions => ({
+  thumbnails: envSwitch(env.PCS_THUMBNAILS),
+  viewer: envSwitch(env.PCS_PREVIEWS),
+  pregenerate: envSwitch(env.PCS_PREVIEW_PREGENERATE),
+});
+
+const BACKGROUND_MAX = 400;
+const IDLE_POLL_MS = 250;
 
 export class Previews {
   private readonly cacheDir: string;
@@ -48,12 +75,76 @@ export class Previews {
   private waiting: (() => void)[] = [];
   private inFlight = new Map<string, Promise<Buffer>>();
   private writes = 0;
+  private readonly thumbnails: boolean;
+  private readonly viewer: boolean;
+  private readonly pregenerateOn: boolean;
+  private readonly pool: PreviewPool;
+  private background: { root: string; path: string; size: number }[] = [];
+  private backgroundRunning = false;
+  private busy: () => boolean = () => false;
 
   constructor(
     private readonly shares: ShareResolver,
     options: PreviewOptions = {}
   ) {
     this.cacheDir = options.cacheDir || path.join(os.homedir(), '.pcs-agent', 'previews');
+    this.thumbnails = options.thumbnails ?? true;
+    this.viewer = options.viewer ?? true;
+    this.pregenerateOn = options.pregenerate ?? true;
+    this.pool = options.pool || new PreviewPool(MAX_PARALLEL);
+  }
+
+  /** Stops background work and the worker threads (agent shutdown). */
+  async close(): Promise<void> {
+    this.background = [];
+    await this.pool.close();
+  }
+
+  /** Capability flags for the server: which previews this computer doesn't make. */
+  flags(): string[] {
+    return [...(this.thumbnails ? [] : ['no-thumbnails']), ...(this.viewer ? [] : ['no-previews'])];
+  }
+
+  /** Background work waits while this says the agent is busy (e.g. streaming a video). */
+  setBusyCheck(check: () => boolean): void {
+    this.busy = check;
+  }
+
+  /**
+   * A folder was listed: make its thumbnails (and iPhone photos' viewer previews) in the
+   * background. The newest folder replaces what was still waiting.
+   */
+  pregenerate(root: string, folder: string, entries: { name: string; type: string }[]): void {
+    if (!this.pregenerateOn) return;
+    const images = entries.filter((e) => e.type === 'file' && canPreview(e.name));
+    const at = (name: string) => (folder ? `${folder}/${name}` : name);
+    const jobs = [
+      ...(this.thumbnails ? images.map((e) => ({ root, path: at(e.name), size: 320 })) : []),
+      ...(this.viewer ? images.filter((e) => HEIC.has(path.extname(e.name).slice(1).toLowerCase())).map((e) => ({ root, path: at(e.name), size: 1600 })) : []),
+    ];
+    this.background = jobs.slice(0, BACKGROUND_MAX);
+    if (!this.backgroundRunning && this.background.length) void this.runBackground();
+  }
+
+  private async runBackground(): Promise<void> {
+    this.backgroundRunning = true;
+    try {
+      while (this.background.length) {
+        // Only when nothing the user is waiting for is running or queued
+        while (this.running > 0 || this.waiting.length > 0 || this.busy()) {
+          await new Promise((resolve) => setTimeout(resolve, IDLE_POLL_MS));
+        }
+        const job = this.background.shift();
+        if (!job) break;
+        try {
+          await this.preview(job.root, job.path, job.size); // cached for when it's asked for
+        } catch {
+          // unreadable, removed, locked...: skip
+        }
+      }
+    } finally {
+      this.backgroundRunning = false;
+    }
   }
 
   /**
@@ -63,6 +154,9 @@ export class Previews {
   /** @param signal cancelled while waiting for its turn: the preview isn't made (unless others want it too) */
   async preview(root: string, remotePath: string, size: number, signal?: AbortSignal): Promise<{ meta: ReadMeta; stream: Readable }> {
     if (!PREVIEW_SIZES.includes(size)) throw new PathError('BAD_REQUEST', 'Unsupported preview size');
+    if (size <= 320 ? !this.thumbnails : !this.viewer) {
+      throw new PathError('BAD_REQUEST', size <= 320 ? 'Thumbnails are turned off on this computer' : 'Previews are turned off on this computer');
+    }
     const { target } = await this.shares.resolve(root, remotePath);
     const stats = await fsp.stat(target);
     if (!stats.isFile()) throw new PathError('NOT_A_FILE', 'Not a file');
@@ -85,22 +179,10 @@ export class Previews {
     };
   }
 
+  /** Made in a worker thread (see preview-pool.ts). */
   private async render(file: string, size: number): Promise<Buffer> {
-    // Loaded on first use: the agent starts fast and works even if they are unavailable
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const sharp = require('sharp');
-    let input: string | Buffer = file;
-    if (HEIC.has(path.extname(file).slice(1).toLowerCase())) {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const heicConvert = require('heic-convert');
-      input = Buffer.from(await heicConvert({ buffer: await fsp.readFile(file), format: 'JPEG', quality: 0.92 }));
-    }
     try {
-      return await sharp(input, { failOn: 'none' })
-        .rotate() // apply the camera's orientation
-        .resize(size, size, { fit: 'inside', withoutEnlargement: true })
-        .jpeg({ quality: size <= 320 ? 72 : 84 })
-        .toBuffer();
+      return await this.pool.render(file, size);
     } catch {
       throw new PathError('BAD_REQUEST', 'This image could not be read');
     }

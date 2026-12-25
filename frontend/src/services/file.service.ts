@@ -244,6 +244,13 @@ class FileService {
    * Signed URLs for many files of one folder in a single request (e.g. thumbnails).
    * Returns name → absolute URL, and fills the single-link cache too.
    */
+  /** Computers that make no thumbnails (PCS_THUMBNAILS=off on their agent): show icons. */
+  private noThumbnails = new Set<string>();
+
+  thumbnailsEnabled(deviceId: string): boolean {
+    return !this.noThumbnails.has(deviceId);
+  }
+
   async getStreamUrls(deviceId: string, root: string, paths: string[]): Promise<Record<string, string>> {
     const result: Record<string, string> = {};
     const missing: string[] = [];
@@ -255,11 +262,13 @@ class FileService {
 
     for (let i = 0; i < missing.length; i += 500) {
       const chunk = missing.slice(i, i + 500);
-      const response = await api.post<{ links: Record<string, string>; expiresIn: number }>(
+      const response = await api.post<{ links: Record<string, string>; expiresIn: number; thumbnails?: boolean }>(
         `/v1/devices/${deviceId}/files/links`,
         { root, paths: chunk },
         { headers: deviceService.unlockHeaders(deviceId) }
       );
+      if (response.data.thumbnails === false) this.noThumbnails.add(deviceId);
+      else this.noThumbnails.delete(deviceId);
       const expiresAt = Date.now() + response.data.expiresIn * 1000;
       for (const [path, relative] of Object.entries(response.data.links)) {
         const url = `${getApiUrl()}${relative}`;
