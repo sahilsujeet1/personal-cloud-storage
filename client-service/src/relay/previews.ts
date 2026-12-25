@@ -8,7 +8,9 @@
  * (iPhone) are converted, so they show in every browser and on Android.
  *
  * Previews are cached in the agent's folder (keyed by path, size and
- * modification time) and at most two are made at a time.
+ * modification time) and at most two are made at a time. The viewer's size
+ * goes ahead of waiting thumbnails (the photo someone is looking at comes
+ * first), and requests for a preview already being made share that work.
  */
 
 import { createHash } from 'crypto';
@@ -37,6 +39,7 @@ export class Previews {
   private readonly cacheDir: string;
   private running = 0;
   private waiting: (() => void)[] = [];
+  private inFlight = new Map<string, Promise<Buffer>>();
   private writes = 0;
 
   constructor(
@@ -64,8 +67,7 @@ export class Previews {
     try {
       data = await fsp.readFile(cached);
     } catch {
-      data = await this.limit(() => this.render(target, size));
-      void this.store(cached, data);
+      data = await this.renderOnce(key, () => this.limit(() => this.render(target, size), size > 320), cached);
     }
 
     const base = path.basename(target, path.extname(target));
@@ -96,6 +98,21 @@ export class Previews {
     }
   }
 
+  /** One rendering per preview at a time: later requests wait for the same result. */
+  private renderOnce(key: string, work: () => Promise<Buffer>, cached: string): Promise<Buffer> {
+    let pending = this.inFlight.get(key);
+    if (!pending) {
+      pending = work()
+        .then((data) => {
+          void this.store(cached, data);
+          return data;
+        })
+        .finally(() => this.inFlight.delete(key));
+      this.inFlight.set(key, pending);
+    }
+    return pending;
+  }
+
   private async store(file: string, data: Buffer): Promise<void> {
     try {
       await fsp.mkdir(this.cacheDir, { recursive: true });
@@ -121,8 +138,11 @@ export class Previews {
     }
   }
 
-  private async limit<T>(work: () => Promise<T>): Promise<T> {
-    if (this.running >= MAX_PARALLEL) await new Promise<void>((resolve) => this.waiting.push(resolve));
+  /** At most MAX_PARALLEL at a time; `urgent` work (the viewer's photo) waits at the front. */
+  private async limit<T>(work: () => Promise<T>, urgent = false): Promise<T> {
+    if (this.running >= MAX_PARALLEL) {
+      await new Promise<void>((resolve) => (urgent ? this.waiting.unshift(resolve) : this.waiting.push(resolve)));
+    }
     this.running++;
     try {
       return await work();

@@ -50,6 +50,36 @@ describe('Previews', () => {
     expect(again.equals(data)).toBe(true);
   });
 
+  it('makes a preview once when it is asked for several times at once', async () => {
+    const fresh = new Previews(new ShareResolver({ sharePaths: [path.join(dir, 'share')] }), { cacheDir: path.join(dir, '.cache-once') });
+    const render = jest.spyOn(fresh as any, 'render');
+    const results = await Promise.all([1, 2, 3].map(() => fresh.preview(root, 'big.jpg', 1600).then((r) => read(r.stream))));
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(results[1].equals(results[0]) && results[2].equals(results[0])).toBe(true);
+  });
+
+  it("puts the viewer's photo ahead of waiting thumbnails", async () => {
+    const fresh = new Previews(new ShareResolver({ sharePaths: [path.join(dir, 'share')] }), { cacheDir: path.join(dir, '.cache-order') });
+    const order: string[] = [];
+    const gates: (() => void)[] = [];
+    jest.spyOn(fresh as any, 'render').mockImplementation(async (file: unknown, size: unknown) => {
+      order.push(`${path.basename(String(file))}@${size}`);
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return Buffer.from('jpeg');
+    });
+    for (const name of ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg']) fs.copyFileSync(path.join(dir, 'share', 'big.jpg'), path.join(dir, 'share', name));
+    const thumbs = ['a.jpg', 'b.jpg', 'c.jpg'].map((name) => fresh.preview(root, name, 320));
+    await new Promise((r) => setTimeout(r, 50)); // two busy, one waiting
+    const viewer = fresh.preview(root, 'd.jpg', 1600);
+    await new Promise((r) => setTimeout(r, 50));
+    while (gates.length) {
+      gates.shift()!();
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    await Promise.all([...thumbs, viewer]);
+    expect(order).toEqual(['a.jpg@320', 'b.jpg@320', 'd.jpg@1600', 'c.jpg@320']);
+  });
+
   it('converts iPhone HEIC photos so every browser can show them', async () => {
     const { meta, stream } = await previews.preview(root, 'iphone.HEIC', 1600);
     const info = await sharp(await read(stream)).metadata();

@@ -1,0 +1,39 @@
+/**
+ * When a photo preview can't be made in time: other photos fall back to the
+ * original (browsers show it), HEIC says "not ready yet" (browsers can't).
+ */
+
+import { HttpException } from '@nestjs/common';
+import { streamFile } from '../../src/modules/devices/file-stream';
+import { RelayRequestError } from '../../src/modules/relay/agent-connection';
+
+function setup(previewError: Error) {
+  const openRead = jest.fn().mockRejectedValue(new RelayRequestError('NOT_FOUND', 'reached the original'));
+  const relay = { get: () => ({ openPreview: jest.fn().mockRejectedValue(previewError), openRead }) } as any;
+  const res = { setHeader: jest.fn(), status: jest.fn(), on: jest.fn() } as any;
+  const run = (path: string) => streamFile({ res, relay, deviceId: 'd1', root: 'r1', path, preview: 1600 } as any);
+  return { run, openRead, res };
+}
+
+it('answers 503 "preview unavailable" for a HEIC photo instead of sending the original', async () => {
+  const { run, openRead, res } = setup(new RelayRequestError('TIMEOUT', 'Device did not respond in time'));
+  const error = await run('Photos/IMG_1234.HEIC').catch((e) => e);
+  expect(error).toBeInstanceOf(HttpException);
+  expect(error.getStatus()).toBe(503);
+  expect(error.getResponse()).toMatchObject({ code: 'PREVIEW_UNAVAILABLE' });
+  expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '2');
+  expect(openRead).not.toHaveBeenCalled();
+});
+
+it('still reports an offline computer for HEIC', async () => {
+  const { run } = setup(new RelayRequestError('DEVICE_OFFLINE', 'Device is offline'));
+  const error = await run('IMG_1.heic').catch((e) => e);
+  expect(error.getStatus()).toBe(503);
+  expect(error.getResponse()).toMatchObject({ code: 'DEVICE_OFFLINE' });
+});
+
+it('falls back to the original for photos the browser can show', async () => {
+  const { run, openRead } = setup(new RelayRequestError('TIMEOUT', 'Device did not respond in time'));
+  await run('Photos/beach.jpg').catch(() => {});
+  expect(openRead).toHaveBeenCalledWith('r1', 'Photos/beach.jpg', undefined);
+});

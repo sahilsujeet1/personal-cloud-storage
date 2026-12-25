@@ -182,3 +182,78 @@ describe('FileViewerScreen', () => {
     expect(screen.getByTestId('viewer-retry-button')).toBeTruthy();
   });
 });
+
+/**
+ * iPhone HEIC photos are shown as previews made on the computer, which can take a
+ * while: the viewer tries again before offering a download, and never shows a
+ * file with the previous file's link.
+ */
+describe('FileViewerScreen: HEIC photos', () => {
+  const navigation = { setOptions: jest.fn(), goBack: jest.fn() };
+  const linkFor = (path: string) => `http://pc:3001/api/v1/files/stream/token/${encodeURIComponent(path)}`;
+  const openGallery = (names: string[], index = 0) =>
+    render(
+      <FileViewerScreen
+        navigation={navigation}
+        route={{ params: { deviceId: 'dev-1', root: 'root-d', folder: 'Trip', files: names.map((name) => ({ name, size: 10 })), index } }}
+      />
+    );
+  const image = () => screen.getByTestId('image-viewer').findAll((n: any) => n.props?.source?.uri && n.props?.onError)[0];
+  const failImage = () => act(() => image().props.onError());
+
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    jest.spyOn(fileService, 'getStreamUrl').mockImplementation(async (_d, _r, path) => linkFor(path));
+  });
+
+  it('tries the preview again while the computer prepares it', async () => {
+    jest.useFakeTimers();
+    try {
+      openGallery(['IMG_1.HEIC']);
+      await screen.findByTestId('image-viewer');
+      expect(image().props.source.uri).toContain('preview=1600');
+
+      failImage();
+      expect(screen.getByTestId('viewer-preparing')).toBeTruthy();
+      expect(screen.getByText('Preparing photo…')).toBeTruthy();
+      act(() => jest.advanceTimersByTime(2_000));
+      expect(image().props.source.uri).toContain('retry=1');
+      expect(screen.queryByTestId('fallback-viewer')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('offers the download only after the retries fail', async () => {
+    jest.useFakeTimers();
+    try {
+      openGallery(['IMG_1.HEIC']);
+      await screen.findByTestId('image-viewer');
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        failImage();
+        act(() => jest.advanceTimersByTime(2_000 * attempt));
+        expect(image().props.source.uri).toContain(`retry=${attempt}`);
+      }
+      failImage();
+      expect(screen.getByTestId('fallback-viewer')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("never shows the next file with the previous file's link", async () => {
+    let finish: (url: string) => void = () => {};
+    (fileService.getStreamUrl as jest.Mock).mockImplementation((_d: string, _r: string, path: string) =>
+      path.endsWith('.HEIC') ? new Promise<string>((resolve) => (finish = resolve)) : Promise.resolve(linkFor(path))
+    );
+    openGallery(['a.jpg', 'IMG_2.HEIC']);
+    await screen.findByTestId('image-viewer');
+    expect(image().props.source.uri).toContain('a.jpg');
+
+    fireEvent.press(screen.getByTestId('viewer-next-button'));
+    expect(screen.getByTestId('viewer-loading')).toBeTruthy(); // not a.jpg's link under the HEIC's name
+    await act(async () => finish(linkFor('Trip/IMG_2.HEIC')));
+    expect(image().props.source.uri).toContain('IMG_2.HEIC');
+    expect(screen.queryByTestId('fallback-viewer')).toBeNull();
+  });
+});

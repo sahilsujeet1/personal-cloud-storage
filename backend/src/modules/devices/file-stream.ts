@@ -62,8 +62,20 @@ export async function streamFile(options: StreamFileOptions): Promise<void> {
       stream.on('error', () => res.destroy());
       stream.pipe(res);
       return;
-    } catch {
-      // Agent too old, or the image can't be decoded: send the original instead
+    } catch (error) {
+      // Browsers (except Safari) and Android can't show an original HEIC, so sending it
+      // would look like "format not supported": say the preview isn't ready (the app
+      // tries again) unless the computer is unreachable
+      if (/\.(heic|heif)$/i.test(path)) {
+        const code = (error as { code?: string }).code;
+        if (code === 'DEVICE_OFFLINE' || code === 'NOT_FOUND' || code === 'FORBIDDEN_PATH' || code === 'STORAGE_LOCKED') throw toHttpException(error);
+        res.setHeader('Retry-After', '2');
+        throw new HttpException(
+          { error: 'The photo preview is still being prepared. Try again in a moment.', code: 'PREVIEW_UNAVAILABLE' },
+          HttpStatus.SERVICE_UNAVAILABLE
+        );
+      }
+      // Other photos: agent too old, or the image can't be decoded — the original works in the browser
     }
   }
 
