@@ -1,5 +1,5 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
-import FileBrowserScreen from '../../src/screens/FileBrowserScreen';
+import { screen, fireEvent, waitFor } from '@testing-library/react-native';
+import { renderBrowser } from '../../test-utils/browserStack';
 import { fileService } from '../../src/services/file.service';
 import { deviceService } from '../../src/services/device.service';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -29,7 +29,7 @@ describe('FileBrowserScreen', () => {
   it('lists the shared drives', async () => {
     jest.spyOn(fileService, 'getDrives').mockResolvedValue([drive]);
 
-    render(<FileBrowserScreen navigation={navigation} route={route()} />);
+    renderBrowser((route()).params, navigation);
 
     expect(await screen.findByText('Data (D:)')).toBeTruthy();
     expect(screen.getByText(/free of/)).toBeTruthy();
@@ -46,16 +46,17 @@ describe('FileBrowserScreen', () => {
           : [{ name: 'beach.jpg', type: 'file', size: 2048, modifiedAt: '2026-01-01T00:00:00Z' }],
     }));
 
-    render(<FileBrowserScreen navigation={navigation} route={route()} />);
+    const view = renderBrowser((route()).params, navigation);
 
     fireEvent.press(await screen.findByTestId('drive-button-root-d'));
     fireEvent.press(await screen.findByTestId('folder-button-Photos'));
     expect(await screen.findByText('beach.jpg')).toBeTruthy();
     expect(list).toHaveBeenLastCalledWith('dev-1', 'root-d', 'Photos');
 
+    // Back to the drive's own screen (still in the stack)
     fireEvent.press(screen.getByTestId('breadcrumb--1'));
-    expect(await screen.findByText('Photos')).toBeTruthy();
-    expect(list).toHaveBeenLastCalledWith('dev-1', 'root-d', '');
+    expect(view.navigation.pop).toHaveBeenCalledWith(1);
+    expect(await screen.findByTestId('folder-button-Photos')).toBeTruthy();
   });
 
   it('downloads a file by its path', async () => {
@@ -67,7 +68,7 @@ describe('FileBrowserScreen', () => {
     });
     const download = jest.spyOn(fileService, 'download').mockResolvedValue();
 
-    render(<FileBrowserScreen navigation={navigation} route={route()} />);
+    renderBrowser((route()).params, navigation);
     fireEvent.press(await screen.findByTestId('drive-button-root-d'));
     fireEvent.press(await screen.findByTestId('download-button-notes.txt'));
 
@@ -84,7 +85,7 @@ describe('FileBrowserScreen', () => {
       entries: [{ name: 'holiday.mp4', type: 'file', size: 5000, modifiedAt: '2026-01-01T00:00:00Z' }],
     });
 
-    render(<FileBrowserScreen navigation={navigation} route={route()} />);
+    renderBrowser((route()).params, navigation);
     fireEvent.press(await screen.findByTestId('drive-button-root-d'));
     fireEvent.press(await screen.findByTestId('file-button-holiday.mp4'));
 
@@ -102,7 +103,7 @@ describe('FileBrowserScreen', () => {
       response: { status: 503, data: { code: 'DEVICE_OFFLINE', error: 'Device is offline' } },
     });
 
-    render(<FileBrowserScreen navigation={navigation} route={route()} />);
+    renderBrowser((route()).params, navigation);
 
     expect(await screen.findByText(/This computer is offline/)).toBeTruthy();
     expect(screen.getByText('Device offline')).toBeTruthy();
@@ -112,7 +113,7 @@ describe('FileBrowserScreen', () => {
     const unlock = jest.spyOn(deviceService, 'unlock').mockResolvedValue();
     const getDrives = jest.spyOn(fileService, 'getDrives').mockResolvedValue([drive]);
 
-    render(<FileBrowserScreen navigation={navigation} route={route({ isPasswordProtected: true })} />);
+    renderBrowser((route({ isPasswordProtected: true })).params, navigation);
 
     expect(screen.getByText('This computer is password protected')).toBeTruthy();
     expect(getDrives).not.toHaveBeenCalled();
@@ -145,7 +146,7 @@ describe('FileBrowserScreen', () => {
         .spyOn(fileService, 'getStreamUrls')
         .mockResolvedValue({ 'beach.jpg': 'http://pc/stream/beach.jpg' });
 
-      render(<FileBrowserScreen navigation={navigation} route={route()} />);
+      renderBrowser((route()).params, navigation);
       fireEvent.press(await screen.findByTestId('drive-button-root-d'));
       expect(await screen.findByTestId('file-list')).toBeTruthy();
       expect(screen.getByText('1 folder · 2 files')).toBeTruthy();
@@ -165,14 +166,14 @@ describe('FileBrowserScreen', () => {
 
     it('restores the saved layout', async () => {
       (AsyncStorage.getItem as jest.Mock).mockResolvedValue('icons');
-      render(<FileBrowserScreen navigation={navigation} route={route()} />);
+      renderBrowser((route()).params, navigation);
       fireEvent.press(await screen.findByTestId('drive-button-root-d'));
       expect(await screen.findByTestId('file-grid')).toBeTruthy();
     });
 
     it('opens folders and files from grid tiles', async () => {
       (AsyncStorage.getItem as jest.Mock).mockResolvedValue('icons');
-      render(<FileBrowserScreen navigation={navigation} route={route()} />);
+      renderBrowser((route()).params, navigation);
       fireEvent.press(await screen.findByTestId('drive-button-root-d'));
       fireEvent.press(await screen.findByTestId('file-tile-clip.mp4'));
       expect(navigation.navigate).toHaveBeenCalledWith('FileViewer', expect.objectContaining({ index: 1, folder: '' }));
@@ -185,7 +186,7 @@ describe('FileBrowserScreen', () => {
   describe('shared folder management entry points', () => {
     it('offers to choose folders when nothing is shared', async () => {
       jest.spyOn(fileService, 'getDrives').mockResolvedValue([]);
-      render(<FileBrowserScreen navigation={navigation} route={route()} />);
+      renderBrowser((route()).params, navigation);
 
       fireEvent.press(await screen.findByTestId('empty-manage-shares'));
       expect(navigation.navigate).toHaveBeenCalledWith('ManageShares', { deviceId: 'dev-1', deviceName: 'Office PC' });
@@ -193,7 +194,7 @@ describe('FileBrowserScreen', () => {
 
     it('has a Manage button above the drives', async () => {
       jest.spyOn(fileService, 'getDrives').mockResolvedValue([drive]);
-      render(<FileBrowserScreen navigation={navigation} route={route()} />);
+      renderBrowser((route()).params, navigation);
 
       fireEvent.press(await screen.findByTestId('manage-shares-button'));
       expect(navigation.navigate).toHaveBeenCalledWith('ManageShares', { deviceId: 'dev-1', deviceName: 'Office PC' });
@@ -214,7 +215,7 @@ describe('FileBrowserScreen', () => {
     });
 
     const openFolder = async () => {
-      render(<FileBrowserScreen navigation={navigation} route={route()} />);
+      renderBrowser((route()).params, navigation);
       fireEvent.press(await screen.findByTestId('drive-button-root-d'));
       await screen.findByTestId('file-button-a.txt');
     };

@@ -2,9 +2,9 @@
  * File browser: sort, group and filter (Explorer-style).
  */
 
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react-native';
+import { screen, fireEvent, waitFor, within } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import FileBrowserScreen from '../../src/screens/FileBrowserScreen';
+import { renderBrowser } from '../../test-utils/browserStack';
 import { fileService } from '../../src/services/file.service';
 import { resetPreferencesForTests } from '../../src/state/preferences';
 
@@ -30,7 +30,7 @@ describe('File browser: sort, group & filter', () => {
   });
 
   async function openDrive() {
-    render(<FileBrowserScreen navigation={navigation} route={route} />);
+    renderBrowser((route).params, navigation);
     fireEvent.press(await screen.findByTestId('drive-button-r1'));
     await screen.findByTestId('file-button-a.jpg');
   }

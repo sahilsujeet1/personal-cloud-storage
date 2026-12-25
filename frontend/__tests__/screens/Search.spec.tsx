@@ -2,9 +2,9 @@
  * File browser search: debounced, recursive below the open folder, results open folders and files.
  */
 
-import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
+import { screen, fireEvent, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import FileBrowserScreen from '../../src/screens/FileBrowserScreen';
+import { renderBrowser } from '../../test-utils/browserStack';
 import { fileService } from '../../src/services/file.service';
 import { resetPreferencesForTests } from '../../src/state/preferences';
 
@@ -24,7 +24,7 @@ describe('File browser search', () => {
 
   /** Opens the drive and picks where to search (the default is the open folder). */
   async function openDrive(scope: 'folder' | 'below' | 'drive' = 'below') {
-    render(<FileBrowserScreen navigation={navigation} route={route} />);
+    renderBrowser((route).params, navigation);
     fireEvent.press(await screen.findByTestId('drive-button-r1'));
     const input = await screen.findByTestId('search-input');
     if (scope !== 'folder') {

@@ -12,7 +12,7 @@ import { resetUploadsForTests, uploadManager, UploadItem, uploadTiming } from '.
 import { resetPreferencesForTests } from '../../src/state/preferences';
 import { UploadPanel } from '../../src/components/UploadPanel';
 import UploadsScreen from '../../src/screens/UploadsScreen';
-import FileBrowserScreen from '../../src/screens/FileBrowserScreen';
+import { renderBrowser } from '../../test-utils/browserStack';
 import * as picker from '../../src/utils/pickUploads';
 
 const CHUNK = 4;
@@ -295,7 +295,7 @@ describe('File browser: Upload', () => {
   });
 
   async function openDrive() {
-    render(<FileBrowserScreen navigation={navigation} route={route} />);
+    renderBrowser((route).params, navigation);
     fireEvent.press(await screen.findByTestId('drive-button-r1'));
     await screen.findByTestId('upload-button');
   }
