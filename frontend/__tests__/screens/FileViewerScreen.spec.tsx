@@ -1,5 +1,5 @@
-import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react-native';
+import { useVideoPlayer } from 'expo-video';
 import FileViewerScreen from '../../src/screens/FileViewerScreen';
 import { fileService } from '../../src/services/file.service';
 
@@ -34,9 +34,9 @@ describe('FileViewerScreen', () => {
 
   it('streams videos through the player with native controls', async () => {
     open('holiday.mp4');
-    const video = await screen.findByTestId('expo-av-video');
-    expect(video.props.source).toEqual({ uri: STREAM_URL });
-    expect(video.props.useNativeControls).toBe(true);
+    const video = await screen.findByTestId('expo-video-view');
+    expect(useVideoPlayer).toHaveBeenLastCalledWith(STREAM_URL, expect.any(Function));
+    expect(video.props.nativeControls).toBe(true);
   });
 
   it('plays audio files', async () => {
@@ -161,9 +161,11 @@ describe('FileViewerScreen', () => {
 
   it('falls back when the player cannot play the format', async () => {
     open('old-camera.avi');
-    const video = await screen.findByTestId('expo-av-video');
+    await screen.findByTestId('expo-video-view');
+    const player = (useVideoPlayer as jest.Mock).mock.results.at(-1)!.value;
+    const onStatus = player.addListener.mock.calls.filter(([event]: [string]) => event === 'statusChange').at(-1)[1];
 
-    video.props.onError('Unsupported codec');
+    act(() => onStatus({ status: 'error', error: { message: 'Unsupported codec' } }));
 
     expect(await screen.findByTestId('fallback-viewer')).toBeTruthy();
     expect(screen.getByText(/Unsupported codec/)).toBeTruthy();

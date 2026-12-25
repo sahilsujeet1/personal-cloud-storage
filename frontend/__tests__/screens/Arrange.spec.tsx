@@ -2,7 +2,6 @@
  * File browser: sort, group and filter (Explorer-style).
  */
 
-import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import FileBrowserScreen from '../../src/screens/FileBrowserScreen';
@@ -104,6 +103,6 @@ describe('File browser: sort, group & filter', () => {
     fireEvent.press(screen.getByTestId('arrange-close'));
     fireEvent.press(screen.getByTestId('folder-button-Docs'));
     await waitFor(() => expect(fileService.list).toHaveBeenCalledWith('d1', 'r1', 'Docs'));
-    await waitFor(() => expect(screen.queryByTestId('filter-bar')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('filter-bar')).toBeNull(), { timeout: 5000 });
   });
 });

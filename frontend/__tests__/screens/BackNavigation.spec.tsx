@@ -3,7 +3,6 @@
  * it leaves the computer only from the drive list. "My devices" is never held back.
  */
 
-import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import FileBrowserScreen from '../../src/screens/FileBrowserScreen';

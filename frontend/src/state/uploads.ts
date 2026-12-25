@@ -17,7 +17,7 @@
 
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { errorCode, errorMessage } from '../services/api';
 import { ChunkBody, uploadService, UploadSummary } from '../services/upload.service';
 

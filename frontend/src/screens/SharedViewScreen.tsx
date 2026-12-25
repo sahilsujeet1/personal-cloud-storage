@@ -216,7 +216,7 @@ const SharedViewScreen: React.FC<any> = ({ navigation, route }) => {
               )}
               {problem && <Text style={styles.inlineError}>{problem.message}</Text>}
             </View>
-          ) : null
+          ) : undefined
         }
         ItemSeparatorComponent={() => <View style={styles.separator} />}
         renderItem={({ item }) =>

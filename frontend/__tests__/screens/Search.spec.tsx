@@ -2,7 +2,6 @@
  * File browser search: debounced, recursive below the open folder, results open folders and files.
  */
 
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import FileBrowserScreen from '../../src/screens/FileBrowserScreen';

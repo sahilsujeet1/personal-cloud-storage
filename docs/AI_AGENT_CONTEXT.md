@@ -1,6 +1,6 @@
 # PCS: Context for AI Agents
 
-**Last verified:** 2026-12-24 against running code: `npm run e2e:smoke` 18/18, real-browser UI check 28/28 (see §6), and all unit suites. Also used manually on the developer's Windows 11 machine.
+**Last verified:** 2026-12-25 against running code (after the Expo SDK 58 upgrade): `npm run e2e:smoke` 18/18, real-browser UI check 29/29 (see §6), and all unit suites. Also used manually on the developer's Windows 11 machine.
 **Read this first.** It overrides older docs in the repo root (`PHASE_*`, `SESSION_*`, `*_COMPLETE*`, `SECURITY_AUDIT_REPORT.md`, `PERFORMANCE_OPTIMIZATION_REPORT.md`, `DEPLOYMENT_GUIDE.md`, `HEALTH_CHECK.md`, `RUNNING_LOCALLY.md`, `START_HERE.txt`, …), the body of `.claude/CLAUDE.md`, and `.claude/SPECS.md` where they disagree. Those older files were written from mocked tests and claimed "100% complete / production ready", which was false.
 
 ---
@@ -8,19 +8,19 @@
 ## 0. Start here (session handoff)
 
 ### What this is
-A personal cloud: a **PC agent** on Windows/macOS/Linux makes the drives and folders the owner chooses reachable through a **backend** relay (works behind NAT), from a **React Native app** (web today; Android/iOS from the same code later).
+A personal cloud: a **PC agent** on Windows/macOS/Linux makes the drives and folders the owner chooses reachable through a **backend** relay (works behind NAT), from a **React Native app** (Expo SDK 58: web, plus iOS/Android from the same code — iPhone via Expo Go or a free Xcode build, see `docs/IOS_BUILD.md`).
 
 ### Branches and workflow (follow this)
 - `master`: the old September state, untouched. `dev`: the integration branch; everything verified is merged here.
 - Every feature gets its own branch from `dev` (`feature/<name>`), is verified, then merged with `git merge --no-ff feature/<name> -F <message file>` (`git merge` can't read `-F -` from stdin on this machine). Commit messages: a conventional prefix (`feat(...)`, `fix:`, `docs:`) plus a detailed body (what, why, verification). End commits with the attribution line from the system reminder (`Co-Authored-By: ...`).
 - No git remote is configured; nothing is pushed.
-- Before committing, check that no `.env`, `.local/pgdata` or `web-build` files are staged.
+- Before committing, check that no `.env`, `.local/pgdata`, `frontend/dist`, `frontend/ios` or `frontend/android` files are staged.
 - Update this file and `CURRENT_PROJECT_STATUS.md` with every feature.
 
 ### The developer's environment (important constraints)
 - Windows 11, Git Bash, Node 26 (nvm also has 18). **No admin rights, no Docker engine.** Wi-Fi network profile is "Public" (inbound firewall changes need IT).
 - Local database: `npm run db` (embedded Postgres in `.local/pgdata`, port 5432, user `pcs_user` / `pcs_password`, db `pcs_dev`).
-- The developer runs `npm run db`, `npm run dev:backend`, `npm run dev:frontend` (Expo web on 19006), and optionally `npm run agent`. Since the storage-devices feature the backend runs its own agent for the computer it is on (§2 "Server storage"), so on the developer's PC `npm run agent` is only needed to test pairing; running both shows the same PC twice (once as "(this server)"). **`ts-node` and webpack don't reload server code**: after pulling changes, the backend and agent must be restarted. Two safeguards exist since 2026-12-24: the backend applies pending migrations on startup, and an out-of-date agent produces a clear "restart the agent" error (§2 capabilities).
+- The developer runs `npm run db`, `npm run dev:backend`, `npm run dev:frontend` (Expo web on 19006), and optionally `npm run agent`. Since the storage-devices feature the backend runs its own agent for the computer it is on (§2 "Server storage"), so on the developer's PC `npm run agent` is only needed to test pairing; running both shows the same PC twice (once as "(this server)"). **`ts-node` doesn't reload server code**: after pulling changes, the backend and agent must be restarted. Two safeguards exist since 2026-12-24: the backend applies pending migrations on startup, and an out-of-date agent produces a clear "restart the agent" error (§2 capabilities).
 - `backend/.env`: `DATABASE_URL`, `JWT_SECRET`, `PORT=3001`, `CORS_ORIGIN` (includes `http://localhost:19006` and the LAN origin). `client-service/.env`: `PCS_SERVER_URL`, optional `SHARE_PATHS`.
 - Python is available for scripted edits; prefer writing edit scripts to files (e.g. `C:/tmp/pcs-edits/*.py`), because long inline heredocs with quotes or backslashes often break in Git Bash.
 
@@ -28,7 +28,7 @@ A personal cloud: a **PC agent** on Windows/macOS/Linux makes the drives and fol
 1. Type-check: `npx tsc --noEmit -p backend` / `-p client-service` / `-p frontend` (run inside each package).
 2. Unit/integration tests: `npx jest` in `backend` (relay tests: `tests/integration/relay.spec.ts`), `client-service`, `frontend`.
 3. Full system: `npm run e2e:smoke` (embedded Postgres + backend + agent; ~2–3 min; uses ports 54331/3901).
-4. Real browser: `node C:/tmp/pcs-browser-check/check.mjs` (outside the repo; puppeteer-core in that folder; builds the web app with `expo export:web`, serves it through `spa-server.mjs`, drives headless Chrome; screenshots in `C:/tmp/pcs-browser-check/shots`; ~7 min; ports 54344/3913/19039). Use it for any UI change and add steps for new flows.
+4. Real browser: `node C:/tmp/pcs-browser-check/check.mjs` (outside the repo; puppeteer-core in that folder; builds the web app with `expo export --platform web` (Metro → `frontend/dist`), serves it through `spa-server.mjs`, drives headless Chrome; screenshots in `C:/tmp/pcs-browser-check/shots`; ~7 min; ports 54344/3913/19039; sample media/PDF in `C:/tmp/pcs-browser-check/fixtures`). Use it for any UI change and add steps for new flows.
 5. Don't use the developer's running servers (3001/19006/5432) for tests.
 
 ### Status in one line
@@ -104,7 +104,7 @@ Source of truth: `backend/src/modules/relay/relay.protocol.ts`; an identical cop
 
 | Kind (`utils/fileKind.ts`) | Web | Android | iOS |
 |---|---|---|---|
-| video, audio | `expo-av` → HTML5 `<video>` | ExoPlayer | AVPlayer |
+| video, audio | HTML5 `<video>`/`<audio>` (`MediaPlayer.web.tsx`) | `expo-video` (ExoPlayer) | `expo-video` (AVPlayer) |
 | image | `ZoomableImage` (RN Image + gesture-handler) | same | same |
 | pdf | `<iframe>` (`PdfViewer.web.tsx`) | fallback → share sheet | `react-native-webview` |
 | docx | `docx-preview` (`DocxViewer.web.tsx`, links sanitized) | fallback | fallback |
@@ -231,11 +231,11 @@ npm workspaces `backend`, `client-service`, `frontend`; dependencies hoisted to 
 - All file operations use Node's `fs` APIs (no shell commands), so they work the same on Windows/macOS/Linux.
 - Tests: `__tests__/*.spec.ts` only (`tests/` isn't run).
 
-### frontend/ (Expo SDK 49, RN 0.72, React Navigation stack)
+### frontend/ (Expo SDK 58, RN 0.88, React 19.3, React Navigation 7 stack, Metro for web)
 - `src/App.tsx`: auth gate (`authService.onSessionChange`), `linking` (`/s/:token`; `getPathFromState` keeps other screens at `/`, viewer in share mode stays at `/s/<token>`), return-to-share after sign-in (effect after the signed-in navigator mounts), `GestureHandlerRootView` + `SafeAreaProvider`. Signed out: Login, SharedView, FileViewer. Signed in: DeviceList, FileBrowser, FileViewer, AddDevice, ManageShares, SharedLinks, SharedView.
-- `src/services/`: `api.ts` (base URL from `EXPO_PUBLIC_API_URL` or page host:3001 or Expo host; Bearer interceptor; **a 401 logs out only if the request carried a token**), `auth.service.ts`, `device.service.ts` (device + storage unlock tokens in memory; `unlockHeaders()` sends both), `file.service.ts` (listing, signed links, batch links, operations, download/open by URL), `storage.service.ts` (overview, register/claim, rename, password, remove, unlock), `upload.service.ts` (start, chunks, resume, pause, complete, cancel, history), `sharing.service.ts` (`shareLink()` uses `window.location.origin` on web).
+- `src/services/`: `api.ts` (base URL: on phones the server address saved on the sign-in screen (`pcs.serverUrl`, `loadServerUrl`/`setServerUrl`/`checkServer` = 401 on `/v1/auth/me`), else `EXPO_PUBLIC_API_URL`, page host:3001 or Expo host; use `getApiUrl()`, never a captured constant; Bearer interceptor; **a 401 logs out only if the request carried a token**), `auth.service.ts`, `device.service.ts` (device + storage unlock tokens in memory; `unlockHeaders()` sends both), `file.service.ts` (listing, signed links, batch links, operations, download/open by URL), `storage.service.ts` (overview, register/claim, rename, password, remove, unlock), `upload.service.ts` (start, chunks, resume, pause, complete, cancel, history), `sharing.service.ts` (`shareLink()` uses `window.location.origin` on web).
 - `src/screens/`: `LoginScreen`, `DeviceListScreen` (Shared + Sign out in header), `AddDeviceScreen`, `FileBrowserScreen` (drives, breadcrumbs, layouts, selection + operations, Share, New folder, status banner), `FileViewerScreen`, `ManageSharesScreen`, `SharedLinksScreen`, `UploadsScreen`, `SharedViewScreen` (reloads on session change: it stays mounted across sign-in because it exists in both stacks).
-- `src/components/`: `ui/` (Button, TextField, EmptyState, FileIcon, Screen, Checkbox), `DeviceCard`, `FileListItem`, `FolderItem`, `FileTile`, `LayoutSwitcher`, `BreadcrumbNav`, `SelectionBar`, `TextPromptModal`, `DestinationPickerModal`, `PropertiesModal`, `ShareModal`, `FolderPickerModal`, `PasswordModal` (device or storage), `StorageCard`, `StoragePasswordModal`, `UploadPanel`, `DownloadProgress`, `viewers/` (MediaPlayer, ZoomableImage, TextViewer, PdfViewer(.web), DocxViewer(.web), FallbackViewer).
+- `src/components/`: `ui/` (Button, TextField, EmptyState, FileIcon, Screen, Checkbox), `DeviceCard`, `FileListItem`, `FolderItem`, `FileTile`, `LayoutSwitcher`, `BreadcrumbNav`, `SelectionBar`, `TextPromptModal`, `DestinationPickerModal`, `PropertiesModal`, `ShareModal`, `FolderPickerModal`, `PasswordModal` (device or storage), `ServerSettings` (phones: server address on the sign-in screen), `StorageCard`, `StoragePasswordModal`, `UploadPanel`, `DownloadProgress`, `viewers/` (MediaPlayer, ZoomableImage, TextViewer, PdfViewer(.web), DocxViewer(.web), FallbackViewer).
 - `src/state/`: `preferences.ts` (layout), `pendingShare.ts`, `storageOverview.ts` (polled overview + dismissed new-disk notices), `uploads.ts` (upload manager). `src/hooks/useFileTransfer.tsx` (download/open + progress). `src/utils/`: `fileKind`, `format`, `confirm` (cross-platform confirm/notify), `clipboard`.
 - `src/components/HeaderActions.tsx`: header actions on every signed-in screen (set as `headerRight` in the signed-in `Stack.Group` `screenOptions` in `App.tsx`): My devices (away from home), Uploads, Shared, Sign out — inline from 640 px, a dropdown menu below.
 - `src/theme.ts`: tokens + `MODAL_ANIMATION` (`none` on web, `fade` on phones; see §7).
@@ -266,6 +266,7 @@ Services had no DB (`db: any = {}`); the JWT guard always allowed; refresh token
 | `d8ea678` (merge `b037c52`) | Multi-select file operations |
 | `a8c4ac4` (merge `332fb5d`) | Share links with access control + email, Shared screen, link page; **plus the stale-component fixes below** |
 | `d9e6185` (merge `9656371`) | Storage devices: disk detection with stable identity, register from Add device, per-storage passwords enforced by location, the server's own disks without setup |
+| branch `chore/expo-upgrade-ios` | Expo SDK 49 → 58 (RN 0.88, React 19.3, React Navigation 7, Metro web, expo-av → expo-video/expo-audio, Gesture Handler 3, Jest 30, TS 6), server address on the phone sign-in screen, iOS config (ATS for LAN http, local-network prompt), `docs/IOS_BUILD.md` |
 | `e07d5bf` (merge `2b29d8b`) | Chunked, resumable uploads: agent chunk store, server→agent binary frames, uploads table/history, upload manager, progress panel, Uploads screen, pickers (web files/folders/drag & drop; phone documents/gallery) |
 
 ### Fixes from the developer's report (2026-12-24, in feature/file-sharing)
@@ -285,24 +286,26 @@ Bugs found while verifying sharing in a real browser:
 
 ---
 
-## 6. Test status (2026-12-24)
+## 6. Test status (2026-12-25)
 
 | Check | Result |
 |---|---|
 | `cd backend && npx jest` | 190 pass; `file-access.spec` (legacy) can't run; `sync.spec` has one timing-flaky test under load |
-| `cd client-service && npx jest` | 227 pass; 4 fail in legacy `tunnel-client.spec` |
-| `cd frontend && npx jest` | 145/145 |
+| `cd client-service && npx jest` | 229 pass; 5 fail in legacy `tunnel-client.spec` (unused code; one more since `ws` 8.21 → 8.23 in the regenerated lockfile) |
+| `cd frontend && npx jest` | 154/154 when the machine is idle (whole-screen tests take ~3 s each under React 19; `testTimeout` 15 s; under heavy load Arrange/FileBrowser can time out) |
 | `tsc --noEmit` (3 packages) | clean |
 | `npm run e2e:smoke` | 18/18 (step 16: photo previews incl. HEIC + recursive search): auto-migration on an empty DB, pairing, browse, Range download, shared folders + agent restart persistence, file operations on real files, sharing rules, **storage devices** (fake disk offered → registered with a password → locked on every path incl. 6 bypass attempts → password change ends old tokens/links → detached → re-attached at a new place with the same id → removed), **server storage** (owner sees the server's disks without pairing; other accounts don't), **uploads** (9 MiB in 3 chunks out of order, pause blocks stragglers, resume reports missing chunks, base64 chunk, byte-identical, no overwrite, cancel removes temp files, history isolation; upload into a locked disk refused), traversal/ownership, revocation |
-| Browser check (`C:/tmp/pcs-browser-check/check.mjs`) | 28 checks (incl. server computer Online without refresh; removed server added back from Add device; header actions on other screens; phone header dropdown): sign-in, Manage shared folders + picker, layouts (real thumbnails, persistence), multi-select (properties, new folder, delete), anyone-link signed out, invite-only link → sign-in → return, Shared screen revoke, zoom, swipe/keys/buttons, phone layout + both Add device tabs, video/audio seek, PDF/docx/text, download (falls back to checking the download URL when headless Chrome doesn't save the file), **upload through the real file dialog (9 MB chunked + small file) → progress panel → byte-identical on the PC → folder refreshes → Uploads history**, **new disk banner → register with name + password → storage card → wrong/right password → files** |
+| Browser check (`C:/tmp/pcs-browser-check/check.mjs`) | 29 checks (incl. server computer Online without refresh; removed server added back from Add device; header actions on other screens; phone header dropdown): sign-in, Manage shared folders + picker, layouts (real thumbnails, persistence), multi-select (properties, new folder, delete), anyone-link signed out, invite-only link → sign-in → return, Shared screen revoke, zoom, swipe/keys/buttons, phone layout + both Add device tabs, video/audio seek, PDF/docx/text, download (falls back to checking the download URL when headless Chrome doesn't save the file), **upload through the real file dialog (9 MB chunked + small file) → progress panel → byte-identical on the PC → folder refreshes → Uploads history**, **new disk banner → register with name + password → storage card → wrong/right password → files** |
 
 ---
 
 ## 7. Gotchas
 
-- **EXPO_PUBLIC_* on web:** Expo 49's webpack exposes no EXPO_* vars; `frontend/webpack.config.js` injects them.
-- **Native builds:** release builds need an HTTPS `EXPO_PUBLIC_API_URL`. In dev, `api.ts` derives the backend from Expo's `hostUri`. Native modules are pinned to SDK 49 versions (`expo/bundledNativeModules.json`): expo-av, react-native-webview 13.2.2, expo-file-system, expo-sharing, expo-constants, expo-web-browser, expo-clipboard, @expo/vector-icons, react-native-gesture-handler. `frontend/app.json` has the Android package `com.personalsolutions.pcs`.
-- **Single React copy:** root `package.json` `overrides` pin react 18.2.0, react-dom 18.2.0, react-native 0.72.10. After frontend dependency changes run `npm install` then `npm dedupe` and check that only one `node_modules/react/package.json` exists.
+- **EXPO_PUBLIC_* on web:** Metro inlines `process.env.EXPO_PUBLIC_*` at build time (no webpack config any more).
+- **Native builds:** phones ask for the server address on the sign-in screen (or use `EXPO_PUBLIC_API_URL`). iOS `infoPlist` allows plain http (`NSAllowsArbitraryLoads`) and has `NSLocalNetworkUsageDescription`; Android cleartext comes from the `expo-build-properties` plugin (`android.usesCleartextTraffic` is not a valid app.json key in SDK 58 — `npx expo-doctor` flags it). Native module versions follow `npx expo install --check`. `frontend/ios`/`android` are generated (`expo prebuild`) and git-ignored. EAS is configured (`frontend/eas.json`, `extra.eas.projectId`). Classic file APIs are imported from `expo-file-system/legacy`.
+- **Single React copy:** root `package.json` `overrides` pin react 19.3.0, react-dom 19.3.0, react-native 0.88.2. After frontend dependency changes run `npm install` and check that only one `node_modules/react/package.json` exists.
+- **Gesture Handler 3 in tests:** `GestureDetector` must sit under `GestureHandlerRootView`; `jest.setup.js` makes it a pass-through so screens can render alone.
+- **React Navigation 7:** `navigate()` no longer goes back to an existing screen (use `popTo`); `headerBackTitleVisible` became `headerBackButtonDisplayMode`.
 - **npm 11 blocks install scripts** (prebuilt binaries for bcrypt/sqlite3 already exist).
 - **Windows paths:** tests use `fs.realpathSync.native` (8.3 names like `SAHILK~1`); the agent compares paths case-insensitively on win32/darwin.
 - **Embedded Postgres** needs `initdbFlags: ['--encoding=UTF8', '--locale=C']`.
@@ -336,7 +339,7 @@ Bugs found while verifying sharing in a real browser:
 - feature/folder-sizes: a folder's `statfs` is its disk's capacity, so shared folders now report their own size. Agent `relay/folder-sizes.ts` (`FolderSizes`): background, one folder at a time, 2 min / 2M entries per folder (`usedComplete:false` = "at least"), skips symlinks and other disks' mount points (`ShareResolver.isMountPoint`), cached 15 min, emits `updated` → storage event. `DriveInfo.usedBytes/usedComplete/sizePending` (folders), passed through `sanitizeShares`, `StorageItem`, drives endpoint. App `utils/storageSize.ts` `sizeSummary()`: disks → "X free of Y" + bar; folders → "Size · Z free on disk" / "Calculating size…" / "At least …".
 - feature/search-scope: dropdown at the left of the search bar — "This folder only" (default; filters the listed entries in the app, no request, 1+ characters), "This folder and subfolders" (`search` with the open path), "Entire drive" (`search` with path ''). The results summary has its own padding (was clipped by the rounded card).
 - fix/ios-uploads: iOS Safari hands the page a temporary copy of picked photos/videos (after "preparing"/transcoding them) that can become unreadable or read short later. Browser chunks are now read into an ArrayBuffer and size-checked before sending (re-read up to 3 times); a file that stays unreadable fails with `needsFile` and the panel offers **Choose file** (`uploadManager.replaceFile`, same size required) to continue where it stopped. `pickUploads(kind, onPreparing)` reports when the dialog closed but files haven't arrived (the browser shows "Preparing the selected files…"); the Upload menu on iPhone/iPad suggests Choose Files → Browse for originals (`isIOSBrowser`).
-- perf/media-streaming: web player is `MediaPlayer.web.tsx` — a plain `<video>`/`<audio>` (preload auto, playsInline, autoplay) with a buffering spinner, a "slow upload" hint after 10 s, and a clear message for formats the browser can't decode (iPhone HEVC outside Safari); phones keep expo-av. Agent reads stream in 1 MB pieces (was 256 KB). Over a tunnel the computer's upload bandwidth is the limit; the biggest win was previews (no originals competing with the player).
+- perf/media-streaming: web player is `MediaPlayer.web.tsx` — a plain `<video>`/`<audio>` (preload auto, playsInline, autoplay) with a buffering spinner, a "slow upload" hint after 10 s, and a clear message for formats the browser can't decode (iPhone HEVC outside Safari); phones use expo-video. Agent reads stream in 1 MB pieces (was 256 KB). Over a tunnel the computer's upload bandwidth is the limit; the biggest win was previews (no originals competing with the player).
 - feature/file-search: recursive search below the open folder. Agent `FsHandler.search` (relay op `search`, capability): names containing every word (case-insensitive), breadth-first, max 200 results (500 cap), 50k folders, 10 s; no symlinks, no other registered disks (`ShareResolver.foreignDiskMounts`), hides `.pcs-upload-*`. `GET /v1/devices/:id/files/search?root&path&q` (same device + storage-password checks as listing). App: search bar in the sticky header (breadcrumb + toolbar + search are `position: sticky` on web), 350 ms debounce, ≥2 characters, older request aborted, results show their folder; a folder result opens in place, a file opens in the viewer; a new folder clears the search. Note: search results must be checked before the "folder is empty" branch of `renderBody`.
 - feature/image-previews: the agent makes JPEG previews (`client-service/src/relay/previews.ts`; `sharp` 0.33 prebuilt + `heic-convert` for HEIC/HEIF; sizes 320/1600 only; cached in `~/.pcs-agent/previews`, max 5000 files; 2 at a time). Relay op `preview` (answered like `read`); any signed stream link accepts `?preview=320|1600` (`withPreview()` in the app) — falls back to the original for old agents/undecodable images. Tiles use 320 px, the viewer 1600 px and the original only once zoomed (HEIC always the preview, so it shows in every browser and on Android); neighbour photos' previews are preloaded after 1.2 s (no originals, no videos). Stream responses send `CDN-Cache-Control: no-store` (Cloudflare caches .mp4/.jpg by extension). Viewer prev/next buttons are `position: fixed` on web (centred on the window). Test fixture: `client-service/__tests__/fixtures/sample.heic` (libheif example).
 - fix/upload-stalls: hung chunk requests (phones locking/backgrounding, flaky Wi-Fi) left uploads stuck until pause/resume. The upload manager now has a stall watchdog (no progress 30 s / no reply 90 s → resend), 10 retries with backoff capped at 15 s, resends idle chunks on `online`/page visible, keeps the screen awake (Wake Lock) while uploading; chunks go to `PUT /v1/uploads/:id/chunks` with `X-Chunk-Index` (one URL per upload → one CORS preflight; `/chunks/:index` still works). Timings in `uploadTiming`.
@@ -347,7 +350,7 @@ Google Photos–style: on Android/iOS, back up new photos/videos from the galler
 
 ### 8.2 Later
 1. Deploy over TLS (reverse proxy for HTTPS/WSS); `JWT_SECRET`, `DATABASE_URL`, `CORS_ORIGIN`, `APP_URL`, SMTP, `HOST_STORAGE_OWNER`.
-2. Run the Android/iOS apps on real devices (EAS build / dev client) — viewer, downloads, pickers and uploads are implemented for phones but not yet run on one.
+2. Run the Android/iOS apps on real devices — the developer runs the app in Expo Go on an iPhone 16 Plus (2026-12-25); a free Xcode build is documented in `docs/IOS_BUILD.md`.
 3. Thumbnails/transcoding on the agent; recycle bin for deletes.
 4. Agent as an OS service with an installer.
 5. Redis for pairing/relay to scale out; server-side session revocation.

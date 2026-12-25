@@ -16,7 +16,7 @@ interface Action {
 }
 
 interface HeaderActionsProps {
-  navigation: { navigate: (screen: string, params?: object) => void };
+  navigation: { navigate: (screen: string, params?: object) => void; popTo?: (screen: string) => void };
   routeName: string;
 }
 
@@ -30,7 +30,14 @@ export const HeaderActions: React.FC<HeaderActionsProps> = ({ navigation, routeN
 
   const actions: Action[] = [
     ...(routeName !== 'DeviceList'
-      ? [{ key: 'home', label: 'My devices', icon: 'home-outline' as const, onPress: () => navigation.navigate('DeviceList'), tone: 'primary' as const }]
+      ? [{
+          key: 'home',
+          label: 'My devices',
+          icon: 'home-outline' as const,
+          // React Navigation 7: navigate() would push another My Devices; go back to the existing one
+          onPress: () => (navigation.popTo ? navigation.popTo('DeviceList') : navigation.navigate('DeviceList')),
+          tone: 'primary' as const,
+        }]
       : []),
     { key: 'uploads', label: 'Uploads', icon: 'cloud-upload-outline', onPress: () => navigation.navigate('Uploads'), tone: 'primary' },
     { key: 'shared', label: 'Shared', icon: 'share-social-outline', onPress: () => navigation.navigate('SharedLinks'), tone: 'primary' },
