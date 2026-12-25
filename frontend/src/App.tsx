@@ -118,7 +118,7 @@ const App: React.FC = () => {
     setReturnToShare(null);
   }, [userToken, returnToShare]);
 
-  // Signed in: learn the server's local-network addresses (phones connect directly on the same Wi-Fi)
+  // Signed in: learn the server's local-network addresses (to connect directly on the same Wi-Fi)
   useEffect(() => {
     if (userToken) void learnLanAddresses();
   }, [userToken]);
@@ -133,8 +133,8 @@ const App: React.FC = () => {
 
     const bootstrapAsync = async () => {
       try {
-        await loadServerUrl(); // phones: the server chosen on the sign-in screen
-        void startServerRoute(); // phones: direct on the same Wi-Fi, else that address
+        await loadServerUrl(); // the server chosen on the sign-in screen
+        void startServerRoute(); // direct on the same Wi-Fi when possible, else that address
         const token = await authService.getStoredToken();
         const isValid = token ? await authService.isTokenValid() : false;
         setUserToken(token && isValid ? token : null);

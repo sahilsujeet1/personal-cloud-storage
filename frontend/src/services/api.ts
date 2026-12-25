@@ -63,14 +63,13 @@ function applyServerUrl(url: string): void {
   api.defaults.baseURL = url;
 }
 
-/** Phones: whether a server address is known (saved, built in, or from the dev server). */
+/** Whether a server address is known (web: always, its own host; phones: saved, built in, or from the dev server). */
 export function isServerConfigured(): boolean {
   return Platform.OS === 'web' || savedServer || !!process.env.EXPO_PUBLIC_API_URL || !!Constants.expoConfig?.hostUri;
 }
 
-/** Restores the saved server address (phones; the web app always uses its own host). */
+/** Restores the server address saved on the sign-in screen (otherwise the built-in one). */
 export async function loadServerUrl(): Promise<void> {
-  if (Platform.OS === 'web') return;
   try {
     const saved = await AsyncStorage.getItem(SERVER_KEY);
     if (saved) {
@@ -81,6 +80,16 @@ export async function loadServerUrl(): Promise<void> {
   } catch {
     // keep the built-in address
   }
+}
+
+/** Web pages opened over https can't call http addresses (the browser blocks "mixed content"). */
+export function blockedByPage(url: string): boolean {
+  return Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.protocol === 'https:' && /^http:\/\//i.test(url);
+}
+
+/** Addresses on a local network (LAN, this computer). */
+export function isLocalAddress(url: string): boolean {
+  return /^https?:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost[:/])/i.test(url);
 }
 
 /** Is there a PCS server at this address? (an unauthenticated call that must answer 401) */

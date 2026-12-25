@@ -90,3 +90,25 @@ describe('ServerSettings', () => {
     await waitFor(() => expect(screen.getByTestId('server-input').props.value).toBe('http://192.168.1.20:3001'));
   });
 });
+
+describe('ServerSettings on an https web page', () => {
+  const { Platform } = require('react-native');
+  const originalOS = Platform.OS;
+  const originalLocation = (global as any).window?.location;
+  afterEach(() => {
+    Object.defineProperty(Platform, 'OS', { get: () => originalOS, configurable: true });
+    (global as any).window.location = originalLocation;
+  });
+
+  it('explains that the browser blocks http addresses, without trying', () => {
+    Object.defineProperty(Platform, 'OS', { get: () => 'web', configurable: true });
+    (global as any).window.location = { protocol: 'https:', hostname: 'pcs.example.com' };
+    const get = jest.spyOn(axios, 'get');
+    render(<ServerSettings />);
+    fireEvent.press(screen.getByTestId('server-change'));
+    fireEvent.changeText(screen.getByTestId('server-input'), '192.168.1.20:3001');
+    fireEvent.press(screen.getByTestId('server-connect'));
+    expect(screen.getByText(/browser blocks http addresses/)).toBeTruthy();
+    expect(get).not.toHaveBeenCalled();
+  });
+});

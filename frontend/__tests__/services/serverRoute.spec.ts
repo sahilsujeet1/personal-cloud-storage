@@ -122,3 +122,36 @@ it('does nothing more when the chosen address is already on the local network', 
   expect(probes).not.toHaveBeenCalled();
   expect(getRouteMode()).toBe('home');
 });
+
+describe('web', () => {
+  const { Platform } = require('react-native');
+  const originalOS = Platform.OS;
+  const originalLocation = (global as any).window?.location;
+  const openedAt = (protocol: string) => {
+    Object.defineProperty(Platform, 'OS', { get: () => 'web', configurable: true });
+    (global as any).window.location = { protocol, hostname: 'pcs.example.com' };
+  };
+  afterEach(() => {
+    Object.defineProperty(Platform, 'OS', { get: () => originalOS, configurable: true });
+    (global as any).window.location = originalLocation;
+  });
+
+  it('an https page never tries http local addresses, and says why', async () => {
+    openedAt('https:');
+    mockAddresses([LAN]);
+    const probes = mockProbes({ [LAN]: 'srv-1' });
+    await learnLanAddresses();
+    expect(probes).not.toHaveBeenCalled();
+    expect(getRouteMode()).toBe('home');
+    expect(require('../../src/services/serverRoute').directBlockedByPage()).toBe(true);
+  });
+
+  it('an http page connects directly like the phone apps', async () => {
+    openedAt('http:');
+    mockAddresses([LAN]);
+    mockProbes({ [LAN]: 'srv-1' });
+    await learnLanAddresses();
+    expect(getRouteMode()).toBe('direct');
+    expect(getApiUrl()).toBe(LAN);
+  });
+});
