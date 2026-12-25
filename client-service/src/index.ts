@@ -35,6 +35,13 @@ const SERVER_URL = (process.env.PCS_SERVER_URL || 'http://localhost:3001').repla
 const API_BASE = `${SERVER_URL}/api`;
 const RELAY_URL = SERVER_URL.replace(/^http/, 'ws') + RELAY_PATH;
 
+const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))} s`;
+
+// A long-running agent: log unexpected failures instead of stopping
+process.on('unhandledRejection', (reason) => {
+  console.warn(`Unexpected error (the agent keeps running): ${(reason as Error)?.message || reason}`);
+});
+
 async function main(): Promise<void> {
   console.log('\n========================================');
   console.log('  PCS Agent');
@@ -81,25 +88,45 @@ async function main(): Promise<void> {
 
   if (!config.deviceToken) {
     console.log('\nThis computer is not paired yet.');
-    const result = await pairDevice(API_BASE, config.deviceUuid, (code, expiresIn) => {
-      console.log('\n  ┌──────────────────────────────┐');
-      console.log(`  │  Pairing code:   ${code}      │`);
-      console.log('  └──────────────────────────────┘');
-      console.log(`  Enter this code in the PCS app (Add device). Expires in ${Math.round(expiresIn / 60)} min.`);
-      console.log('  Waiting for confirmation…');
+    const result = await pairDevice(API_BASE, config.deviceUuid, showPairingCode, {
+      onExpired: () => console.log('\nThe pairing code expired. Getting a new one…'),
+      onRetry: (reason, delayMs) => console.warn(`PCS server not available: ${reason}. Trying again in ${seconds(delayMs)}…`),
     });
     config = { ...config, serverUrl: SERVER_URL, deviceId: result.deviceId, deviceToken: result.deviceToken };
     saveConfig(config);
     console.log(`\n✓ Paired as device ${result.deviceId}`);
   }
 
+  function showPairingCode(code: string, expiresIn: number): void {
+    console.log('\n  ┌──────────────────────────────┐');
+    console.log(`  │  Pairing code:   ${code}      │`);
+    console.log('  └──────────────────────────────┘');
+    console.log(`  Enter this code in the PCS app (Add device). Expires in ${Math.round(expiresIn / 60)} min; a new one is shown then.`);
+    console.log('  Waiting for confirmation…');
+  }
+
   const readOnly = process.env.PCS_READ_ONLY === 'true';
   if (readOnly) console.log('Read-only mode: copy, move, rename, delete and new folder are turned off.');
   const agent = new RelayAgent(RELAY_URL, config.deviceToken!, new FsHandler(shares), new FileOps(shares, { readOnly }), new Uploads(shares, { readOnly }), new Previews(shares));
 
-  agent.on('connected', () => console.log('🔗 Connected to relay — drives are reachable online'));
-  agent.on('disconnected', () => console.log('🔌 Relay connection lost — reconnecting…'));
-  agent.on('error', (error: Error) => console.warn(`Relay error: ${error.message}`));
+  // Server down or unreachable: keep retrying (1 s doubling to 60 s), one line per try
+  let online = false;
+  let lastError = '';
+  agent.on('connected', () => {
+    online = true;
+    lastError = '';
+    console.log('🔗 Connected to relay — drives are reachable online');
+  });
+  agent.on('disconnected', () => {
+    if (online) console.log('🔌 Relay connection lost');
+    online = false;
+  });
+  agent.on('error', (error: Error) => {
+    lastError = (error as NodeJS.ErrnoException).code || error.message;
+  });
+  agent.on('reconnecting', (delayMs: number) => {
+    console.warn(`Can't reach the PCS server${lastError ? ` (${lastError})` : ''}. Trying again in ${seconds(delayMs)}…`);
+  });
   agent.on('unauthorized', () => {
     console.error('✗ This device was removed from your account or its token is invalid.');
     saveConfig({ deviceUuid: config.deviceUuid, shares: config.shares });

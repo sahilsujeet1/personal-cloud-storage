@@ -141,8 +141,9 @@ export class RelayAgent extends EventEmitter {
 
   private scheduleReconnect(): void {
     if (this.stopped) return;
-    const jitter = Math.random() * 0.3 * this.backoffMs;
-    this.reconnectTimer = setTimeout(() => this.connect(), this.backoffMs + jitter);
+    const delayMs = Math.round(this.backoffMs + Math.random() * 0.3 * this.backoffMs);
+    this.emit('reconnecting', delayMs);
+    this.reconnectTimer = setTimeout(() => this.connect(), delayMs);
     this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
   }
 

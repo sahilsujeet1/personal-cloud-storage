@@ -9,6 +9,8 @@
 
 **Next up:** phone backup sync (Google Photos-style, planned for later), running the Android/iOS apps on real devices, and deployment over HTTPS. See `docs/AI_AGENT_CONTEXT.md` §8.
 
+**Agent keeps running (2026-12-25):** if the PCS server is down or unreachable, the agent waits and tries again (after 1 s, 2 s, 4 s … up to every minute) instead of stopping, both while pairing and once paired. Pairing codes now last 5 minutes, and the agent shows a new code by itself when one expires.
+
 **Web too (2026-12-25):** the web app's sign-in screen shows and can change the server address, and My Devices shows the connection. A web page opened over https (e.g. on Cloudflare) can't use the PC's http Wi-Fi address (browsers block it) and says so; opened over http on the home network it connects directly like the phones.
 
 **Phone uploads (2026-12-25):** Photos & videos now uploads the files as the iPhone stores them (HEIC photos, HEVC videos, full quality) instead of converted JPEG/MP4 copies; a Live Photo uploads its motion video too, with the same name (IMG_1234.HEIC + IMG_1234.mov). Upload → Files works on iPhone (it failed when opened from the Upload menu).
