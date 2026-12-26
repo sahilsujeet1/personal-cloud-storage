@@ -18,6 +18,7 @@ import { useDismissedVolumes, useStorageOverview } from '../state/storageOvervie
 import DeviceCard from '../components/DeviceCard';
 import StorageCard from '../components/StorageCard';
 import { ConnectionStatus } from '../components/ConnectionStatus';
+import { ServerSettings } from '../components/ServerSettings';
 import { useScrollJump } from '../components/ScrollJump';
 import { PasswordModal } from '../components/PasswordModal';
 import { StoragePasswordModal } from '../components/StoragePasswordModal';
@@ -195,6 +196,10 @@ const DeviceListScreen: React.FC = () => {
       <Screen>
         <EmptyState icon="cloud-offline-outline" tone="danger" title="Failed to load devices" message={error}>
           <Button title="Retry" icon="refresh" onPress={() => { setLoading(true); loadDevices(); }} testID="retry-button" />
+          {/* The server may have moved (another address, Wi-Fi vs internet): change it here too */}
+          <View style={styles.serverCard}>
+            <ServerSettings onChanged={() => { setLoading(true); loadDevices(); }} />
+          </View>
         </EmptyState>
       </Screen>
     );
@@ -408,6 +413,11 @@ const DeviceListScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  serverCard: {
+    width: '100%',
+    maxWidth: 440,
+    marginTop: spacing.lg,
+  },
   centered: {
     justifyContent: 'center',
     alignItems: 'center',

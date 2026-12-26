@@ -50,6 +50,7 @@ import { MODAL_ANIMATION } from '../theme';
 import { closeModalThen } from '../utils/afterModal';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useDragSelect } from '../components/DragSelect';
+import { ServerSettings } from '../components/ServerSettings';
 import { dragSelection } from '../utils/dragSelect';
 import { modifierKeys } from '../utils/modifierKeys';
 import { ConflictChoice, UploadConflict, UploadConflictModal } from '../components/UploadConflictModal';
@@ -97,6 +98,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
+  const [serverUnreachable, setServerUnreachable] = useState(false); // no answer from the server at all
 
   // Folders opened after the password was entered don't ask again
   const [locked, setLocked] = useState<boolean>(!!isPasswordProtected && !deviceService.isUnlocked(deviceId));
@@ -127,6 +129,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         return;
       }
       setOffline(code === 'DEVICE_OFFLINE');
+      setServerUnreachable(!err?.response && !code);
       setError(
         code === 'DEVICE_OFFLINE'
           ? 'This computer is offline. Make sure it is on and the PCS agent is running.'
@@ -1017,6 +1020,11 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           message={error}
         >
           <Button title="Retry" icon="refresh" onPress={() => load(drive, segments)} testID="retry-button" />
+          {serverUnreachable && (
+            <View style={styles.serverCard}>
+              <ServerSettings onChanged={() => load(drive, segments)} />
+            </View>
+          )}
         </EmptyState>
       );
     }
@@ -1603,6 +1611,11 @@ const styles = StyleSheet.create({
   },
   gridFrame: {
     flex: 1,
+  },
+  serverCard: {
+    width: '100%',
+    maxWidth: 440,
+    marginTop: spacing.lg,
   },
   filterBar: {
     flexDirection: 'row',
