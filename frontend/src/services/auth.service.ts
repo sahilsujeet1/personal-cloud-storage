@@ -84,10 +84,11 @@ export class AuthService {
 
   /** The user signs out: end the session on the server too, then forget it here. */
   async signOut(): Promise<void> {
-    try {
-      await api.post('/v1/auth/logout', {});
-    } catch {
-      // offline or already ended: forgetting the tokens below still signs out here
+    // Tell the server in the background (briefly): signing out must work right away even
+    // when the server can't be reached (e.g. after switching to another network)
+    const token = await AsyncStorage.getItem(TOKEN_KEY);
+    if (token) {
+      api.post('/v1/auth/logout', {}, { timeout: 5000, headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
     }
     await this.logout();
   }

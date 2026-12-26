@@ -71,9 +71,16 @@ describe('phone app', () => {
     const unsubscribe = authService.onSessionChange(listener);
     await authService.signOut();
     unsubscribe();
-    expect(post).toHaveBeenCalledWith('/v1/auth/logout', {});
+    expect(post).toHaveBeenCalledWith('/v1/auth/logout', {}, expect.objectContaining({ headers: { Authorization: 'Bearer t1' } }));
     expect(await AsyncStorage.getItem('authToken')).toBeNull();
     expect(listener).toHaveBeenCalledWith(null);
+  });
+
+  it('signs out right away even when the server never answers (another network)', async () => {
+    await AsyncStorage.setItem('authToken', 't1');
+    jest.spyOn(api, 'post').mockReturnValue(new Promise(() => {})); // unreachable: no answer
+    await authService.signOut();
+    expect(await AsyncStorage.getItem('authToken')).toBeNull();
   });
 });
 
