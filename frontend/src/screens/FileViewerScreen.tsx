@@ -8,6 +8,7 @@ import { sharingService } from '../services/sharing.service';
 import { errorCode, errorMessage } from '../services/api';
 import { fileKind, FileKind } from '../utils/fileKind';
 import { formatFileSize } from '../utils/format';
+import { showsHeicNatively } from '../utils/heicSupport';
 import { useFileTransfer } from '../hooks/useFileTransfer';
 import { MediaPlayer } from '../components/viewers/MediaPlayer';
 import { MAX_ZOOM, MIN_ZOOM, prefetchImage, ZoomableImage } from '../components/viewers/ZoomableImage';
@@ -130,14 +131,16 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
     return () => clearTimeout(timer);
   }, [index, files, folder, resolveUrl, kind, viewerPreview]);
 
-  // Photos: a preview first (fast); the original once zoomed in. HEIC stays a preview
-  // (only Safari can show the original).
+  // Photos: a preview first (fast); the original once zoomed in, for full detail. HEIC too where
+  // the device shows it itself (iPhone/iPad, Safari on the Mac); elsewhere it stays a preview.
+  // An original that can't be shown falls back to the preview for that photo.
   const isHeic = /\.(heic|heif)$/i.test(file.name);
   const [originalFor, setOriginalFor] = useState<string | null>(null);
+  const [originalFailedFor, setOriginalFailedFor] = useState<string | null>(null);
   const wantOriginal = originalFor === path;
   useEffect(() => {
-    if (zoom > 1.01 && !isHeic) setOriginalFor(path);
-  }, [zoom, isHeic, path]);
+    if (zoom > 1.01 && (!isHeic || showsHeicNatively()) && originalFailedFor !== path) setOriginalFor(path);
+  }, [zoom, isHeic, path, originalFailedFor]);
   const previewUrl = url && withPreview(url, viewerPreview);
   // A retry asks again (the computer may still be converting the photo)
   const imageUrl = url && (wantOriginal ? url : retry?.attempt ? `${previewUrl}&retry=${retry.attempt}` : previewUrl);
@@ -176,6 +179,12 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
   const handleImageError = useCallback(
     (message: string) => {
       const attempt = retry?.attempt ?? 0;
+      if (isHeic && wantOriginal) {
+        // The original HEIC didn't show (e.g. an older iOS): stay on the preview
+        setOriginalFailedFor(path);
+        setOriginalFor(null);
+        return;
+      }
       if (!isHeic || wantOriginal || attempt >= HEIC_RETRIES) {
         handlePreviewError(message);
         return;
