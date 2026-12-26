@@ -37,7 +37,7 @@ import {
 import { Request as ExpressRequest } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { toHttpException } from '../devices/device-errors';
-import { CreateUploadInput, UPLOAD_CHUNK_BYTES, UploadError, UploadsService } from './uploads.service';
+import { CreateUploadInput, MAX_UPLOAD_CHUNK_BYTES, UploadError, UploadsService } from './uploads.service';
 
 async function handle<T>(work: () => Promise<T>): Promise<T> {
   try {
@@ -96,7 +96,7 @@ export class UploadsController {
       if (!Buffer.isBuffer(raw)) throw new UploadError('BAD_REQUEST', 'Send the chunk as the request body');
       // Phones send base64 text (React Native can't send binary bodies reliably)
       const data = encoding === 'base64' ? Buffer.from(raw.toString('ascii'), 'base64') : raw;
-      if (data.length > UPLOAD_CHUNK_BYTES) throw new UploadError('BAD_REQUEST', 'Chunk too large');
+      if (data.length > MAX_UPLOAD_CHUNK_BYTES) throw new UploadError('BAD_REQUEST', 'Chunk too large');
       return this.uploads.chunk(req.user.userId, id, Number(index), data, { device, storage });
     });
   }

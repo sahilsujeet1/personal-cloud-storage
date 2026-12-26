@@ -35,7 +35,8 @@ async function bootstrap() {
   // Upload chunks arrive as the raw request body (up to 4 MiB, or base64 text from phones).
   // /chunks with an X-Chunk-Index header keeps one URL per upload, so browsers send one CORS
   // preflight per upload instead of one per chunk; /chunks/:index still works.
-  app.use(['/api/v1/uploads/:id/chunks', '/api/v1/uploads/:id/chunks/:index'], raw({ type: () => true, limit: '8mb' }));
+  // Chunks up to 16 MiB; older apps send them as base64 text (21.4 MB)
+  app.use(['/api/v1/uploads/:id/chunks', '/api/v1/uploads/:id/chunks/:index'], raw({ type: () => true, limit: '24mb' }));
 
   // Enable validation on all routes
   app.useGlobalPipes(

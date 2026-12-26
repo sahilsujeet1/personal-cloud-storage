@@ -11,7 +11,7 @@ import { Readable } from 'stream';
 import WebSocket from 'ws';
 import { FsHandler } from './fs-handler';
 import { FileOps } from './file-ops';
-import { Uploads } from './uploads';
+import { BIG_CHUNKS_CAPABILITY, Uploads } from './uploads';
 import { Previews } from './previews';
 import { PathError } from './safe-path';
 import { AgentMessage, CAPABILITIES_HEADER, REQUEST_ID_BYTES, RelayError, ServerMessage, VOLUMES_CAPABILITY } from './relay.protocol';
@@ -22,6 +22,7 @@ export const SUPPORTED_OPERATIONS = [
   'mkdir', 'rename', 'delete', 'copy', 'move', 'stat',
   'uploadStart', 'uploadChunk', 'uploadComplete', 'uploadCancel', 'preview', 'search',
   VOLUMES_CAPABILITY, // sends storage events (disks attached, shares)
+  BIG_CHUNKS_CAPABILITY, // upload chunks up to 16 MiB
 ];
 
 const MIN_BACKOFF_MS = 1_000;

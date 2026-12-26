@@ -23,7 +23,9 @@ import { uniqueTarget, validateName } from './file-ops';
 
 export const UPLOAD_PREFIX = '.pcs-upload-';
 export const MIN_CHUNK_BYTES = 64 * 1024;
-export const MAX_CHUNK_BYTES = 8 * 1024 * 1024;
+export const MAX_CHUNK_BYTES = 16 * 1024 * 1024; // announced as BIG_CHUNKS_CAPABILITY (older agents: 8 MiB)
+/** Tells the server this agent takes chunks up to 16 MiB (it then uses them for big files). */
+export const BIG_CHUNKS_CAPABILITY = 'upload-chunks-16m';
 const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface UploadTarget {

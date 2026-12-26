@@ -19,7 +19,23 @@ import { validateLocation } from '../devices/remote-fs.controller';
 import { RelayRegistry } from '../relay/relay.registry';
 import { UploadState } from '../relay/relay.protocol';
 
-export const UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
+const MiB = 1024 * 1024;
+export const UPLOAD_CHUNK_BYTES = 4 * MiB; // small files (and the smallest chunk size)
+/** Largest chunk the server accepts (and asks for, from agents announcing BIG_CHUNKS_CAPABILITY). */
+export const MAX_UPLOAD_CHUNK_BYTES = 16 * MiB;
+/** Agents that take chunks up to 16 MiB announce this; older ones take at most 8 MiB. */
+export const BIG_CHUNKS_CAPABILITY = 'upload-chunks-16m';
+const OLD_AGENT_MAX_CHUNK = 8 * MiB;
+
+/**
+ * Chunk size for a file: bigger files get bigger chunks, so fewer requests (each costs a round
+ * trip through the tunnel) — up to 64 MiB: 4 MiB, up to 1 GiB: 8 MiB, larger: 16 MiB. Chunks stay
+ * far below Cloudflare's 100 MB request limit, and a failed chunk resends at most 16 MiB.
+ */
+export function chunkSizeFor(size: number, capabilities?: ReadonlySet<string>): number {
+  const wanted = size <= 64 * MiB ? 4 * MiB : size <= 1024 * MiB ? 8 * MiB : MAX_UPLOAD_CHUNK_BYTES;
+  return Math.min(wanted, capabilities?.has(BIG_CHUNKS_CAPABILITY) ? MAX_UPLOAD_CHUNK_BYTES : OLD_AGENT_MAX_CHUNK);
+}
 const MAX_FILE_BYTES = 10 * 1024 ** 4; // 10 TiB
 const AGENT_TIMEOUT_MS = 60_000;
 const HISTORY_LIMIT = 200;
@@ -129,18 +145,19 @@ export class UploadsService {
 
     await this.assertAccess(userId, deviceId, root as string, headers);
     const connection = this.relay.get(deviceId);
+    const chunkSize = chunkSizeFor(size, connection.capabilities);
 
     const row = await this.db.queryOne<UploadRow>(
       `INSERT INTO uploads (user_id, device_id, root, path, name, size, chunk_size)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [userId, deviceId, root, path, name, size, UPLOAD_CHUNK_BYTES]
+      [userId, deviceId, root, path, name, size, chunkSize]
     );
     try {
       const state = await connection.request<UploadState>(
-        { op: 'uploadStart', ...target(row!), name, size, chunkSize: UPLOAD_CHUNK_BYTES, replace: input.replace === true },
+        { op: 'uploadStart', ...target(row!), name, size, chunkSize, replace: input.replace === true },
         AGENT_TIMEOUT_MS
       );
-      return { upload: await this.summary(row!.id), chunkSize: UPLOAD_CHUNK_BYTES, received: state.received };
+      return { upload: await this.summary(row!.id), chunkSize, received: state.received };
     } catch (error) {
       await this.db.query('DELETE FROM uploads WHERE id = $1', [row!.id]); // never started: no history entry
       throw error;
