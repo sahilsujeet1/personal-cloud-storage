@@ -4,7 +4,8 @@
  * Over a slow home upload (e.g. a Cloudflare tunnel) sending a 5 MB original
  * for every thumbnail, or before showing a photo, is what makes browsing feel
  * slow. The app asks for a preview instead: 320 px for tiles, 1600 px for the
- * viewer (the original is loaded only when zooming in). HEIC/HEIF photos
+ * viewer (the original is loaded only when zooming in); high-density and large
+ * screens (4K TVs) ask for 640 / 2560 px. HEIC/HEIF photos
  * (iPhone) are converted, so they show in every browser and on Android.
  *
  * Previews are cached in the agent's folder (keyed by path, size and
@@ -33,7 +34,10 @@ import { PathError } from './safe-path';
 import { ShareResolver } from './shares';
 import { PreviewPool } from './preview-pool';
 
-export const PREVIEW_SIZES = [320, 1600];
+/** Tiles (320, or 640 on high-density screens such as 4K TVs) and the viewer (1600, or 2560 on large screens). */
+export const PREVIEW_SIZES = [320, 640, 1600, 2560];
+const MAX_TILE_SIZE = 640;
+export const isTileSize = (size: number) => size <= MAX_TILE_SIZE;
 
 /** The preview was no longer wanted when its turn came. */
 export class PreviewCancelled extends PathError {
@@ -51,8 +55,8 @@ export const canPreview = (name: string) => SUPPORTED.has(path.extname(name).sli
 
 export interface PreviewOptions {
   cacheDir?: string;
-  thumbnails?: boolean; // 320 px tiles (default on)
-  viewer?: boolean; // 1600 px viewer previews (default on)
+  thumbnails?: boolean; // 320/640 px tiles (default on)
+  viewer?: boolean; // 1600/2560 px viewer previews (default on)
   pregenerate?: boolean; // make a listed folder's thumbnails in the background (default on)
   pool?: PreviewPool;
 }
@@ -82,6 +86,9 @@ export class Previews {
   private background: { root: string; path: string; size: number }[] = [];
   private backgroundRunning = false;
   private busy: () => boolean = () => false;
+  // Background work makes the sizes the app asked for last (a 4K TV wants larger ones)
+  private tileSize = 320;
+  private viewerSize = 1600;
 
   constructor(
     private readonly shares: ShareResolver,
@@ -102,7 +109,8 @@ export class Previews {
 
   /** Capability flags for the server: which previews this computer doesn't make. */
   flags(): string[] {
-    return [...(this.thumbnails ? [] : ['no-thumbnails']), ...(this.viewer ? [] : ['no-previews'])];
+    // hd-previews: makes the 640/2560 sizes too (older agents only 320/1600)
+    return [...(this.thumbnails ? [] : ['no-thumbnails']), ...(this.viewer ? [] : ['no-previews']), 'hd-previews'];
   }
 
   /** Background work waits while this says the agent is busy (e.g. streaming a video). */
@@ -119,8 +127,8 @@ export class Previews {
     const images = entries.filter((e) => e.type === 'file' && canPreview(e.name));
     const at = (name: string) => (folder ? `${folder}/${name}` : name);
     const jobs = [
-      ...(this.thumbnails ? images.map((e) => ({ root, path: at(e.name), size: 320 })) : []),
-      ...(this.viewer ? images.filter((e) => HEIC.has(path.extname(e.name).slice(1).toLowerCase())).map((e) => ({ root, path: at(e.name), size: 1600 })) : []),
+      ...(this.thumbnails ? images.map((e) => ({ root, path: at(e.name), size: this.tileSize })) : []),
+      ...(this.viewer ? images.filter((e) => HEIC.has(path.extname(e.name).slice(1).toLowerCase())).map((e) => ({ root, path: at(e.name), size: this.viewerSize })) : []),
     ];
     this.background = jobs.slice(0, BACKGROUND_MAX);
     if (!this.backgroundRunning && this.background.length) void this.runBackground();
@@ -154,8 +162,13 @@ export class Previews {
   /** @param signal cancelled while waiting for its turn: the preview isn't made (unless others want it too) */
   async preview(root: string, remotePath: string, size: number, signal?: AbortSignal): Promise<{ meta: ReadMeta; stream: Readable }> {
     if (!PREVIEW_SIZES.includes(size)) throw new PathError('BAD_REQUEST', 'Unsupported preview size');
-    if (size <= 320 ? !this.thumbnails : !this.viewer) {
-      throw new PathError('BAD_REQUEST', size <= 320 ? 'Thumbnails are turned off on this computer' : 'Previews are turned off on this computer');
+    const tile = isTileSize(size);
+    if (tile ? !this.thumbnails : !this.viewer) {
+      throw new PathError('BAD_REQUEST', tile ? 'Thumbnails are turned off on this computer' : 'Previews are turned off on this computer');
+    }
+    if (!signal?.aborted) {
+      if (tile) this.tileSize = size;
+      else this.viewerSize = size;
     }
     const { target } = await this.shares.resolve(root, remotePath);
     const stats = await fsp.stat(target);
@@ -196,7 +209,7 @@ export class Previews {
   private async renderShared(key: string, size: number, target: string, cached: string, signal?: AbortSignal): Promise<Buffer> {
     for (;;) {
       try {
-        return await this.renderOnce(key, () => this.limit(() => this.render(target, size), size > 320, signal), cached);
+        return await this.renderOnce(key, () => this.limit(() => this.render(target, size), !isTileSize(size), signal), cached);
       } catch (error) {
         if (!(error instanceof PreviewCancelled) || signal?.aborted) throw error;
       }

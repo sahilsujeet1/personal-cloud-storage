@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { formatFileSize } from '../../utils/format';
 import { FileIcon } from '../ui/FileIcon';
 import { colors, radius, spacing } from '../../theme';
+import { tvFocus } from '../../tv';
 
 interface FallbackViewerProps {
   name: string;
@@ -26,7 +27,7 @@ export const FallbackViewer: React.FC<FallbackViewerProps> = ({ name, size, mess
       <Text style={styles.message}>{message || 'No preview available for this file type.'}</Text>
 
       <Pressable
-        style={({ pressed }) => [styles.primary, pressed && styles.primaryPressed]}
+        style={({ pressed, focused }) => [styles.primary, pressed && styles.primaryPressed, tvFocus(focused)]}
         onPress={onOpenExternally}
         testID="open-externally-button"
       >
@@ -35,7 +36,7 @@ export const FallbackViewer: React.FC<FallbackViewerProps> = ({ name, size, mess
       </Pressable>
       {canDownload && (
         <Pressable
-          style={({ pressed }) => [styles.secondary, pressed && styles.secondaryPressed]}
+          style={({ pressed, focused }) => [styles.secondary, pressed && styles.secondaryPressed, tvFocus(focused)]}
           onPress={onDownload}
           testID="fallback-download-button"
         >

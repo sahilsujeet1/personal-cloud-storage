@@ -8,6 +8,7 @@ import { formatFileSize } from '../utils/format';
 import { pickUploads } from '../utils/pickUploads';
 import { notify } from '../utils/confirm';
 import { colors, radius, shadow, spacing } from '../theme';
+import { tvFocus } from '../tv';
 
 const ACTIVE = ['queued', 'uploading', 'completing'];
 
@@ -69,12 +70,12 @@ export const UploadRow: React.FC<{ item: UploadItem }> = ({ item }) => {
         </Text>
       </View>
       {(item.status === 'uploading' || item.status === 'queued') && (
-        <Pressable onPress={() => uploadManager.pause(item.key)} hitSlop={8} accessibilityLabel="Pause" testID={`upload-pause-${item.name}`}>
+        <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => uploadManager.pause(item.key)} hitSlop={8} accessibilityLabel="Pause" testID={`upload-pause-${item.name}`}>
           <Ionicons name="pause" size={18} color={colors.textMuted} />
         </Pressable>
       )}
       {item.needsFile && (
-        <Pressable
+        <Pressable style={({ focused }) => tvFocus(focused)}
           onPress={async () => {
             try {
               const [file] = await pickUploads('files');
@@ -91,12 +92,12 @@ export const UploadRow: React.FC<{ item: UploadItem }> = ({ item }) => {
         </Pressable>
       )}
       {(item.status === 'paused' || item.status === 'failed') && !item.needsFile && (
-        <Pressable onPress={() => uploadManager.resume(item.key)} hitSlop={8} accessibilityLabel="Resume" testID={`upload-resume-${item.name}`}>
+        <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => uploadManager.resume(item.key)} hitSlop={8} accessibilityLabel="Resume" testID={`upload-resume-${item.name}`}>
           <Ionicons name={item.status === 'failed' ? 'refresh' : 'play'} size={18} color={colors.primary} />
         </Pressable>
       )}
       {item.status !== 'completed' && item.status !== 'cancelled' && item.status !== 'completing' && (
-        <Pressable onPress={() => uploadManager.cancel(item.key)} hitSlop={8} accessibilityLabel="Cancel upload" testID={`upload-cancel-${item.name}`}>
+        <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => uploadManager.cancel(item.key)} hitSlop={8} accessibilityLabel="Cancel upload" testID={`upload-cancel-${item.name}`}>
           <Ionicons name="close" size={18} color={colors.textMuted} />
         </Pressable>
       )}
@@ -134,7 +135,7 @@ export const UploadPanel: React.FC<{ onOpenHistory: () => void }> = ({ onOpenHis
     >
       <View style={styles.card}>
         <View style={styles.header}>
-          <Pressable style={styles.headerText} onPress={() => setCollapsed(!collapsed)} testID="upload-panel-toggle">
+          <Pressable style={({ focused }) => [styles.headerText, tvFocus(focused)]} onPress={() => setCollapsed(!collapsed)} testID="upload-panel-toggle">
             <Text style={styles.title} numberOfLines={1}>
               {title}
             </Text>
@@ -147,14 +148,14 @@ export const UploadPanel: React.FC<{ onOpenHistory: () => void }> = ({ onOpenHis
               <Text style={styles.subtitle}>Keep this page open until uploads finish</Text>
             )}
           </Pressable>
-          <Pressable onPress={onOpenHistory} hitSlop={8} accessibilityLabel="Upload history" testID="upload-history-button">
+          <Pressable style={({ focused }) => tvFocus(focused)} onPress={onOpenHistory} hitSlop={8} accessibilityLabel="Upload history" testID="upload-history-button">
             <Ionicons name="time-outline" size={20} color={colors.textMuted} />
           </Pressable>
-          <Pressable onPress={() => setCollapsed(!collapsed)} hitSlop={8} accessibilityLabel={collapsed ? 'Expand' : 'Collapse'}>
+          <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => setCollapsed(!collapsed)} hitSlop={8} accessibilityLabel={collapsed ? 'Expand' : 'Collapse'}>
             <Ionicons name={collapsed ? 'chevron-up' : 'chevron-down'} size={20} color={colors.textMuted} />
           </Pressable>
           {active.length === 0 && (
-            <Pressable onPress={() => uploadManager.clearFinished()} hitSlop={8} accessibilityLabel="Close" testID="upload-panel-close">
+            <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => uploadManager.clearFinished()} hitSlop={8} accessibilityLabel="Close" testID="upload-panel-close">
               <Ionicons name="close" size={20} color={colors.textMuted} />
             </Pressable>
           )}

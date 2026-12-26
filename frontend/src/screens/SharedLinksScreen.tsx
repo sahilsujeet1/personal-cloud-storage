@@ -11,6 +11,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { Screen } from '../components/ui/Screen';
 import { useScrollJump } from '../components/ScrollJump';
 import { colors, radius, shadow, spacing } from '../theme';
+import { tvFocus } from '../tv';
 
 type Tab = 'mine' | 'received';
 
@@ -93,7 +94,7 @@ const SharedLinksScreen: React.FC<any> = ({ navigation }) => {
 
   const renderReceived = ({ item }: { item: ReceivedShare }) => (
     <Pressable
-      style={({ pressed }) => [styles.card, pressed && { backgroundColor: colors.surfaceMuted }]}
+      style={({ pressed, focused }) => [styles.card, pressed && { backgroundColor: colors.surfaceMuted }, tvFocus(focused)]}
       onPress={() => navigation.navigate('SharedView', { token: item.token, signedIn: true })}
       testID={`received-${item.title}`}
     >
@@ -121,7 +122,7 @@ const SharedLinksScreen: React.FC<any> = ({ navigation }) => {
           <Pressable
             key={value}
             onPress={() => setTab(value)}
-            style={[styles.tab, tab === value && styles.tabSelected]}
+            style={({ focused }) => [styles.tab, tab === value && styles.tabSelected, tvFocus(focused)]}
             testID={`tab-${value}`}
             accessibilityRole="tab"
             accessibilityState={{ selected: tab === value }}
@@ -194,7 +195,7 @@ const Action: React.FC<{
   danger?: boolean;
   testID?: string;
 }> = ({ icon, label, onPress, danger, testID }) => (
-  <Pressable onPress={onPress} style={({ pressed }) => [styles.action, pressed && { backgroundColor: colors.surfaceMuted }]} testID={testID}>
+  <Pressable onPress={onPress} style={({ pressed, focused }) => [styles.action, pressed && { backgroundColor: colors.surfaceMuted }, tvFocus(focused)]} testID={testID}>
     <Ionicons name={icon} size={16} color={danger ? colors.danger : colors.primary} />
     <Text style={[styles.actionText, danger && { color: colors.danger }]}>{label}</Text>
   </Pressable>

@@ -66,3 +66,31 @@ it('answers 404 for a thumbnail when the computer has thumbnails turned off (no 
   expect(openPreview).not.toHaveBeenCalled();
   expect(openRead).not.toHaveBeenCalled();
 });
+
+describe('larger previews (4K TVs, high-density screens)', () => {
+  const run = (capabilities: string[], preview: number) => {
+    const openPreview = jest.fn().mockRejectedValue(new RelayRequestError('NOT_FOUND', 'stop here'));
+    const relay = { get: () => ({ capabilities: new Set(capabilities), openPreview, openRead: jest.fn().mockRejectedValue(new RelayRequestError('NOT_FOUND', 'x')) }) } as any;
+    const res = { setHeader: jest.fn(), status: jest.fn(), on: jest.fn() } as any;
+    return streamFile({ res, relay, deviceId: 'd1', root: 'r1', path: 'beach.jpg', preview } as any).catch(() => openPreview.mock.calls[0]?.[2]);
+  };
+
+  it('asks a computer that makes them for 640 / 2560 px', async () => {
+    expect(await run(['preview', 'hd-previews'], 640)).toBe(640);
+    expect(await run(['preview', 'hd-previews'], 2560)).toBe(2560);
+  });
+
+  it('steps down to 320 / 1600 px for an older agent', async () => {
+    expect(await run(['preview'], 640)).toBe(320);
+    expect(await run(['preview'], 2560)).toBe(1600);
+  });
+
+  it('treats 640 px as a thumbnail when thumbnails are turned off', async () => {
+    const openPreview = jest.fn();
+    const relay = { get: () => ({ capabilities: new Set(['preview', 'no-thumbnails', 'hd-previews']), openPreview, openRead: jest.fn() }) } as any;
+    const res = { setHeader: jest.fn(), status: jest.fn(), on: jest.fn() } as any;
+    const error = await streamFile({ res, relay, deviceId: 'd1', root: 'r1', path: 'beach.jpg', preview: 640 } as any).catch((e) => e);
+    expect(error.getResponse()).toMatchObject({ code: 'THUMBNAILS_OFF' });
+    expect(openPreview).not.toHaveBeenCalled();
+  });
+});

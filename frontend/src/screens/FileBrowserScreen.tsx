@@ -11,11 +11,12 @@ import {
   ActivityIndicator,
   RefreshControl,
   Platform,
+  BackHandler,
   useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
-import { fileService, Drive, Entry, joinPath, PropertiesResult, PREVIEW_TILE, SearchHit, SearchResult, withPreview } from '../services/file.service';
+import { fileService, Drive, Entry, joinPath, previewSize, PropertiesResult, SearchHit, SearchResult, withPreview } from '../services/file.service';
 import { deviceService } from '../services/device.service';
 import { storageService } from '../services/storage.service';
 import { storageIcon } from '../components/StorageCard';
@@ -55,6 +56,7 @@ import { dragSelection } from '../utils/dragSelect';
 import { modifierKeys } from '../utils/modifierKeys';
 import { ConflictChoice, UploadConflict, UploadConflictModal } from '../components/UploadConflictModal';
 import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
+import { isTV, tvFocus, tvFocusWide } from '../tv';
 
 /**
  * Browse a device's drives live through the relay.
@@ -287,6 +289,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
   useEffect(() => setFilters(NO_FILTERS), [folderKey]);
   const arranged = useMemo(() => arrange(entries, sort, groupBy, filters), [entries, sort, groupBy, filters]);
   const visibleEntries = arranged.visible;
+  const firstEntry = visibleEntries[0]?.name; // TV: the remote starts on it
   const filtered = filtersActive(filters);
 
   // Files in the order shown (the viewer's previous/next follows it)
@@ -303,6 +306,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
 
   // Thumbnails: one batch request for the folder's image links
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+  const tilePreview = previewSize('tile', tileWidth);
   useEffect(() => {
     if (layout !== 'thumbnails' || !drive) return;
     const images = files.filter((f) => fileKind(f.name) === 'image').map((f) => f.name);
@@ -316,14 +320,14 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         if (!fileService.thumbnailsEnabled(deviceId)) return setThumbnails({}); // icons only
         const byName: Record<string, string> = {};
         // Small previews, not the originals (a folder of photos would otherwise download every full file)
-        for (const [path, url] of Object.entries(byPath)) byName[path.slice(prefix.length)] = withPreview(url, PREVIEW_TILE);
+        for (const [path, url] of Object.entries(byPath)) byName[path.slice(prefix.length)] = withPreview(url, tilePreview);
         setThumbnails(byName);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [layout, drive, files, segments, deviceId]);
+  }, [layout, drive, files, segments, deviceId, tilePreview]);
 
   const handleDownload = useCallback(
     (fileName: string) => {
@@ -629,6 +633,18 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     setSelectionMode(false);
   }, []);
 
+  // Android back button / TV remote Back: leave selection mode before leaving the folder
+  useFocusEffect(
+    useCallback(() => {
+      if (!selectionMode) return undefined;
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        clearSelection();
+        return true;
+      });
+      return () => subscription.remove();
+    }, [selectionMode, clearSelection])
+  );
+
   // Opening another folder clears the selection
   useEffect(() => {
     clearSelection();
@@ -837,7 +853,8 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
     const detached = item.status === 'detached';
     return (
       <Pressable
-        style={({ pressed }) => [styles.driveCard, pressed && styles.pressed, detached && styles.driveDetached]}
+        hasTVPreferredFocus={isTV && item.id === drives[0]?.id}
+        style={({ pressed, focused }) => [styles.driveCard, pressed && styles.pressed, detached && styles.driveDetached, tvFocusWide(focused)]}
         onPress={() => openDrive(item)}
         testID={`drive-button-${item.id}`}
       >
@@ -919,6 +936,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       variant={layout === 'thumbnails' ? 'thumbnails' : 'icons'}
       width={tileWidth}
       thumbnailUrl={thumbnails[item.name]}
+      preferredFocus={item.name === firstEntry}
       paused={!focused} // a file open in the viewer gets the connection; the rest load on return
       onPress={pressItem}
       onLongPress={longPressItem}
@@ -933,6 +951,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         folder={item}
         onPress={() => pressItem(item)}
         onLongPress={() => longPressItem(item)}
+        preferredFocus={item.name === firstEntry}
         selectionMode={selectionMode}
         selected={selected.has(item.name)}
       />
@@ -940,6 +959,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
       <FileListItem
         file={item}
         onOpen={() => pressItem(item)}
+        preferredFocus={item.name === firstEntry}
         onLongPress={() => longPressItem(item)}
         onDownload={handleDownload}
         selectionMode={selectionMode}
@@ -982,7 +1002,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
               const parent = hit.path.split('/').slice(0, -1).join(' › ');
               return (
                 <Pressable
-                  style={({ pressed }) => [styles.searchHit, pressed && styles.pressed]}
+                  style={({ pressed, focused }) => [styles.searchHit, pressed && styles.pressed, tvFocus(focused)]}
                   onPress={() => openSearchHit(hit)}
                   testID={`search-hit-${hit.path}`}
                 >
@@ -1054,7 +1074,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           ListHeaderComponent={
             <View style={styles.drivesHeader}>
               <Text style={[styles.sectionTitle, styles.sectionTitleInline]}>Drives & shared folders</Text>
-              <Pressable onPress={openManageShares} style={styles.manageButton} testID="manage-shares-button" hitSlop={6}>
+              <Pressable onPress={openManageShares} style={({ focused }) => [styles.manageButton, tvFocus(focused)]} testID="manage-shares-button" hitSlop={6}>
                 <Ionicons name="settings-outline" size={15} color={colors.primary} />
                 <Text style={styles.manageText}>Manage</Text>
               </Pressable>
@@ -1247,6 +1267,8 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
             disabled={entries.length === 0}
             testID="arrange-button"
           />
+          {/* TV: no pull-to-refresh with a remote */}
+          {isTV && <ToolbarButton icon="refresh" label="Refresh" onPress={handleRefresh} disabled={refreshing} testID="refresh-button" />}
           <LayoutSwitcher value={layout} onChange={setLayout} />
         </View>
       )}
@@ -1272,7 +1294,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           <Pressable
             ref={scopeButton}
             onPress={openScopeMenu}
-            style={({ pressed }) => [styles.scopeButton, pressed && styles.pressed]}
+            style={({ pressed, focused }) => [styles.scopeButton, pressed && styles.pressed, tvFocus(focused)]}
             accessibilityLabel="Where to search"
             testID="search-scope-button"
           >
@@ -1293,7 +1315,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
             testID="search-input"
           />
           {query ? (
-            <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search" testID="search-clear">
+            <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search" testID="search-clear">
               <Ionicons name="close-circle" size={18} color={colors.textFaint} />
             </Pressable>
           ) : null}
@@ -1305,7 +1327,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
           <Text style={styles.filterBarText} numberOfLines={1}>
             Filtered: {filterSummary}
           </Text>
-          <Pressable onPress={() => setFilters(NO_FILTERS)} hitSlop={8} accessibilityLabel="Clear filters" testID="filter-bar-clear">
+          <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => setFilters(NO_FILTERS)} hitSlop={8} accessibilityLabel="Clear filters" testID="filter-bar-clear">
             <Ionicons name="close-circle" size={18} color={colors.textMuted} />
           </Pressable>
         </View>
@@ -1328,13 +1350,13 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         onClose={() => setArrangeOpen(false)}
       />
       <Modal visible={!!scopeMenu} transparent animationType={MODAL_ANIMATION} onRequestClose={() => setScopeMenu(null)}>
-        <Pressable style={styles.scopeBackdrop} onPress={() => setScopeMenu(null)}>
+        <Pressable focusable={!isTV} style={styles.scopeBackdrop} onPress={() => setScopeMenu(null)}>
           <View style={[styles.scopeMenu, scopeMenu ? { top: scopeMenu.y, left: scopeMenu.x } : null]} testID="search-scope-menu">
             <Text style={styles.scopeMenuTitle}>Search in</Text>
             {SEARCH_SCOPES.map((option) => (
               <Pressable
                 key={option.key}
-                style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                style={({ pressed, focused }) => [styles.menuItem, pressed && styles.menuItemPressed, tvFocus(focused)]}
                 onPress={() => {
                   setScope(option.key);
                   setScopeMenu(null);
@@ -1356,7 +1378,7 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
         onRequestClose={() => setUploadMenu(false)}
         onDismiss={() => uploadMenuDismissed.current()}
       >
-        <Pressable style={styles.menuOverlay} onPress={() => setUploadMenu(false)}>
+        <Pressable focusable={!isTV} style={styles.menuOverlay} onPress={() => setUploadMenu(false)}>
           <View style={styles.menu} testID="upload-menu">
             <Text style={styles.menuTitle} numberOfLines={1}>
               Upload to {segments[segments.length - 1] || drive?.name}
@@ -1365,14 +1387,14 @@ const FileBrowserScreen: React.FC<any> = ({ navigation, route }) => {
               [
                 { kind: 'files', icon: 'document-outline', label: 'Files', show: true },
                 { kind: 'folder', icon: 'folder-outline', label: 'Folder', show: canPickFolders },
-                { kind: 'media', icon: 'images-outline', label: 'Photos & videos', show: true },
+                { kind: 'media', icon: 'images-outline', label: 'Photos & videos', show: !isTV },
               ] as const
             )
               .filter((option) => option.show)
               .map((option) => (
                 <Pressable
                   key={option.kind}
-                  style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                  style={({ pressed, focused }) => [styles.menuItem, pressed && styles.menuItemPressed, tvFocus(focused)]}
                   onPress={() => chooseUploads(option.kind)}
                   testID={`upload-pick-${option.kind}`}
                 >
@@ -1478,7 +1500,7 @@ const ToolbarButton: React.FC<ToolbarButtonProps> = ({ icon, label, onPress, com
     accessibilityLabel={label}
     accessibilityRole="button"
     hitSlop={4}
-    style={({ pressed }) => [styles.toolbarButton, pressed && styles.toolbarButtonPressed, disabled && { opacity: 0.4 }]}
+    style={({ pressed, focused }) => [styles.toolbarButton, pressed && styles.toolbarButtonPressed, disabled && { opacity: 0.4 }, tvFocus(focused)]}
   >
     <Ionicons name={icon} size={18} color={colors.primary} />
     {!compact && <Text style={styles.toolbarButtonText}>{label}</Text>}

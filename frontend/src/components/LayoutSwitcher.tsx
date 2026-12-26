@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-na
 import { Ionicons } from '@expo/vector-icons';
 import { FileLayout } from '../state/preferences';
 import { colors, radius, spacing } from '../theme';
+import { tvFocus } from '../tv';
 
 const OPTIONS: { value: FileLayout; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { value: 'list', label: 'List', icon: 'list' },
@@ -32,7 +33,7 @@ export const LayoutSwitcher: React.FC<LayoutSwitcherProps> = ({ value, onChange 
             accessibilityRole="radio"
             accessibilityState={{ selected }}
             accessibilityLabel={`${option.label} layout`}
-            style={[styles.option, selected && styles.selected]}
+            style={({ focused }) => [styles.option, selected && styles.selected, tvFocus(focused)]}
           >
             <Ionicons name={option.icon} size={16} color={selected ? colors.primary : colors.textMuted} />
             {showLabels && <Text style={[styles.label, selected && styles.labelSelected]}>{option.label}</Text>}

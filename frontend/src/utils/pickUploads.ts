@@ -9,6 +9,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { PickedFile } from '../state/uploads';
+import { isTV } from '../tv';
 
 export type PickKind = 'files' | 'folder' | 'media';
 
@@ -74,7 +75,14 @@ export async function pickUploads(kind: PickKind, _onPreparing?: () => void): Pr
     return (await Promise.all(result.assets.map(mediaFiles))).flat();
   }
 
-  const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+  let result: DocumentPicker.DocumentPickerResult;
+  try {
+    result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+  } catch (error) {
+    // Many TVs have no app for choosing files
+    if (isTV) throw new Error('This TV has no app for choosing files. Upload from the PCS app on your phone or computer instead.');
+    throw error;
+  }
   if (result.canceled) return [];
   return Promise.all(
     result.assets.map(async (asset) => ({

@@ -60,6 +60,29 @@
       "env": {
         "PCS_ANDROID_ARCHS": "arm64-v8a"
       }
+    },
+    "development_tv": {
+      "extends": "development",
+      "env": {
+        "EXPO_TV": "1",
+        "PCS_ANDROID_ARCHS": "armeabi-v7a,arm64-v8a,x86_64",
+        "PCS_COMPRESS_NATIVE_LIBS": "1"
+      }
+    },
+    "preview_tv": {
+      "extends": "preview",
+      "env": {
+        "EXPO_TV": "1",
+        "PCS_ANDROID_ARCHS": "armeabi-v7a,arm64-v8a",
+        "PCS_COMPRESS_NATIVE_LIBS": "1"
+      }
+    },
+    "production_tv": {
+      "extends": "production",
+      "env": {
+        "EXPO_TV": "1",
+        "PCS_ANDROID_ARCHS": "armeabi-v7a,arm64-v8a"
+      }
     }
   },
   "submit": {

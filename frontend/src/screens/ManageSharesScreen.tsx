@@ -9,6 +9,7 @@ import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { FolderPickerModal } from '../components/FolderPickerModal';
 import { colors, MAX_CONTENT_WIDTH, radius, shadow, spacing } from '../theme';
+import { tvFocus } from '../tv';
 
 /**
  * Choose which drives and folders of a computer are shared.
@@ -189,7 +190,7 @@ const ManageSharesScreen: React.FC<any> = ({ navigation, route }) => {
           )}
           <Pressable
             onPress={() => navigation.navigate('AddDevice')}
-            style={({ pressed }) => [styles.row, offered.length > 0 && styles.rowDivider, pressed && styles.pressed]}
+            style={({ pressed, focused }) => [styles.row, offered.length > 0 && styles.rowDivider, pressed && styles.pressed, tvFocus(focused)]}
             testID="register-disk-link"
           >
             <View style={[styles.rowIcon, styles.rowIconShared]}>
@@ -202,7 +203,7 @@ const ManageSharesScreen: React.FC<any> = ({ navigation, route }) => {
           </Pressable>
           <Pressable
             onPress={() => setPickerOpen(true)}
-            style={({ pressed }) => [styles.row, styles.rowDivider, pressed && styles.pressed]}
+            style={({ pressed, focused }) => [styles.row, styles.rowDivider, pressed && styles.pressed, tvFocus(focused)]}
             testID="choose-folder-button"
           >
             <View style={[styles.rowIcon, styles.rowIconShared]}>

@@ -2,6 +2,7 @@ import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, spacing } from '../../theme';
+import { isTV, tvFocus } from '../../tv';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
@@ -15,6 +16,8 @@ interface ButtonProps {
   disabled?: boolean;
   style?: ViewStyle;
   testID?: string;
+  /** TV: the remote starts here when the screen opens. */
+  preferredFocus?: boolean;
 }
 
 const PALETTE: Record<Variant, { bg: string; pressed: string; fg: string; border: string }> = {
@@ -34,6 +37,7 @@ export const Button: React.FC<ButtonProps> = ({
   disabled = false,
   style,
   testID,
+  preferredFocus,
 }) => {
   const palette = PALETTE[variant];
   const inactive = disabled || loading;
@@ -43,12 +47,14 @@ export const Button: React.FC<ButtonProps> = ({
       onPress={onPress}
       disabled={inactive}
       testID={testID}
+      hasTVPreferredFocus={isTV && preferredFocus}
       accessibilityRole="button"
-      style={({ pressed }) => [
+      style={({ pressed, focused }) => [
         styles.base,
         { backgroundColor: pressed ? palette.pressed : palette.bg, borderColor: palette.border },
         inactive && styles.inactive,
         style,
+        tvFocus(focused),
       ]}
     >
       <View style={styles.content}>

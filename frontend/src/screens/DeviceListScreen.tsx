@@ -28,6 +28,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { Screen } from '../components/ui/Screen';
 import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
 import { confirmAction, notify } from '../utils/confirm';
+import { isTV, tvFocus } from '../tv';
 
 const DEVICE_POLL_MS = 15_000;
 
@@ -230,6 +231,10 @@ const DeviceListScreen: React.FC = () => {
             {devices.length} computer{devices.length !== 1 ? 's' : ''} · {onlineCount} online
           </Text>
         </View>
+        {/* TV: no pull-to-refresh with a remote */}
+        {isTV && (
+          <Button title="Refresh" icon="refresh" variant="secondary" loading={refreshing} onPress={handleRefresh} testID="devices-refresh-button" style={styles.addButton} />
+        )}
         <Button title="Add" icon="add" onPress={() => navigation.navigate('AddDevice')} testID="add-device-button" style={styles.addButton} />
       </View>
 
@@ -250,7 +255,7 @@ const DeviceListScreen: React.FC = () => {
             style={styles.bannerButton}
             testID="register-new-storage"
           />
-          <Pressable onPress={() => dismiss(newVolumes.map((v) => `${v.deviceId}:${v.key}`))} hitSlop={10} accessibilityLabel="Dismiss" testID="dismiss-new-storage">
+          <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => dismiss(newVolumes.map((v) => `${v.deviceId}:${v.key}`))} hitSlop={10} accessibilityLabel="Dismiss" testID="dismiss-new-storage">
             <Ionicons name="close" size={20} color={colors.textMuted} />
           </Pressable>
         </View>
@@ -273,7 +278,7 @@ const DeviceListScreen: React.FC = () => {
     <View>
       <View style={styles.storageHeader}>
         <Text style={[styles.sectionTitle, styles.sectionInline]}>Storage</Text>
-        <Pressable onPress={() => navigation.navigate('AddDevice')} hitSlop={6} testID="add-storage-button">
+        <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => navigation.navigate('AddDevice')} hitSlop={6} testID="add-storage-button">
           <Text style={styles.link}>Add disk</Text>
         </Pressable>
       </View>
@@ -288,7 +293,7 @@ const DeviceListScreen: React.FC = () => {
           </View>
         ))
       )}
-      <Text style={styles.hint}>Tap a computer or storage to browse its files.</Text>
+      <Text style={styles.hint}>{isTV ? 'Select' : 'Tap'} a computer or storage to browse its files.</Text>
       <ConnectionStatus />
     </View>
   );
@@ -315,15 +320,15 @@ const DeviceListScreen: React.FC = () => {
         ListHeaderComponent={header}
         ListFooterComponent={footer}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
-        renderItem={({ item }) => (
-          <DeviceCard device={item} onPress={() => handleDeviceTap(item)} onRemove={() => handleRemoveDevice(item)} />
+        renderItem={({ item, index }) => (
+          <DeviceCard device={item} preferredFocus={index === 0} onPress={() => handleDeviceTap(item)} onRemove={() => handleRemoveDevice(item)} />
         )}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} testID="devices-refresh-control" />}
       />
       {jump.buttons}
 
       <Modal visible={!!menuFor} transparent animationType={MODAL_ANIMATION} onRequestClose={() => setMenuFor(null)}>
-        <Pressable style={styles.menuOverlay} onPress={() => setMenuFor(null)}>
+        <Pressable focusable={!isTV} style={styles.menuOverlay} onPress={() => setMenuFor(null)}>
           <View style={styles.menu} testID="storage-menu">
             <Text style={styles.menuTitle} numberOfLines={1}>
               {menuFor?.name}
@@ -334,7 +339,7 @@ const DeviceListScreen: React.FC = () => {
                 .map((item) => (
                   <Pressable
                     key={item.label}
-                    style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                    style={({ pressed, focused }) => [styles.menuItem, pressed && styles.menuItemPressed, tvFocus(focused)]}
                     onPress={() => {
                       const target = menuFor;
                       setMenuFor(null);

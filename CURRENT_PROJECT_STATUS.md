@@ -1,6 +1,6 @@
 # PCS: Current Project Status
 
-**Date**: December 24, 2026
+**Date**: December 26, 2026
 **Supersedes**: the PHASE_*, SESSION_*, and "100% complete" reports in this folder. Those were written from mocked unit tests and don't match the code. This file is based on running the system.
 
 ---
@@ -8,6 +8,8 @@
 ## Where things stand
 
 **Next up:** phone backup sync (Google Photos-style, planned for later), running the Android/iOS apps on real devices, and deployment over HTTPS. See `docs/AI_AGENT_CONTEXT.md` §8.
+
+**Android TV / Google TV app (2026-12-26):** the whole app now also runs on TVs as a separate app ("PCS", `com.personalsolutions.pcs.tv`, with its own home-screen banner), with every feature kept. Everything works with the remote: a blue ring shows where you are, each screen starts on its first item, OK opens, holding OK starts selecting, Back leaves selection first, ← / → move between photos, and Refresh buttons replace pull-to-refresh. It fills the whole screen at 1080p and 4K, and on 4K TVs photos load in higher resolution (640 px thumbnails, 2560 px viewer) so they stay sharp. Build it with `npm run build:tv:apk` (see `docs/MOBILE_BUILDS.md`). Tested on a 4K Android TV emulator.
 
 **Faster viewing (2026-12-26):** converting iPhone photos no longer pauses videos and downloads on the computer, thumbnails are made in the background right after a folder is opened (so they're ready when shown, and they wait while you watch or open something), and thumbnails/previews can be turned off on a computer (PCS_THUMBNAILS / PCS_PREVIEWS / PCS_PREVIEW_PREGENERATE). Shift+click selects a range of files and Ctrl+click toggles one, like Windows.
 
@@ -120,9 +122,9 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 
 | Package | Result |
 |---|---|
-| backend | 190 pass. `file-access.spec` fails (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
-| client-service | 227 pass. 4 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
-| frontend | 145 pass |
+| backend | 212 pass. `file-access.spec` fails to compile (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
+| client-service | 250 pass. 5 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
+| frontend | 230 pass (incl. 15 TV tests) |
 | end-to-end | `npm run e2e:smoke` passes (18/18); real-browser UI check passes 28/28 (see `docs/AI_AGENT_CONTEXT.md` §6) |
 
 ## Legacy code no longer used (candidates for removal)

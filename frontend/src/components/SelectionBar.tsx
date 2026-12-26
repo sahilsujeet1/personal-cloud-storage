@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, spacing } from '../theme';
+import { tvFocus } from '../tv';
 
 export interface SelectionAction {
   key: string;
@@ -28,7 +29,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({ count, total, onClos
 
   return (
     <View style={styles.bar} testID="selection-bar">
-      <Pressable onPress={onClose} hitSlop={8} style={styles.close} testID="selection-close" accessibilityLabel="Clear selection">
+      <Pressable onPress={onClose} hitSlop={8} style={({ focused }) => [styles.close, tvFocus(focused)]} testID="selection-close" accessibilityLabel="Clear selection">
         <Ionicons name="close" size={20} color={colors.text} />
       </Pressable>
       <Text style={styles.count} testID="selection-count">
@@ -37,7 +38,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({ count, total, onClos
       <Pressable
         onPress={onSelectAll}
         disabled={allSelected}
-        style={[styles.selectAll, allSelected && styles.disabled]}
+        style={({ focused }) => [styles.selectAll, allSelected && styles.disabled, tvFocus(focused)]}
         testID="select-all"
         hitSlop={6}
       >
@@ -54,7 +55,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({ count, total, onClos
             accessibilityLabel={action.label}
             accessibilityRole="button"
             hitSlop={4}
-            style={({ pressed }) => [styles.action, pressed && styles.actionPressed, action.disabled && styles.disabled]}
+            style={({ pressed, focused }) => [styles.action, pressed && styles.actionPressed, action.disabled && styles.disabled, tvFocus(focused)]}
           >
             <Ionicons name={action.icon} size={19} color={action.danger ? colors.danger : colors.text} />
             {showLabels && (

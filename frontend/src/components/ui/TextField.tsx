@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, spacing } from '../../theme';
+import { tvFocus } from '../../tv';
 
 interface TextFieldProps extends TextInputProps {
   label?: string;
@@ -34,7 +35,7 @@ export const TextField: React.FC<TextFieldProps> = ({ label, icon, hint, secureT
           style={[styles.input, style]}
         />
         {secureTextEntry ? (
-          <Pressable
+          <Pressable style={({ focused }) => tvFocus(focused)}
             onPress={() => setRevealed(!revealed)}
             hitSlop={8}
             accessibilityLabel={revealed ? 'Hide password' : 'Show password'}

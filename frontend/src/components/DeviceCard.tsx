@@ -3,11 +3,14 @@ import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Device } from '../services/device.service';
 import { colors, radius, shadow, spacing } from '../theme';
+import { isTV, tvFocus, tvFocusWide } from '../tv';
 
 interface DeviceCardProps {
   device: Device;
   onPress: () => void;
   onRemove: () => void;
+  /** TV: the remote starts here when the screen opens (the first item). */
+  preferredFocus?: boolean;
 }
 
 const OS: Record<Device['type'], { label: string; icon: keyof typeof Ionicons.glyphMap }> = {
@@ -27,16 +30,17 @@ function formatLastSeen(lastSeenAt: string): string {
   return new Date(lastSeenAt).toLocaleDateString();
 }
 
-const DeviceCard: React.FC<DeviceCardProps> = ({ device, onPress, onRemove }) => {
+const DeviceCard: React.FC<DeviceCardProps> = ({ device, onPress, onRemove, preferredFocus }) => {
   const isOnline = device.status === 'online';
   const os = OS[device.type] || OS.WINDOWS;
 
   return (
     <Pressable
+      hasTVPreferredFocus={isTV && preferredFocus}
       onPress={onPress}
       onLongPress={onRemove}
       testID={`device-button-${device.id}`}
-      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+      style={({ pressed, focused }) => [styles.card, pressed && styles.pressed, tvFocusWide(focused)]}
     >
       <View style={[styles.osTile, isOnline ? styles.osTileOnline : styles.osTileOffline]}>
         <Ionicons name={os.icon} size={26} color={isOnline ? colors.primary : colors.textFaint} />
@@ -73,7 +77,7 @@ const DeviceCard: React.FC<DeviceCardProps> = ({ device, onPress, onRemove }) =>
         </Text>
       </View>
 
-      <Pressable onPress={onRemove} hitSlop={10} style={styles.menu} testID={`device-menu-${device.id}`} accessibilityLabel={`Remove ${device.name}`}>
+      <Pressable onPress={onRemove} hitSlop={10} style={({ focused }) => [styles.menu, tvFocus(focused)]} testID={`device-menu-${device.id}`} accessibilityLabel={`Remove ${device.name}`}>
         <Ionicons name="trash-outline" size={18} color={colors.textFaint} />
       </Pressable>
     </Pressable>

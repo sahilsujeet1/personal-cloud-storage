@@ -6,6 +6,7 @@ import { formatDate } from '../utils/format';
 import { FileIcon } from './ui/FileIcon';
 import { Checkbox } from './ui/Checkbox';
 import { colors, spacing } from '../theme';
+import { isTV, tvFocusRow } from '../tv';
 
 interface FolderItemProps {
   folder: Entry;
@@ -13,20 +14,24 @@ interface FolderItemProps {
   onLongPress?: (folderName: string) => void;
   selectionMode?: boolean;
   selected?: boolean;
+  /** TV: the remote starts here when the screen opens (the first item). */
+  preferredFocus?: boolean;
 }
 
 export const FolderItem: React.FC<FolderItemProps> = ({
   folder,
   onPress,
   onLongPress,
+  preferredFocus,
   selectionMode = false,
   selected = false,
 }) => (
   <Pressable
+    hasTVPreferredFocus={isTV && preferredFocus}
     testID={`folder-button-${folder.name}`}
     onPress={() => onPress(folder.name)}
     onLongPress={onLongPress ? () => onLongPress(folder.name) : undefined}
-    style={({ pressed }) => [styles.row, selected && styles.selected, pressed && styles.pressed]}
+    style={({ pressed, focused }) => [styles.row, selected && styles.selected, pressed && styles.pressed, tvFocusRow(focused)]}
   >
     {selectionMode && <Checkbox checked={selected} testID={`check-${folder.name}`} />}
     <FileIcon name={folder.name} isFolder />

@@ -5,6 +5,7 @@ import { fileService, Drive, joinPath } from '../services/file.service';
 import { errorMessage } from '../services/api';
 import { Button } from './ui/Button';
 import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
+import { tvFocus } from '../tv';
 
 export interface Destination {
   root: string;
@@ -80,7 +81,7 @@ export const DestinationPickerModal: React.FC<DestinationPickerModalProps> = ({
             <Text style={styles.title}>
               {verb} {itemCount} item{itemCount !== 1 ? 's' : ''} to…
             </Text>
-            <Pressable onPress={onCancel} hitSlop={8} accessibilityLabel="Close">
+            <Pressable style={({ focused }) => tvFocus(focused)} onPress={onCancel} hitSlop={8} accessibilityLabel="Close">
               <Ionicons name="close" size={22} color={colors.textMuted} />
             </Pressable>
           </View>
@@ -89,7 +90,7 @@ export const DestinationPickerModal: React.FC<DestinationPickerModalProps> = ({
             <Pressable
               onPress={goUp}
               disabled={!drive}
-              style={[styles.up, !drive && styles.disabled]}
+              style={({ focused }) => [styles.up, !drive && styles.disabled, tvFocus(focused)]}
               testID="destination-up"
               accessibilityLabel="Up one folder"
             >
@@ -112,7 +113,7 @@ export const DestinationPickerModal: React.FC<DestinationPickerModalProps> = ({
                 renderItem={({ item }) => (
                   <Pressable
                     onPress={() => open(item, [])}
-                    style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+                    style={({ pressed, focused }) => [styles.row, pressed && styles.rowPressed, tvFocus(focused)]}
                     testID={`destination-drive-${item.name}`}
                   >
                     <Ionicons name="server-outline" size={20} color={colors.primary} />
@@ -129,7 +130,7 @@ export const DestinationPickerModal: React.FC<DestinationPickerModalProps> = ({
                 renderItem={({ item }) => (
                   <Pressable
                     onPress={() => open(drive, [...segments, item])}
-                    style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+                    style={({ pressed, focused }) => [styles.row, pressed && styles.rowPressed, tvFocus(focused)]}
                     testID={`destination-folder-${item}`}
                   >
                     <Ionicons name="folder" size={20} color="#d97706" />

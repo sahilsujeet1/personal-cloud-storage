@@ -13,6 +13,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { Screen } from '../components/ui/Screen';
 import { useScrollJump } from '../components/ScrollJump';
 import { colors, radius, shadow, spacing } from '../theme';
+import { tvFocus } from '../tv';
 
 interface Row {
   name: string;
@@ -210,7 +211,7 @@ const SharedViewScreen: React.FC<any> = ({ navigation, route }) => {
                 </View>
               )}
               {folder && (
-                <Pressable onPress={goUp} style={styles.back} testID="shared-up">
+                <Pressable onPress={goUp} style={({ focused }) => [styles.back, tvFocus(focused)]} testID="shared-up">
                   <Ionicons name="arrow-back" size={16} color={colors.primary} />
                   <Text style={styles.backText} numberOfLines={1}>
                     {[folder.name, ...folder.segments].join(' › ')}

@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Platform, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Platform, Pressable, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fileService, PREVIEW_VIEWER, withPreview } from '../services/file.service';
+import { fileService, previewSize, withPreview } from '../services/file.service';
 import { sharingService } from '../services/sharing.service';
 import { errorCode, errorMessage } from '../services/api';
 import { fileKind, FileKind } from '../utils/fileKind';
@@ -16,6 +16,7 @@ import { PdfViewer } from '../components/viewers/PdfViewer';
 import { DocxViewer } from '../components/viewers/DocxViewer';
 import { FallbackViewer } from '../components/viewers/FallbackViewer';
 import { colors, radius, spacing } from '../theme';
+import { isTV, tvFocus, useTVRemote } from '../tv';
 
 interface ViewerFile {
   name: string;
@@ -56,6 +57,7 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
   const file = files[index];
   const path = folder ? `${folder}/${file.name}` : file.name;
   const kind = fileKind(file.name);
+  const viewerPreview = previewSize('viewer', useWindowDimensions().width); // 2560 px on 4K TVs and large screens
   // Browser tab: the file's name
   useEffect(() => {
     navigation.setOptions?.({ tabTitle: file.name } as any);
@@ -121,12 +123,12 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
         if (!neighbour || fileKind(neighbour.name) !== 'image') continue;
         const neighbourPath = folder ? `${folder}/${neighbour.name}` : neighbour.name;
         resolveUrl(neighbour, neighbourPath)
-          .then((neighbourUrl) => prefetchImage(withPreview(neighbourUrl, PREVIEW_VIEWER)))
+          .then((neighbourUrl) => prefetchImage(withPreview(neighbourUrl, viewerPreview)))
           .catch(() => {});
       }
     }, NEIGHBOUR_PRELOAD_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [index, files, folder, resolveUrl, kind]);
+  }, [index, files, folder, resolveUrl, kind, viewerPreview]);
 
   // Photos: a preview first (fast); the original once zoomed in. HEIC stays a preview
   // (only Safari can show the original).
@@ -136,7 +138,7 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
   useEffect(() => {
     if (zoom > 1.01 && !isHeic) setOriginalFor(path);
   }, [zoom, isHeic, path]);
-  const previewUrl = url && withPreview(url, PREVIEW_VIEWER);
+  const previewUrl = url && withPreview(url, viewerPreview);
   // A retry asks again (the computer may still be converting the photo)
   const imageUrl = url && (wantOriginal ? url : retry?.attempt ? `${previewUrl}&retry=${retry.attempt}` : previewUrl);
 
@@ -204,6 +206,15 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
     return () => window.removeEventListener('keydown', onKey);
   }, [goPrev, goNext, navigation, canZoom, zoomIn, zoomOut, zoomReset]);
 
+  // TV remote: on a photo, ← / → change file (the photo area has focus; videos and
+  // documents keep focus in their own controls and use the on-screen arrows)
+  const remoteOnStage = isTV && kind === 'image';
+  const [stageFocused, setStageFocused] = useState(false);
+  useTVRemote((key) => {
+    if (key === 'rewind' || (stageFocused && key === 'left')) goPrev();
+    else if (key === 'fastForward' || (stageFocused && key === 'right')) goNext();
+  });
+
   // Horizontal swipe to change file (not while zoomed in, and not on scrolling content)
   const swipeEnabled = files.length > 1 && zoom <= 1 && (!NO_SWIPE.includes(kind) || !!previewError);
   const swipe = Gesture.Pan()
@@ -231,7 +242,7 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
         <View style={styles.centered}>
           <Ionicons name="cloud-offline-outline" size={48} color="rgba(255,255,255,0.6)" />
           <Text style={styles.errorText}>{loadError}</Text>
-          <Pressable style={styles.retryButton} onPress={load} testID="viewer-retry-button">
+          <Pressable style={({ focused }) => [styles.retryButton, tvFocus(focused)]} onPress={load} testID="viewer-retry-button">
             <Ionicons name="refresh" size={16} color="#fff" />
             <Text style={styles.retryText}>Retry</Text>
           </Pressable>
@@ -320,7 +331,7 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
         {canZoom && (
           <View style={styles.zoomGroup}>
             <IconButton icon="remove" label="Zoom out" onPress={zoomOut} disabled={zoom <= minZoom + 0.001} testID="zoom-out-button" />
-            <Pressable onPress={zoomReset} hitSlop={6} testID="zoom-reset-button" accessibilityLabel="Reset zoom">
+            <Pressable style={({ focused }) => tvFocus(focused)} onPress={zoomReset} hitSlop={6} testID="zoom-reset-button" accessibilityLabel="Reset zoom">
               <Text style={styles.zoomText}>{Math.round(zoom * 100)}%</Text>
             </Pressable>
             <IconButton icon="add" label="Zoom in" onPress={zoomIn} disabled={zoom >= maxZoom - 0.001} testID="zoom-in-button" />
@@ -340,24 +351,37 @@ const FileViewerScreen: React.FC<any> = ({ navigation, route }) => {
 
       <GestureDetector gesture={swipe}>
         <Animated.View style={[styles.stage, { transform: [{ translateX: swipeX }] }]} collapsable={false}>
-          {renderViewer()}
+          {remoteOnStage ? (
+            <Pressable
+              hasTVPreferredFocus
+              onFocus={() => setStageFocused(true)}
+              onBlur={() => setStageFocused(false)}
+              style={styles.stage}
+              testID="viewer-stage"
+              accessibilityLabel={`${file.name}. Left and right change the file`}
+            >
+              {renderViewer()}
+            </Pressable>
+          ) : (
+            renderViewer()
+          )}
         </Animated.View>
       </GestureDetector>
 
-      {hasPrev && (
+      {hasPrev && !remoteOnStage && (
         <Pressable
           onPress={goPrev}
-          style={({ pressed }) => [styles.navButton, styles.navLeft, pressed && styles.navPressed]}
+          style={({ pressed, focused }) => [styles.navButton, styles.navLeft, pressed && styles.navPressed, tvFocus(focused)]}
           testID="viewer-prev-button"
           accessibilityLabel="Previous file"
         >
           <Ionicons name="chevron-back" size={28} color="#fff" />
         </Pressable>
       )}
-      {hasNext && (
+      {hasNext && !remoteOnStage && (
         <Pressable
           onPress={goNext}
-          style={({ pressed }) => [styles.navButton, styles.navRight, pressed && styles.navPressed]}
+          style={({ pressed, focused }) => [styles.navButton, styles.navRight, pressed && styles.navPressed, tvFocus(focused)]}
           testID="viewer-next-button"
           accessibilityLabel="Next file"
         >
@@ -386,7 +410,7 @@ const IconButton: React.FC<IconButtonProps> = ({ icon, label, onPress, disabled,
     accessibilityLabel={label}
     accessibilityRole="button"
     hitSlop={6}
-    style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed, disabled && styles.disabled]}
+    style={({ pressed, focused }) => [styles.iconButton, pressed && styles.iconButtonPressed, disabled && styles.disabled, tvFocus(focused)]}
   >
     <Ionicons name={icon} size={22} color="#fff" />
   </Pressable>
