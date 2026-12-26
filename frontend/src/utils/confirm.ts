@@ -6,10 +6,15 @@ export function confirmAction(title: string, message: string, actionLabel: strin
     if (window.confirm(`${title}\n\n${message}`)) onConfirm();
     return;
   }
-  Alert.alert(title, message, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: actionLabel, style: 'destructive', onPress: onConfirm },
-  ]);
+  Alert.alert(
+    title,
+    message,
+    [
+      { text: 'Cancel', style: 'cancel' },
+      { text: actionLabel, style: 'destructive', onPress: onConfirm },
+    ],
+    { cancelable: true } // Android back button / TV remote Back closes it (= Cancel)
+  );
 }
 
 /** Cross-platform notice. */

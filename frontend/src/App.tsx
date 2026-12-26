@@ -20,6 +20,7 @@ import { UploadPanel } from './components/UploadPanel';
 import { HeaderActions } from './components/HeaderActions';
 import { takePendingShare } from './state/pendingShare';
 import { colors } from './theme';
+import { isTV } from './tv';
 
 /**
  * Web: keep the app exactly the window's height. Expo's page template lets the
@@ -110,8 +111,23 @@ const SafeStack: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     }),
     [insets.bottom, insets.left, insets.right]
   );
-  return <Stack.Navigator screenOptions={options}>{children}</Stack.Navigator>;
+  return (
+    <Stack.Navigator screenOptions={options} screenLayout={isTV ? TVScreenLayout : undefined}>
+      {children}
+    </Stack.Navigator>
+  );
 };
+
+/**
+ * TV: ← / → stay inside the screen's content. Otherwise the remote's focus search can
+ * jump from the end of a row to a header button (e.g. Sign out) and OK would press it.
+ * ↑ still reaches the header.
+ */
+const TVScreenLayout = ({ children }: { children: React.ReactNode }) => (
+  <View style={styles.root} trapFocusLeft trapFocusRight testID="tv-screen-trap">
+    {children}
+  </View>
+);
 
 const styles = StyleSheet.create({
   root: {
