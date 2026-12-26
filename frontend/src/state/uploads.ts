@@ -12,12 +12,13 @@
  * which chunks are missing and sends only those; cancel throws the upload away.
  * After a reload, interrupted uploads can be resumed by choosing the same file.
  *
- * Chunks are Blob slices on web, base64 text read with expo-file-system on phones.
+ * Chunks are Blob slices on web and binary reads with expo-file-system on phones.
  */
 
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
+import { File, FileHandle } from 'expo-file-system';
 import { errorCode, errorMessage } from '../services/api';
 import { ChunkBody, uploadService, UploadSummary } from '../services/upload.service';
 
@@ -189,6 +190,22 @@ async function readChunk(source: UploadSource, start: number, end: number): Prom
       if (attempt >= 2) throw new FileUnreadableError();
       await sleep(500 * (attempt + 1));
     }
+  }
+  // Phones: the bytes as they are. React Native sends an ArrayBuffer body as binary on the
+  // wire (base64 text would be a third larger: 1 GiB → 1.33 GiB over mobile data)
+  let handle: FileHandle | null = null;
+  try {
+    handle = new File(source.uri).open();
+    handle.offset = start;
+    const bytes = await handle.readBytes(end - start);
+    if (bytes.byteLength === end - start) {
+      const exact = bytes.byteOffset === 0 && bytes.buffer.byteLength === bytes.byteLength;
+      return { kind: 'binary', data: exact ? bytes.buffer : bytes.slice().buffer };
+    }
+  } catch {
+    // A file the new file API can't open (e.g. some content:// URIs): read it as base64 below
+  } finally {
+    handle?.close();
   }
   const data = await FileSystem.readAsStringAsync(source.uri, {
     encoding: FileSystem.EncodingType.Base64,

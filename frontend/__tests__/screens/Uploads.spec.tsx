@@ -6,6 +6,10 @@
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
+import { File } from 'expo-file-system';
+
+/** What the mocked file handles read (jest.setup.js). */
+const mockReads = (): { uri: string; offset: number; length: number }[] => jest.requireMock('expo-file-system').FileHandle.reads;
 import { uploadService, UploadSession, UploadSummary } from '../../src/services/upload.service';
 import { fileService } from '../../src/services/file.service';
 import { resetUploadsForTests, uploadManager, UploadItem, uploadTiming } from '../../src/state/uploads';
@@ -46,7 +50,8 @@ beforeEach(() => {
 });
 
 describe('upload manager', () => {
-  it('sends every chunk (as base64 on phones) and completes', async () => {
+  it('sends every chunk (binary on phones) and completes', async () => {
+    mockReads().length = 0;
     jest.spyOn(uploadService, 'start').mockResolvedValue(session());
     const send = jest.spyOn(uploadService, 'sendChunk').mockResolvedValue({ receivedBytes: 0 });
     const complete = jest.spyOn(uploadService, 'complete').mockResolvedValue(summary({ status: 'completed', finalName: 'a.bin' }));
@@ -58,11 +63,29 @@ describe('upload manager', () => {
 
     expect(uploadService.start).toHaveBeenCalledWith('d1', 'r1', 'Photos', 'a.bin', 10, false);
     expect(send.mock.calls.map((c) => c[2]).sort()).toEqual([0, 1, 2]); // 10 bytes in 4-byte chunks
-    expect(send.mock.calls[0][3]).toMatchObject({ kind: 'base64' });
-    expect(FileSystem.readAsStringAsync).toHaveBeenCalledWith('file:///a.bin', expect.objectContaining({ position: 8, length: 2 }));
+    // The bytes themselves (not base64 text, a third larger), read at each chunk's position
+    const last = send.mock.calls.find((c) => c[2] === 2)![3] as any;
+    expect(last.kind).toBe('binary');
+    expect(new Uint8Array(last.data)).toEqual(new Uint8Array([7, 7]));
+    expect(mockReads()).toContainEqual({ uri: 'file:///a.bin', offset: 8, length: 2 });
+    expect(FileSystem.readAsStringAsync).not.toHaveBeenCalled();
     expect(complete).toHaveBeenCalledWith('d1', 'up-1');
     expect(only().sent).toBe(10);
     expect(done).toHaveBeenCalledWith(expect.objectContaining({ path: 'Photos', name: 'a.bin' }));
+  });
+
+  it('falls back to base64 for a file the new file API cannot open', async () => {
+    jest.spyOn(File.prototype, 'open').mockImplementation(() => {
+      throw new Error('unsupported URI');
+    });
+    jest.spyOn(uploadService, 'start').mockResolvedValue(session());
+    const send = jest.spyOn(uploadService, 'sendChunk').mockResolvedValue({ receivedBytes: 0 });
+    jest.spyOn(uploadService, 'complete').mockResolvedValue(summary({ status: 'completed', finalName: 'a.bin' }));
+
+    uploadManager.add([file()], dest);
+    await waitFor(() => expect(only().status).toBe('completed'));
+    expect(send.mock.calls[0][3]).toMatchObject({ kind: 'base64' });
+    expect(FileSystem.readAsStringAsync).toHaveBeenCalledWith('file:///a.bin', expect.objectContaining({ position: 8, length: 2 }));
   });
 
   it('resumes by sending only the chunks the computer is missing', async () => {

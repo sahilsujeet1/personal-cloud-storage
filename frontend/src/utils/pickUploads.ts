@@ -5,6 +5,7 @@
  * Live Photos with their motion video.
  */
 
+import { Platform } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
@@ -18,8 +19,13 @@ export const isIOSBrowser = false;
 
 async function sizeOf(uri: string, known?: number | null): Promise<number> {
   if (typeof known === 'number' && known >= 0) return known;
-  const info = await FileSystem.getInfoAsync(uri, { size: true } as any);
-  return info.exists && typeof (info as any).size === 'number' ? (info as any).size : 0;
+  try {
+    const info = await FileSystem.getInfoAsync(uri, { size: true } as any);
+    if (info.exists && typeof (info as any).size === 'number') return (info as any).size;
+  } catch {
+    // content:// addresses: the picker reports the size (asked above)
+  }
+  return 0;
 }
 
 const extensionOf = (name: string) => (/\.[^./]+$/.exec(name)?.[0] ?? '');
@@ -77,7 +83,13 @@ export async function pickUploads(kind: PickKind, _onPreparing?: () => void): Pr
 
   let result: DocumentPicker.DocumentPickerResult;
   try {
-    result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+    result = await DocumentPicker.getDocumentAsync({
+      multiple: true,
+      // Android: read the chosen file where it is (a content:// address). Copying it into the
+      // app's cache first took ~40 s for a 1 GB file (black screen) and needed the space twice.
+      // iOS keeps the copy: it is an instant clone there and the original needs special access.
+      copyToCacheDirectory: Platform.OS !== 'android',
+    });
   } catch (error) {
     // Many TVs have no app for choosing files
     if (isTV) throw new Error('This TV has no app for choosing files. Upload from the PCS app on your phone or computer instead.');
