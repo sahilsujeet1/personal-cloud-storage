@@ -70,3 +70,28 @@ it('explains when photo access is refused', async () => {
   (ImagePicker.requestMediaLibraryPermissionsAsync as jest.Mock).mockResolvedValue({ granted: false });
   await expect(pickUploads('media')).rejects.toThrow('Allow access to your photos');
 });
+
+describe('files', () => {
+  const DocumentPicker = jest.requireMock('expo-document-picker');
+  const { Platform } = jest.requireActual('react-native');
+  const os = Platform.OS;
+  afterEach(() => Object.defineProperty(Platform, 'OS', { value: os, configurable: true }));
+
+  it('reads big files where they are on Android (no copy into the cache first)', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+    DocumentPicker.getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: 'content://com.android.providers.downloads.documents/document/42', name: 'video.mp4', size: 1073741824 }],
+    });
+    const files = await pickUploads('files');
+    expect(DocumentPicker.getDocumentAsync).toHaveBeenCalledWith(expect.objectContaining({ copyToCacheDirectory: false }));
+    expect(files).toEqual([{ name: 'video.mp4', size: 1073741824, source: { kind: 'uri', uri: 'content://com.android.providers.downloads.documents/document/42' } }]);
+  });
+
+  it('keeps the copy on iOS (an instant clone there)', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    DocumentPicker.getDocumentAsync.mockResolvedValue({ canceled: true, assets: null });
+    await pickUploads('files');
+    expect(DocumentPicker.getDocumentAsync).toHaveBeenLastCalledWith(expect.objectContaining({ copyToCacheDirectory: true }));
+  });
+});

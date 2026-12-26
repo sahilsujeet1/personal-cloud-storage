@@ -49,6 +49,32 @@ jest.mock('expo-file-system/legacy', () => ({
   getInfoAsync: jest.fn(() => Promise.resolve({ exists: true, size: 0 })),
 }));
 
+// The new file API: File(uri).open() → a handle that reads bytes at its offset (filled with 7s)
+jest.mock('expo-file-system', () => {
+  class FileHandle {
+    constructor(uri) {
+      this.uri = uri;
+      this.offset = 0;
+    }
+    async readBytes(length) {
+      FileHandle.reads.push({ uri: this.uri, offset: this.offset, length });
+      this.offset += length;
+      return new Uint8Array(length).fill(7);
+    }
+    close() {}
+  }
+  FileHandle.reads = [];
+  class File {
+    constructor(uri) {
+      this.uri = uri;
+    }
+    open() {
+      return new FileHandle(this.uri);
+    }
+  }
+  return { File, FileHandle };
+});
+
 jest.mock('expo-image-picker', () => ({
   MediaTypeOptions: { All: 'All', Images: 'Images', Videos: 'Videos' },
   UIImagePickerPreferredAssetRepresentationMode: { Automatic: 'automatic', Compatible: 'compatible', Current: 'current' },
