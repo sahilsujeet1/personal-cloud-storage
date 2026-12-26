@@ -9,7 +9,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { FsHandler } from '../src/relay/fs-handler';
 import { ShareResolver, shareId } from '../src/relay/shares';
-import { MIN_CHUNK_BYTES, UPLOAD_PREFIX, Uploads } from '../src/relay/uploads';
+import { BIG_CHUNKS_CAPABILITY, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, UPLOAD_PREFIX, Uploads } from '../src/relay/uploads';
+import { SUPPORTED_OPERATIONS } from '../src/relay/relay-agent';
 
 const CHUNK = MIN_CHUNK_BYTES; // 64 KiB
 
@@ -127,5 +128,25 @@ describe('Uploads', () => {
     expect(fs.readdirSync(path.join(dir, 'Photos')).some((n) => n.startsWith(UPLOAD_PREFIX))).toBe(true);
     const listing = await new FsHandler(shares).list(root, 'Photos');
     expect(listing.entries).toEqual([]);
+  });
+});
+
+describe('Uploads: chunk sizes', () => {
+  let dir: string;
+  let uploads: Uploads;
+  let root: string;
+  beforeEach(() => {
+    dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pcs-up-')));
+    uploads = new Uploads(new ShareResolver({ sharePaths: [dir] }));
+    root = shareId(dir);
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const start = (chunkSize: number) => uploads.start({ uploadId: randomUUID(), root, path: '', name: `f${chunkSize}.bin`, size: 1024 ** 3, chunkSize });
+
+  it('takes chunks up to 16 MiB (big files) and tells the server so', async () => {
+    await expect(start(16 * 1024 * 1024)).resolves.toEqual({ received: [], receivedBytes: 0 });
+    await expect(start(16 * 1024 * 1024 + 1)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(MAX_CHUNK_BYTES).toBe(16 * 1024 * 1024);
+    expect(SUPPORTED_OPERATIONS).toContain(BIG_CHUNKS_CAPABILITY);
   });
 });

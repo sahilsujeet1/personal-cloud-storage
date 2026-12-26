@@ -1,8 +1,9 @@
 /**
  * Upload manager — app-wide, survives navigation.
  *
- * Each file is sent in chunks (size chosen by the server), several chunks at a
- * time and a couple of files at a time. An upload runs to the end by itself:
+ * Each file is sent in chunks (size chosen by the server from the file size: bigger
+ * chunks for bigger files), about 24 MiB of chunks in flight per file, and 2 files at
+ * a time (4 when they are small, e.g. photos). An upload runs to the end by itself:
  * network drops are retried, and a chunk that stops making progress (a request
  * that hangs without failing — phones locking the screen, flaky Wi-Fi) is
  * cancelled and sent again. It stops only on a real error (e.g. storage locked,
@@ -68,8 +69,16 @@ interface Entry {
   samples: { t: number; bytes: number }[];
 }
 
+// Files at a time: 2, or up to 4 while every running/next file is small (photos): their
+// start/complete round trips then overlap instead of leaving the connection idle
 const MAX_FILES = 2;
-const PARALLEL_CHUNKS = 3;
+const MAX_SMALL_FILES = 4;
+export const SMALL_FILE_BYTES = 8 * 1024 * 1024;
+// Chunks in flight per file: about 24 MiB, so the link stays busy while each chunk is
+// acknowledged (4 MiB chunks → 6, 8 MiB → 3, 16 MiB → 2). The server picks the chunk size
+// from the file size (bigger chunks for bigger files: fewer requests).
+const IN_FLIGHT_BYTES = 24 * 1024 * 1024;
+export const parallelChunks = (chunkSize: number) => Math.max(2, Math.min(6, Math.round(IN_FLIGHT_BYTES / chunkSize)));
 const NOT_RETRYABLE = new Set([400, 401, 403, 404, 409, 413]);
 
 /** Timings (adjustable for tests). */
@@ -121,6 +130,7 @@ const entries = new Map<string, Entry>();
 const listeners = new Set<(items: UploadItem[]) => void>();
 const completedListeners = new Set<(item: UploadItem) => void>();
 let notifyTimer: ReturnType<typeof setTimeout> | undefined;
+const PROGRESS_UPDATE_MS = Platform.OS === 'web' ? 100 : 300;
 
 const snapshot = () => [...entries.values()].map((e) => ({ ...e.item }));
 
@@ -132,13 +142,14 @@ function notify(immediate = false): void {
     listeners.forEach((l) => l(items));
     return;
   }
-  // Progress updates are frequent: coalesce to ~10 per second
+  // Progress updates are frequent: coalesce them. Phones: ~3 per second — each update copies every
+  // item and re-renders the panel on the JS thread, which also has to prepare the next chunks
   if (notifyTimer) return;
   notifyTimer = setTimeout(() => {
     notifyTimer = undefined;
     const items = snapshot();
     listeners.forEach((l) => l(items));
-  }, 100);
+  }, PROGRESS_UPDATE_MS);
 }
 
 function setStatus(entry: Entry, status: UploadStatus, extra: Partial<UploadItem> = {}): void {
@@ -309,7 +320,7 @@ async function run(entry: Entry): Promise<void> {
         }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(PARALLEL_CHUNKS, Math.max(1, entry.missing.length)) }, worker));
+    await Promise.all(Array.from({ length: Math.min(parallelChunks(entry.chunkSize), Math.max(1, entry.missing.length)) }, worker));
     if (item.status !== 'uploading') return;
 
     setStatus(entry, 'completing');
@@ -335,16 +346,18 @@ async function run(entry: Entry): Promise<void> {
   }
 }
 
-/** Starts queued uploads while fewer than MAX_FILES are running. */
+/** Starts queued uploads: up to MAX_FILES at a time, MAX_SMALL_FILES while they are all small. */
 function pump(): void {
-  const running = [...entries.values()].filter((e) => e.item.status === 'uploading' || e.item.status === 'completing').length;
-  let free = MAX_FILES - running;
+  const running = [...entries.values()].filter((e) => e.item.status === 'uploading' || e.item.status === 'completing');
+  let allSmall = running.every((e) => e.item.size <= SMALL_FILE_BYTES);
+  let count = running.length;
   for (const entry of entries.values()) {
-    if (free <= 0) break;
-    if (entry.item.status === 'queued') {
-      free--;
-      void run(entry);
-    }
+    if (entry.item.status !== 'queued') continue;
+    const small = entry.item.size <= SMALL_FILE_BYTES;
+    if (count >= (allSmall && small ? MAX_SMALL_FILES : MAX_FILES)) break; // keep the queue order
+    allSmall = allSmall && small;
+    count++;
+    void run(entry);
   }
 }
 

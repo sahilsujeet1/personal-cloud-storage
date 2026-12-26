@@ -12,7 +12,7 @@ import { File } from 'expo-file-system';
 const mockReads = (): { uri: string; offset: number; length: number }[] => jest.requireMock('expo-file-system').FileHandle.reads;
 import { uploadService, UploadSession, UploadSummary } from '../../src/services/upload.service';
 import { fileService } from '../../src/services/file.service';
-import { resetUploadsForTests, uploadManager, UploadItem, uploadTiming } from '../../src/state/uploads';
+import { parallelChunks, resetUploadsForTests, uploadManager, UploadItem, uploadTiming } from '../../src/state/uploads';
 import { resetPreferencesForTests } from '../../src/state/preferences';
 import { UploadPanel } from '../../src/components/UploadPanel';
 import UploadsScreen from '../../src/screens/UploadsScreen';
@@ -246,9 +246,9 @@ describe('upload manager', () => {
     expect(cancel).toHaveBeenCalledWith('up-1');
   });
 
-  it('runs two files at a time and queues the rest', async () => {
+  it('runs two big files at a time and queues the rest', async () => {
     jest.spyOn(uploadService, 'start').mockImplementation(() => new Promise(() => {}));
-    uploadManager.add([file('1'), file('2'), file('3')], dest);
+    uploadManager.add([file('1', 100 * 1024 * 1024), file('2', 100 * 1024 * 1024), file('3', 100 * 1024 * 1024)], dest);
     await waitFor(() => expect(uploadService.start).toHaveBeenCalledTimes(2));
     expect(uploadManager.list().map((i) => i.status)).toEqual(['uploading', 'uploading', 'queued']);
   });
@@ -453,5 +453,34 @@ describe('File browser: Upload', () => {
     fireEvent.press(screen.getByTestId('upload-button'));
     fireEvent.press(screen.getByTestId('upload-pick-files'));
     await waitFor(() => expect((fileService.list as jest.Mock).mock.calls.length).toBeGreaterThan(listCalls), { timeout: 4000 });
+  });
+});
+
+describe('upload speed settings', () => {
+  const MiB = 1024 * 1024;
+
+  it('keeps about 24 MiB of chunks in flight per file (more chunks when they are small)', () => {
+    expect([4, 8, 16].map((m) => parallelChunks(m * MiB))).toEqual([6, 3, 2]);
+  });
+
+  it('sends up to 4 small files at once (photos), 2 big ones', async () => {
+    const started: string[] = [];
+    const pending: (() => void)[] = [];
+    jest.spyOn(uploadService, 'start').mockImplementation(async (_d, _r, _p, name: string) => {
+      started.push(name);
+      await new Promise<void>((resolve) => pending.push(resolve));
+      return session();
+    });
+    uploadManager.add(['a', 'b', 'c', 'd', 'e'].map((n) => file(`${n}.jpg`, 3 * MiB)), dest);
+    await waitFor(() => expect(started).toHaveLength(4));
+    expect(started).toEqual(['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg']);
+
+    resetUploadsForTests();
+    started.length = 0;
+    uploadManager.add(['x', 'y', 'z'].map((n) => file(`${n}.mp4`, 200 * MiB)), dest);
+    await waitFor(() => expect(started).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(started).toEqual(['x.mp4', 'y.mp4']);
+    pending.forEach((resolve) => resolve());
   });
 });
