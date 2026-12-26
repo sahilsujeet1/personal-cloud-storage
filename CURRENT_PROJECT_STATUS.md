@@ -1,7 +1,7 @@
 # PCS: Current Project Status
 
 **Date**: December 26, 2026
-**Supersedes**: the PHASE_*, SESSION_*, and "100% complete" reports in this folder. Those were written from mocked unit tests and don't match the code. This file is based on running the system.
+This file is based on running the system. The old PHASE_*/SESSION_* reports (written from mocked tests) were deleted on 2026-12-26.
 
 ---
 
@@ -122,18 +122,14 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 
 | Package | Result |
 |---|---|
-| backend | 212 pass. `file-access.spec` fails to compile (legacy, see below). `sync.spec` has one debounce-timing test that is flaky under parallel load |
-| client-service | 250 pass. 5 fail in `tunnel-client.spec` (legacy Sish client, superseded) |
+| backend | 164 pass |
+| client-service | 126 pass |
 | frontend | 230 pass (incl. 15 TV tests) |
 | end-to-end | `npm run e2e:smoke` passes (18/18); real-browser UI check passes 28/28 (see `docs/AI_AGENT_CONTEXT.md` §6) |
 
-## Legacy code no longer used (candidates for removal)
+## Legacy code
 
-- `backend/src/modules/storage/*`: DB-indexed file access. Superseded by live browsing through the relay and not mounted in `AppModule`. Its test fails because `file-access.service.ts` has an uncommitted edit from before this session.
-- `backend/src/modules/sync/*` and `client-service/src/services/{file-system-monitor,event-queue}.ts`: change-sync pipeline with no consumer.
-- `client-service/src/services/tunnel-client.ts`: Sish tunnel client, replaced by `relay/relay-agent.ts`.
-- `client-service/src/services/device-discovery.service.ts`: never compiled; excluded from the build and replaced by `relay/shares.ts`.
-- `frontend/src/services/websocket.service.ts`: socket.io client with no server.
+Removed on 2026-12-26 together with its tests: the DB-indexed storage and sync modules (backend), the Sish tunnel client, file monitor, event queue and device discovery (agent), and the socket.io client (app). The live relay replaced all of them.
 
 ## Remaining work (priority order)
 
@@ -144,7 +140,6 @@ Protocol definition: `backend/src/modules/relay/relay.protocol.ts` (mirrored in 
 5. **Scale-out**: pairings and relay connections live in one process's memory. Multiple backend instances need Redis plus sticky routing by device.
 6. **Session revocation**: logout is client-side only. Add a token denylist or session table.
 7. **Recycle bin** for deletes; clean-up of abandoned upload parts on the agent.
-8. Remove the legacy code listed above once you're happy with the new path.
 
 ## Running it locally
 

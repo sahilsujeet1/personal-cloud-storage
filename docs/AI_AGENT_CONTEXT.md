@@ -1,7 +1,7 @@
 # PCS: Context for AI Agents
 
-**Last verified:** 2026-12-25 against running code (after the Expo SDK 58 upgrade): `npm run e2e:smoke` 18/18, real-browser UI check 29/29 (see §6), and all unit suites. Also used manually on the developer's Windows 11 machine.
-**Read this first.** It overrides older docs in the repo root (`PHASE_*`, `SESSION_*`, `*_COMPLETE*`, `SECURITY_AUDIT_REPORT.md`, `PERFORMANCE_OPTIMIZATION_REPORT.md`, `DEPLOYMENT_GUIDE.md`, `HEALTH_CHECK.md`, `RUNNING_LOCALLY.md`, `START_HERE.txt`, …), the body of `.claude/CLAUDE.md`, and `.claude/SPECS.md` where they disagree. Those older files were written from mocked tests and claimed "100% complete / production ready", which was false.
+**Last verified:** 2026-12-26 against running code: `npm run e2e:smoke` 18/18 and all unit suites (backend 164, agent 126, app 230); the Android TV app on a 4K TV emulator. Also used manually on the developer's Windows 11 machine.
+**Read this first.** This file, `CURRENT_PROJECT_STATUS.md` and `docs/*.md` are the current documentation. The old phase/session reports (written from mocked tests, claiming "100% complete") were deleted on 2026-12-26 (chore/remove-legacy-docs-tests).
 
 ---
 
@@ -55,7 +55,7 @@ Done: relay, auth, pairing, browsing/streaming, viewer (zoom, prev/next), layout
 | R11 | Native (iOS/Android) file saving | ✅ implemented (download + share sheet); not yet run on a phone |
 | R12 | New folder, rename, delete, copy, move, properties (multi-select) | ✅ delete is permanent (no recycle bin); `PCS_READ_ONLY=true` disables changes |
 | R13 | Share links: invited emails (sign-in) or anyone with the link; download on/off; expiry; revoke; "shared with me"; email invites via SMTP | ✅ |
-| R14 | Real-time change sync | ❌ legacy code exists, unused |
+| R14 | Real-time change sync | ❌ not built (the old unused sync code was removed) |
 | R15 | Scale to many backend instances | ❌ single instance (in-memory state) |
 | R16 | Viewer previous/next (buttons, swipe, keys) and zoom (pinch, double-tap, wheel, buttons) | ✅ |
 | R17 | Clean, consistent UI on web/Android/iOS | ✅ design system |
@@ -215,7 +215,7 @@ npm workspaces `backend`, `client-service`, `frontend`; dependencies hoisted to 
 
 ### backend/ (NestJS 10, TypeScript, pg)
 - `src/main.ts`: dotenv, JWT secret check, **applies pending migrations on startup** (`scripts/migrate.js`; opt out `AUTO_MIGRATE=false`), prefix `api`, CORS from `CORS_ORIGIN`.
-- `src/app.module.ts`: DatabaseModule, AuthModule, RelayModule, DeviceModule, SharingModule, UploadsModule (`src/modules/uploads/`: `uploads.service.ts`, `uploads.controller.ts`). **StorageModule (legacy) is not mounted.**
+- `src/app.module.ts`: DatabaseModule, AuthModule, RelayModule, DeviceModule, SharingModule, UploadsModule (`src/modules/uploads/`: `uploads.service.ts`, `uploads.controller.ts`).
 - `src/database/database.service.ts`: `query()` rows, `queryOne()` row|null.
 - `src/modules/auth/`: `auth.service.ts`, `auth.controller.ts`, `jwt-auth.guard.ts`, `optional-jwt.guard.ts` (share links), `tokens.ts`.
 - `src/modules/devices/`: `device-registration.service.ts`, `pairing.store.ts`, `device.service.ts` (CRUD, unlock, `assertCanAccess`, `assertOwnsDevice`), `device.controller.ts`, `remote-fs.controller.ts` (drives, listing, content, links, shared folders, local folders, file operations; exports `signedStreamUrl`, `validateLocation`, `validateFile`), `file-stream.ts`, `file-stream.controller.ts`, `device-errors.ts`, `http-range.ts`, `mime.ts`, `storage-device.service.ts` + `storage.controller.ts` + `storage.types.ts` (storage devices, passwords, access checks), `host-agent.service.ts` (the server's own disks).
@@ -281,18 +281,18 @@ Bugs found while verifying sharing in a real browser:
 - Dialog focus on web: react-native-web hands focus to a modal only after its fade-in, so typing right after opening was lost. Dialogs use `MODAL_ANIMATION` (`none` on web).
 - The viewer in share mode keeps the `/s/<token>` URL so a refresh returns to the share.
 
-### Legacy (unused, kept pending the owner's decision)
-`backend/src/modules/storage/*` (its `file-access.service.ts` has a pre-session edit, committed as-is; its test can't run), `backend/src/modules/sync/*`, `client-service/src/services/{tunnel-client,file-system-monitor,event-queue,device-discovery.service}.ts` (device-discovery is excluded from the build), `frontend/src/services/websocket.service.ts`.
+### Legacy (removed 2026-12-26)
+The unused modules were deleted with their tests in chore/remove-legacy-docs-tests: backend `modules/storage` (DB-indexed file access) and `modules/sync`, agent `src/services` (Sish tunnel client, file-system monitor, event queue, device discovery) + `src/models` + `src/types`, and the app's socket.io `websocket.service.ts`. Migrations `004–008` (their tables) stay: they are already applied everywhere.
 
 ---
 
-## 6. Test status (2026-12-25)
+## 6. Test status (2026-12-26)
 
 | Check | Result |
 |---|---|
-| `cd backend && npx jest` | 190 pass; `file-access.spec` (legacy) can't run; `sync.spec` has one timing-flaky test under load |
-| `cd client-service && npx jest` | 229 pass; 5 fail in legacy `tunnel-client.spec` (unused code; one more since `ws` 8.21 → 8.23 in the regenerated lockfile) |
-| `cd frontend && npx jest` | 154/154 when the machine is idle (whole-screen tests take ~3 s each under React 19; `testTimeout` 15 s; under heavy load Arrange/FileBrowser can time out) |
+| `cd backend && npx jest` | 164/164 |
+| `cd client-service && npx jest` | 126/126 |
+| `cd frontend && npx jest` | 230/230 (whole-screen tests take ~3 s each under React 19; `testTimeout` 15 s; under heavy load Arrange/FileBrowser can time out) |
 | `tsc --noEmit` (3 packages) | clean |
 | `npm run e2e:smoke` | 18/18 (step 16: photo previews incl. HEIC + recursive search): auto-migration on an empty DB, pairing, browse, Range download, shared folders + agent restart persistence, file operations on real files, sharing rules, **storage devices** (fake disk offered → registered with a password → locked on every path incl. 6 bypass attempts → password change ends old tokens/links → detached → re-attached at a new place with the same id → removed), **server storage** (owner sees the server's disks without pairing; other accounts don't), **uploads** (9 MiB in 3 chunks out of order, pause blocks stragglers, resume reports missing chunks, base64 chunk, byte-identical, no overwrite, cancel removes temp files, history isolation; upload into a locked disk refused), traversal/ownership, revocation |
 | Browser check (`C:/tmp/pcs-browser-check/check.mjs`) | 33 checks (incl. server computer Online without refresh; removed server added back from Add device; header actions on other screens; phone header dropdown): sign-in, Manage shared folders + picker, layouts (real thumbnails, persistence), multi-select (properties, new folder, delete), anyone-link signed out, invite-only link → sign-in → return, Shared screen revoke, zoom, swipe/keys/buttons, phone layout + both Add device tabs, video/audio seek, PDF/docx/text, download (falls back to checking the download URL when headless Chrome doesn't save the file), **upload through the real file dialog (9 MB chunked + small file) → progress panel → byte-identical on the PC → folder refreshes → Uploads history**, **new disk banner → register with name + password → storage card → wrong/right password → files** |
@@ -369,6 +369,7 @@ Bugs found while verifying sharing in a real browser:
 - feature/server-change-on-error: when the server can't be reached, My Devices' error page and the file browser's (only for "no answer from the server", not "computer offline": `serverUnreachable` = no response and no error code) show the sign-in screen's `ServerSettings` card; changing the address reloads. Sign out no longer waits for the server: it forgets the session at once and revokes it in the background (5 s, token sent explicitly).
 - fix/header-menu-server-computer: header actions on every screen (dropdown on phones); removed server computer can be added back from Add device; My Devices refreshes online status by itself.
 - feature/android-tv: **Android TV / Google TV app** from the same code (`docs/MOBILE_BUILDS.md` "Android TV / Google TV"). React Native is aliased to the TV fork **`react-native-tvos@0.88.2-0`** (root `overrides` + `frontend/package.json`; `expo.install.exclude: ['react-native']`); phones/web unchanged. `EXPO_TV=1` (EAS profiles `development_tv` / `preview_tv` / `production_tv`, `npm run tv:prebuild`) makes `app.config.js` build a separate app **`com.personalsolutions.pcs.tv`** with `@react-native-tvos/config-tv` (LEANBACK launcher, banner `assets/tv-banner.png` + `tv-icon.png` from `scripts/tv-assets.mjs`), no expo-image-picker plugin, and RECORD_AUDIO + CAMERA blocked; TV builds include armeabi-v7a. `frontend/src/tv/index.ts`: `isTV`, `tvFocus(focused)` (blue outline + 3 % lift; `tvFocusWide` no lift for full-width cards, `tvFocusRow` + tint for rows inside clipping cards) — added to **every Pressable** (`style={({ pressed, focused }) => [..., tvFocus(focused)]}`; full-screen backdrops get `focusable={!isTV}`); `useTVRemote(onKey)` wraps `useTVEventHandler` (no-op off TV; react-native-web lacks it). Starting focus: `preferredFocus` prop (→ `hasTVPreferredFocus`) on the first computer / drive / file / folder and on `Button`; sign-in starts on Connect (no server) else Sign in. TV behaviour: viewer photos are a focusable stage — ← / → (and ⏪ / ⏩) change file, on-screen arrows only for videos/documents; long-press OK selects (react-native-tvos sends `longSelect` after ~500 ms of key repeats → Pressable `onLongPress`); Back leaves selection mode first (`BackHandler` while selecting, also on Android phones); Refresh buttons replace pull-to-refresh (My Devices, folder toolbar, Uploads); drag-select and ScrollJump off; "Photos & videos" upload hidden, a missing file picker gives a clear message; the app is full screen (no overscan margins — the developer asked for edge-to-edge). **4K sharpness:** preview sizes now `[320, 640, 1600, 2560]` (agent + backend); the app picks by physical pixels (`previewSize('tile'|'viewer', dp)` in `file.service.ts`: larger size when the small one would stretch >25 %), so 4K TVs get 640 tiles / 2560 viewer, 1080p TVs and phones 320/1600; agents announce `hd-previews`, the backend steps 640→320 / 2560→1600 for older agents; 640 counts as a thumbnail (`PCS_THUMBNAILS=off`); background pre-generation uses the sizes last asked for. Verified on the 4K Android TV emulator (and 1080p via `wm size`): sign-in with the remote, focus ring, folders, thumbnails (640 px), viewer ← / → (2560 px), video, long-press selection, Back. **Local Windows builds** need a path without spaces for the NDK (`sdk.dir=C:/AndroidSdk` junction) and short paths (copy at `C:\p`, `android.externalNativeBuild.cmake.buildStagingDirectory = file("C:/b")`) because Ninja 1.10 hits MAX_PATH; EAS cloud builds are unaffected. Not explained yet: twice during emulator testing the app navigated (to My Devices / signed out) while focus sat in the header; could not reproduce — watch on a real TV.
+- chore/remove-legacy-docs-tests: deleted the ~60 outdated root reports (PHASE_*, SESSION_*, TASK_*, summaries, setup guides, the false security/performance/deployment reports), the repo's old `memory/` and `.claude` notes (SPECS, MEMORY, plans), `backend/docs`, `client-service/docs`, dead scripts (`create_structure.sh`, `start-dev.*`, `scripts/start-dev.sh`), and the unused legacy code with its tests (§5 "Legacy"). README rewritten to match the app; `.claude/CLAUDE.md` is now a short pointer + working rules. All suites pass with no known failures (backend 164, agent 126, app 230; e2e 18/18).
 
 ### 8.1 Phone backup sync (R22) — later, as the user said
 Google Photos–style: on Android/iOS, back up new photos/videos from the gallery to a chosen folder on a computer automatically. Build on uploads: `expo-media-library` to enumerate assets and changes since the last sync (store last sync time + uploaded asset ids on the device), a backup settings screen (destination, Wi-Fi only, while charging, include videos), `expo-background-fetch`/`expo-task-manager` for periodic runs (needs a dev client / EAS build), dedupe by asset id + size, upload into `Year/Month` folders, a backup status card. Run on real devices first (EAS).
@@ -379,4 +380,3 @@ Google Photos–style: on Android/iOS, back up new photos/videos from the galler
 3. Thumbnails/transcoding on the agent; recycle bin for deletes.
 4. Agent as an OS service with an installer.
 5. Redis for pairing/relay to scale out; server-side session revocation.
-6. Remove the legacy modules (§5).
