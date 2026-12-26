@@ -6,6 +6,7 @@ import { Entry } from '../services/file.service';
 import { FileIcon } from './ui/FileIcon';
 import { Checkbox } from './ui/Checkbox';
 import { colors, spacing } from '../theme';
+import { isTV, tvFocus, tvFocusRow } from '../tv';
 
 interface FileListItemProps {
   file: Entry;
@@ -15,6 +16,8 @@ interface FileListItemProps {
   selectionMode?: boolean;
   selected?: boolean;
   showDownload?: boolean; // hidden for shared links without download permission
+  /** TV: the remote starts here when the screen opens (the first item). */
+  preferredFocus?: boolean;
 }
 
 export const FileListItem: React.FC<FileListItemProps> = ({
@@ -22,13 +25,15 @@ export const FileListItem: React.FC<FileListItemProps> = ({
   onOpen,
   onDownload,
   onLongPress,
+  preferredFocus,
   selectionMode = false,
   selected = false,
   showDownload = true,
 }) => (
   <View style={[styles.row, selected && styles.selected]}>
     <Pressable
-      style={({ pressed }) => [styles.main, pressed && styles.pressed]}
+      hasTVPreferredFocus={isTV && preferredFocus}
+      style={({ pressed, focused }) => [styles.main, pressed && styles.pressed, tvFocusRow(focused)]}
       onPress={() => onOpen(file.name)}
       onLongPress={onLongPress ? () => onLongPress(file.name) : undefined}
       testID={`file-button-${file.name}`}
@@ -50,7 +55,7 @@ export const FileListItem: React.FC<FileListItemProps> = ({
     <Pressable
       testID={`download-button-${file.name}`}
       onPress={() => onDownload(file.name)}
-      style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+      style={({ pressed, focused }) => [styles.action, pressed && styles.actionPressed, tvFocus(focused)]}
       hitSlop={6}
       accessibilityLabel={`Download ${file.name}`}
     >

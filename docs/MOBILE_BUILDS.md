@@ -1,4 +1,4 @@
-# Building the phone apps with EAS
+# Building the phone and TV apps with EAS
 
 Run every command from `frontend/`. EAS builds in the cloud; log in once with `npx eas-cli login`.
 
@@ -58,6 +58,65 @@ npm run build:ios:dev          # development client for registered iPhones
 - Upload production builds to TestFlight / the App Store with
   `npx eas-cli submit -p ios --profile production`.
 - With a free Apple ID, build on a Mac with Xcode instead: see `docs/IOS_BUILD.md` (the app runs for 7 days).
+
+## Android TV / Google TV
+
+The same app runs on TVs as a separate app, **`com.personalsolutions.pcs.tv`** (its own launcher entry
+and store listing; it installs next to the phone app). It is built from the same code with `EXPO_TV=1`:
+React Native is the TV fork `react-native-tvos` (same version, phones and web keep working with it) and
+the `@react-native-tvos/config-tv` plugin makes it a TV app (Android TV home-screen banner
+`assets/tv-banner.png`, `touchscreen` not required, no microphone, no photo-gallery permission).
+
+| Profile | What you get | CPU types |
+|---|---|---|
+| `development_tv` | Development client for a TV or the TV emulator (needs Metro) | armeabi-v7a + arm64-v8a + x86_64 |
+| `preview_tv` | **Standalone TV app** (`.apk`) to sideload | armeabi-v7a + arm64-v8a |
+| `production_tv` | Store build (`.aab`) for Google Play (TV) | armeabi-v7a + arm64-v8a |
+
+Many TVs and streaming sticks are still 32-bit ARM, so TV builds include armeabi-v7a too.
+
+```
+npm run build:tv:apk     # preview_tv  -> .apk for TVs
+npm run build:tv:prod    # production_tv -> .aab for Google Play
+npm run build:tv:dev     # development client for TVs / the TV emulator
+```
+
+**Installing on a TV** (sideloading): on the TV enable *Developer options* (Settings → System → About →
+press *Build* 7 times; on Google TV: Settings → System → About → *Android TV OS build*), turn on
+*USB debugging* / *Network debugging*, then from the PC:
+
+```
+adb connect <tv-ip>:5555        # accept the prompt on the TV
+adb install pcs-tv.apk
+```
+
+**Local build and the TV emulator** (Android Studio → Device Manager → Create Virtual Device → TV →
+"Television (4K)" → Android TV / Google TV image, x86_64, 4 GB RAM):
+
+```
+npm run tv:prebuild                                   # regenerates android/ as the TV app (EXPO_TV=1)
+cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+Run `npx expo prebuild --clean -p android` (without `EXPO_TV`) before building the phone app locally
+again. The emulator reaches the PC at `10.0.2.2` (e.g. server `10.0.2.2:3001`). Check 1080p on the same
+4K emulator with `adb shell wm size 1920x1080` + `adb shell wm density 320` (back with
+`wm size reset` / `wm density reset`).
+
+**On the TV** everything is reached with the remote (`frontend/src/tv`):
+
+- The focused item has a blue ring; each screen starts on its first item.
+- **OK** opens; **long-press OK** starts selecting (then OK toggles, *Select all* in the bar).
+- Viewer: **← / →** change photo (the remote's ⏪ / ⏩ too); zoom with the + / − buttons; videos use
+  the player's own controls, and the on-screen arrows change file.
+- **Refresh** buttons replace pull-to-refresh (My Devices, folder toolbar, Uploads).
+- Uploads: *Files* only (no photo gallery on TVs); a TV without a file-picker app says so.
+- Text (sign-in, server address, search, rename) uses the TV keyboard.
+- The app fills the whole screen (no extra TV margins). Sizes are not scaled up:
+  Android lays TV apps out on ~960×540 dp at both 1080p and 4K, already sized for viewing from the couch.
+- On 4K screens photos are requested larger (640 px tiles, 2560 px viewer) so they stay sharp; 1080p
+  and phones keep 320 / 1600 px. Computers with an older agent send the smaller sizes.
 
 ## Server address
 

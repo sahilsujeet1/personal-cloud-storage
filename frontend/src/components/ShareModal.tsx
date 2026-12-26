@@ -6,6 +6,7 @@ import { errorMessage } from '../services/api';
 import { copyText } from '../utils/clipboard';
 import { Button } from './ui/Button';
 import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
+import { tvFocus } from '../tv';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EXPIRY_CHOICES: { label: string; days: number | null }[] = [
@@ -93,7 +94,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({ visible, mode, itemsLabe
             <Text style={styles.title} numberOfLines={1}>
               {mode === 'create' ? `Share ${itemsLabel}` : `Manage access · ${itemsLabel}`}
             </Text>
-            <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Close">
+            <Pressable style={({ focused }) => tvFocus(focused)} onPress={onClose} hitSlop={8} accessibilityLabel="Close">
               <Ionicons name="close" size={22} color={colors.textMuted} />
             </Pressable>
           </View>
@@ -138,7 +139,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({ visible, mode, itemsLabe
                     <Pressable
                       key={value}
                       onPress={() => setAccess(value)}
-                      style={[styles.accessOption, access === value && styles.accessSelected]}
+                      style={({ focused }) => [styles.accessOption, access === value && styles.accessSelected, tvFocus(focused)]}
                       testID={`access-${value}`}
                       accessibilityRole="radio"
                       accessibilityState={{ selected: access === value }}
@@ -180,7 +181,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({ visible, mode, itemsLabe
                       <View key={email} style={styles.chip} testID={`email-chip-${email}`}>
                         <Ionicons name="person-circle-outline" size={16} color={colors.primary} />
                         <Text style={styles.chipText}>{email}</Text>
-                        <Pressable onPress={() => setEmails(emails.filter((e) => e !== email))} hitSlop={6} accessibilityLabel={`Remove ${email}`}>
+                        <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => setEmails(emails.filter((e) => e !== email))} hitSlop={6} accessibilityLabel={`Remove ${email}`}>
                           <Ionicons name="close" size={14} color={colors.textMuted} />
                         </Pressable>
                       </View>
@@ -204,7 +205,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({ visible, mode, itemsLabe
                         <Pressable
                           key={choice.label}
                           onPress={() => setExpiresInDays(choice.days)}
-                          style={[styles.expiry, expiresInDays === choice.days && styles.expirySelected]}
+                          style={({ focused }) => [styles.expiry, expiresInDays === choice.days && styles.expirySelected, tvFocus(focused)]}
                           testID={`expiry-${choice.days ?? 'never'}`}
                         >
                           <Text style={[styles.expiryText, expiresInDays === choice.days && { color: colors.primary }]}>

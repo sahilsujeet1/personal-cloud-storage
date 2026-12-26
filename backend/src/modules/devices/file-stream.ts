@@ -21,8 +21,11 @@ function isScriptable(fileName: string): boolean {
   return dot >= 0 && SCRIPTABLE_EXTENSIONS.has(fileName.slice(dot + 1).toLowerCase());
 }
 
-/** Preview sizes the agent makes (tiles / viewer). */
-export const PREVIEW_SIZES = [320, 1600];
+/** Preview sizes the agent makes: tiles 320 / 640 (high-density screens), viewer 1600 / 2560 (large screens). */
+export const PREVIEW_SIZES = [320, 640, 1600, 2560];
+const MAX_TILE_SIZE = 640;
+/** Agents without the hd-previews capability make only these; larger requests step down. */
+const BASIC_SIZE: Record<number, number> = { 640: 320, 2560: 1600 };
 const PREVIEWABLE = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'tif', 'tiff', 'avif', 'heic', 'heif']);
 
 export function canPreview(fileName: string): boolean {
@@ -54,16 +57,19 @@ export async function streamFile(options: StreamFileOptions): Promise<void> {
   if (preview && !download && PREVIEW_SIZES.includes(preview) && canPreview(path)) {
     // Thumbnails turned off on the computer: don't send the full original for a tile
     let thumbnailsOff = false;
+    let size = preview;
     try {
-      thumbnailsOff = !!relay.get(deviceId).capabilities?.has('no-thumbnails');
+      const capabilities = relay.get(deviceId).capabilities;
+      thumbnailsOff = !!capabilities?.has('no-thumbnails');
+      if (!capabilities?.has('hd-previews')) size = BASIC_SIZE[preview] ?? preview;
     } catch {
       // offline: reported below
     }
-    if (preview <= 320 && thumbnailsOff) {
+    if (preview <= MAX_TILE_SIZE && thumbnailsOff) {
       throw new HttpException({ error: 'Thumbnails are turned off on this computer', code: 'THUMBNAILS_OFF' }, HttpStatus.NOT_FOUND);
     }
     try {
-      const { meta, stream } = await relay.get(deviceId).openPreview(root, path, preview, gone.signal);
+      const { meta, stream } = await relay.get(deviceId).openPreview(root, path, size, gone.signal);
       res.status(HttpStatus.OK);
       res.setHeader('Content-Type', 'image/jpeg');
       res.setHeader('Content-Length', String(meta.totalSize));

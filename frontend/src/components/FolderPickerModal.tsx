@@ -5,6 +5,7 @@ import { fileService, LocalFolderListing } from '../services/file.service';
 import { errorMessage } from '../services/api';
 import { Button } from './ui/Button';
 import { colors, radius, spacing, MODAL_ANIMATION } from '../theme';
+import { tvFocus } from '../tv';
 
 interface FolderPickerModalProps {
   visible: boolean;
@@ -46,7 +47,7 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ visible, d
         <View style={styles.dialog}>
           <View style={styles.header}>
             <Text style={styles.title}>Choose a folder to share</Text>
-            <Pressable onPress={onCancel} hitSlop={8} accessibilityLabel="Close">
+            <Pressable style={({ focused }) => tvFocus(focused)} onPress={onCancel} hitSlop={8} accessibilityLabel="Close">
               <Ionicons name="close" size={22} color={colors.textMuted} />
             </Pressable>
           </View>
@@ -55,7 +56,7 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ visible, d
             <Pressable
               onPress={() => listing && listing.parent !== null && open(listing.parent)}
               disabled={atStart}
-              style={[styles.up, atStart && styles.disabled]}
+              style={({ focused }) => [styles.up, atStart && styles.disabled, tvFocus(focused)]}
               testID="folder-picker-up"
               accessibilityLabel="Up one folder"
             >
@@ -79,7 +80,7 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ visible, d
                 renderItem={({ item }) => (
                   <Pressable
                     onPress={() => open(item.path)}
-                    style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+                    style={({ pressed, focused }) => [styles.row, pressed && styles.rowPressed, tvFocus(focused)]}
                     testID={`picker-folder-${item.name}`}
                   >
                     <Ionicons name={atStart ? 'server-outline' : 'folder'} size={20} color={atStart ? colors.primary : '#d97706'} />

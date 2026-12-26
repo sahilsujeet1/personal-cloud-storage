@@ -13,6 +13,7 @@ import { PasswordModal } from '../components/PasswordModal';
 import { formatFileSize } from '../utils/format';
 import { notify } from '../utils/confirm';
 import { colors, radius, shadow, spacing } from '../theme';
+import { tvFocus } from '../tv';
 
 const CODE_PATTERN = /^[BCDFGHJKMNPQRSTVWXYZ23456789]{6}$/;
 const MIN_PASSWORD = 4;
@@ -65,7 +66,7 @@ const AddDeviceScreen: React.FC = () => {
             <Pressable
               key={key}
               onPress={() => setTab(key)}
-              style={[styles.tab, activeTab === key && styles.tabActive]}
+              style={({ focused }) => [styles.tab, activeTab === key && styles.tabActive, tvFocus(focused)]}
               accessibilityRole="tab"
               accessibilityState={{ selected: activeTab === key }}
               testID={`add-tab-${key}`}
@@ -286,7 +287,7 @@ const StorageTab: React.FC<StorageTabProps> = ({ available, outdated, host, host
             return (
               <View key={volumeId(v)} style={[styles.volume, isSelected && styles.volumeSelected]}>
                 <Pressable
-                  style={styles.volumeRow}
+                  style={({ focused }) => [styles.volumeRow, tvFocus(focused)]}
                   onPress={() => v.registrable && select(v)}
                   disabled={!v.registrable}
                   testID={`volume-${v.key}`}
@@ -326,7 +327,7 @@ const StorageTab: React.FC<StorageTabProps> = ({ available, outdated, host, host
                       <TextField label="Confirm password" icon="key-outline" value={confirm} onChangeText={setConfirm} secureTextEntry editable={!busy} testID="storage-confirm-input" />
                     ) : null}
                     {v.isSystem && (
-                      <Pressable style={styles.confirmRow} onPress={() => setConfirmSystem(!confirmSystem)} testID="confirm-system-drive">
+                      <Pressable style={({ focused }) => [styles.confirmRow, tvFocus(focused)]} onPress={() => setConfirmSystem(!confirmSystem)} testID="confirm-system-drive">
                         <Checkbox checked={confirmSystem} />
                         <Text style={styles.confirmText}>Make the whole system drive (including Windows/system folders) reachable online</Text>
                       </Pressable>

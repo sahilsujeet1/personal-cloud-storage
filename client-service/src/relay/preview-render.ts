@@ -22,6 +22,6 @@ export async function renderPreview(file: string, size: number): Promise<Buffer>
   return await sharp(input, { failOn: 'none' })
     .rotate() // apply the camera's orientation
     .resize(size, size, { fit: 'inside', withoutEnlargement: true })
-    .jpeg({ quality: size <= 320 ? 72 : 84 })
+    .jpeg({ quality: size <= 320 ? 72 : size <= 640 ? 76 : 84 })
     .toBuffer();
 }

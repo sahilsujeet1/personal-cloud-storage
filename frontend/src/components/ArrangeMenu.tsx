@@ -15,6 +15,7 @@ import {
   SortOrder,
 } from '../utils/arrange';
 import { colors, radius, shadow, spacing, MODAL_ANIMATION } from '../theme';
+import { isTV, tvFocus } from '../tv';
 
 const SORT_FIELDS: { key: SortField; label: string }[] = [
   { key: 'name', label: 'Name' },
@@ -43,7 +44,7 @@ interface ArrangeMenuProps {
 const Chip: React.FC<{ label: string; selected: boolean; onPress: () => void; testID?: string; hint?: string }> = ({ label, selected, onPress, testID, hint }) => (
   <Pressable
     onPress={onPress}
-    style={[styles.chip, selected && styles.chipSelected]}
+    style={({ focused }) => [styles.chip, selected && styles.chipSelected, tvFocus(focused)]}
     accessibilityRole="button"
     accessibilityState={{ selected }}
     testID={testID}
@@ -54,7 +55,7 @@ const Chip: React.FC<{ label: string; selected: boolean; onPress: () => void; te
 );
 
 const Option: React.FC<{ label: string; selected: boolean; onPress: () => void; testID?: string }> = ({ label, selected, onPress, testID }) => (
-  <Pressable onPress={onPress} style={({ pressed }) => [styles.option, pressed && styles.optionPressed]} testID={testID}>
+  <Pressable onPress={onPress} style={({ pressed, focused }) => [styles.option, pressed && styles.optionPressed, tvFocus(focused)]} testID={testID}>
     <Ionicons name={selected ? 'radio-button-on' : 'radio-button-off'} size={18} color={selected ? colors.primary : colors.textFaint} />
     <Text style={styles.optionText}>{label}</Text>
   </Pressable>
@@ -70,11 +71,11 @@ export const ArrangeMenu: React.FC<ArrangeMenuProps> = ({ visible, sort, onSort,
 
   return (
     <Modal visible={visible} transparent animationType={MODAL_ANIMATION} onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={styles.sheet} onPress={() => {}} testID="arrange-menu">
+      <Pressable focusable={!isTV} style={styles.backdrop} onPress={onClose}>
+        <Pressable style={({ focused }) => [styles.sheet, tvFocus(focused)]} onPress={() => {}} testID="arrange-menu">
           <View style={styles.header}>
             <Text style={styles.title}>Sort, group & filter</Text>
-            <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Close" testID="arrange-close">
+            <Pressable style={({ focused }) => tvFocus(focused)} onPress={onClose} hitSlop={8} accessibilityLabel="Close" testID="arrange-close">
               <Ionicons name="close" size={22} color={colors.textMuted} />
             </Pressable>
           </View>
@@ -103,7 +104,7 @@ export const ArrangeMenu: React.FC<ArrangeMenuProps> = ({ visible, sort, onSort,
             <View style={styles.sectionRow}>
               <Text style={[styles.section, styles.sectionInline]}>Filter</Text>
               {filtersActive(filters) && (
-                <Pressable onPress={() => onFilters(NO_FILTERS)} hitSlop={6} testID="filters-clear">
+                <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => onFilters(NO_FILTERS)} hitSlop={6} testID="filters-clear">
                   <Text style={styles.link}>Clear filters</Text>
                 </Pressable>
               )}

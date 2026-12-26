@@ -7,6 +7,7 @@ import { formatFileSize } from '../utils/format';
 import { FileIcon } from './ui/FileIcon';
 import { Checkbox } from './ui/Checkbox';
 import { colors, radius, spacing } from '../theme';
+import { isTV, tvFocus } from '../tv';
 
 interface FileTileProps {
   entry: Entry;
@@ -19,6 +20,8 @@ interface FileTileProps {
   onLongPress?: (entry: Entry) => void;
   selectionMode?: boolean;
   selected?: boolean;
+  /** TV: the remote starts here when the screen opens (the first item). */
+  preferredFocus?: boolean;
 }
 
 /** Grid tile for the Icons and Thumbnails layouts. */
@@ -30,6 +33,7 @@ export const FileTile: React.FC<FileTileProps> = ({
   paused = false,
   onPress,
   onLongPress,
+  preferredFocus,
   selectionMode = false,
   selected = false,
 }) => {
@@ -43,10 +47,11 @@ export const FileTile: React.FC<FileTileProps> = ({
 
   return (
     <Pressable
+      hasTVPreferredFocus={isTV && preferredFocus}
       onPress={() => onPress(entry)}
       onLongPress={onLongPress ? () => onLongPress(entry) : undefined}
       testID={`${isFolder ? 'folder' : 'file'}-tile-${entry.name}`}
-      style={({ pressed }) => [styles.tile, { width }, selected && styles.selected, pressed && styles.pressed]}
+      style={({ pressed, focused }) => [styles.tile, { width }, selected && styles.selected, pressed && styles.pressed, tvFocus(focused)]}
     >
       {selectionMode && (
         <View style={styles.check}>

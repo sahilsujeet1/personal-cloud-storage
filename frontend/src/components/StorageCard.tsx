@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Storage } from '../services/storage.service';
 import { sizeSummary } from '../utils/storageSize';
 import { colors, radius, shadow, spacing } from '../theme';
+import { tvFocus, tvFocusWide } from '../tv';
 
 interface StorageCardProps {
   storage: Storage;
@@ -36,7 +37,7 @@ const StorageCard: React.FC<StorageCardProps> = ({ storage, onPress, onMenu }) =
       onLongPress={onMenu}
       disabled={!usable}
       testID={`storage-card-${storage.rootId}`}
-      style={({ pressed }) => [styles.card, pressed && styles.pressed, !usable && styles.dimmed]}
+      style={({ pressed, focused }) => [styles.card, pressed && styles.pressed, !usable && styles.dimmed, tvFocusWide(focused)]}
     >
       <View style={[styles.icon, usable ? styles.iconOn : styles.iconOff]}>
         <Ionicons name={storageIcon(storage)} size={24} color={usable ? colors.primary : colors.textFaint} />
@@ -70,7 +71,7 @@ const StorageCard: React.FC<StorageCardProps> = ({ storage, onPress, onMenu }) =
         )}
       </View>
 
-      <Pressable onPress={onMenu} hitSlop={10} style={styles.menu} testID={`storage-menu-${storage.rootId}`} accessibilityLabel="Storage options">
+      <Pressable onPress={onMenu} hitSlop={10} style={({ focused }) => [styles.menu, tvFocus(focused)]} testID={`storage-menu-${storage.rootId}`} accessibilityLabel="Storage options">
         <Ionicons name="ellipsis-vertical" size={18} color={colors.textMuted} />
       </Pressable>
     </Pressable>

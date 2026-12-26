@@ -3,6 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'r
 import { Ionicons } from '@expo/vector-icons';
 import { authService } from '../services/auth.service';
 import { colors, radius, shadow, spacing, MODAL_ANIMATION } from '../theme';
+import { isTV, tvFocus } from '../tv';
 
 /** Below this width the actions move into a menu. */
 export const HEADER_MENU_BREAKPOINT = 640;
@@ -48,7 +49,7 @@ export const HeaderActions: React.FC<HeaderActionsProps> = ({ navigation, routeN
     return (
       <View style={styles.inline}>
         {actions.map((action) => (
-          <Pressable key={action.key} onPress={action.onPress} style={styles.inlineAction} hitSlop={8} testID={`header-${action.key}`}>
+          <Pressable key={action.key} onPress={action.onPress} style={({ focused }) => [styles.inlineAction, tvFocus(focused)]} hitSlop={8} testID={`header-${action.key}`}>
             <Ionicons name={action.icon} size={20} color={action.tone === 'muted' ? colors.textMuted : colors.primary} />
             <Text style={[styles.inlineText, action.tone !== 'muted' && { color: colors.primary }]}>{action.label}</Text>
           </Pressable>
@@ -59,16 +60,16 @@ export const HeaderActions: React.FC<HeaderActionsProps> = ({ navigation, routeN
 
   return (
     <>
-      <Pressable onPress={() => setOpen(true)} style={styles.menuButton} hitSlop={8} accessibilityLabel="Menu" testID="header-menu-button">
+      <Pressable onPress={() => setOpen(true)} style={({ focused }) => [styles.menuButton, tvFocus(focused)]} hitSlop={8} accessibilityLabel="Menu" testID="header-menu-button">
         <Ionicons name="menu" size={24} color={colors.text} />
       </Pressable>
       <Modal visible={open} transparent animationType={MODAL_ANIMATION} onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)} testID="header-menu-backdrop">
+        <Pressable focusable={!isTV} style={styles.backdrop} onPress={() => setOpen(false)} testID="header-menu-backdrop">
           <View style={styles.dropdown} testID="header-menu">
             {actions.map((action) => (
               <Pressable
                 key={action.key}
-                style={({ pressed }) => [styles.item, pressed && styles.itemPressed]}
+                style={({ pressed, focused }) => [styles.item, pressed && styles.itemPressed, tvFocus(focused)]}
                 onPress={() => {
                   setOpen(false);
                   action.onPress();

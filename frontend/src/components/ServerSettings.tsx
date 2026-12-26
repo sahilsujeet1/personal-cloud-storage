@@ -6,6 +6,7 @@ import { checkRoute } from '../services/serverRoute';
 import { Button } from './ui/Button';
 import { TextField } from './ui/TextField';
 import { colors, radius, spacing } from '../theme';
+import { tvFocus } from '../tv';
 
 const display = (apiUrl: string) => apiUrl.replace(/\/api$/i, '');
 
@@ -14,8 +15,13 @@ const display = (apiUrl: string) => apiUrl.replace(/\/api$/i, '');
  * Wi-Fi (e.g. 192.168.1.20:3001) or its internet address (e.g. a Cloudflare URL).
  * Open until a server is set; then a summary with "Change".
  */
-export const ServerSettings = ({ onChanged }: { onChanged?: () => void }) => {
-  const [editing, setEditing] = useState(!isServerConfigured());
+/** onEditing: whether the address form is showing (the sign-in screen moves TV focus to it). */
+export const ServerSettings = ({ onChanged, onEditing }: { onChanged?: () => void; onEditing?: (editing: boolean) => void }) => {
+  const [editing, setEditingState] = useState(!isServerConfigured());
+  const setEditing = (next: boolean) => {
+    setEditingState(next);
+    onEditing?.(next);
+  };
   const [value, setValue] = useState(isServerConfigured() ? display(getHomeUrl()) : '');
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
@@ -58,7 +64,7 @@ export const ServerSettings = ({ onChanged }: { onChanged?: () => void }) => {
         <Text style={styles.summaryText} numberOfLines={1}>
           Server: {display(getHomeUrl())}
         </Text>
-        <Pressable onPress={() => setEditing(true)} hitSlop={8} testID="server-change">
+        <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => setEditing(true)} hitSlop={8} testID="server-change">
           <Text style={styles.link}>Change</Text>
         </Pressable>
       </View>
@@ -100,7 +106,7 @@ export const ServerSettings = ({ onChanged }: { onChanged?: () => void }) => {
           and install it as trusted on this device.
         </Text>
       ) : null}
-      <Button title="Connect" loadingTitle="Checking…" icon="link" onPress={connect} loading={checking} testID="server-connect" />
+      <Button title="Connect" loadingTitle="Checking…" icon="link" onPress={connect} loading={checking} testID="server-connect" preferredFocus />
     </View>
   );
 };

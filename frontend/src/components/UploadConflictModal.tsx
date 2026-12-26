@@ -3,6 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Checkbox } from './ui/Checkbox';
 import { colors, MODAL_ANIMATION, radius, shadow, spacing } from '../theme';
+import { tvFocus } from '../tv';
 
 export type ConflictChoice = 'replace' | 'skip' | 'keep';
 
@@ -60,7 +61,7 @@ export const UploadConflictModal = ({ conflicts, onDone }: Props) => {
   const option = (o: (typeof OPTIONS)[number], onPress: () => void, n: number) => (
     <Pressable
       key={o.choice}
-      style={({ pressed }) => [styles.option, pressed && styles.optionPressed]}
+      style={({ pressed, focused }) => [styles.option, pressed && styles.optionPressed, tvFocus(focused)]}
       onPress={onPress}
       testID={`conflict-${o.choice}${mode === 'all' ? '-all' : ''}`}
     >
@@ -86,7 +87,7 @@ export const UploadConflictModal = ({ conflicts, onDone }: Props) => {
               </Text>
               {OPTIONS.map((o) => option(o, () => chooseAll(o.choice), count))}
               {count > 1 && (
-                <Pressable style={({ pressed }) => [styles.option, pressed && styles.optionPressed]} onPress={() => setMode('each')} testID="conflict-decide">
+                <Pressable style={({ pressed, focused }) => [styles.option, pressed && styles.optionPressed, tvFocus(focused)]} onPress={() => setMode('each')} testID="conflict-decide">
                   <Ionicons name="list-outline" size={20} color={colors.primary} />
                   <View style={styles.optionText}>
                     <Text style={styles.optionTitle}>Let me decide for each file</Text>
@@ -105,7 +106,7 @@ export const UploadConflictModal = ({ conflicts, onDone }: Props) => {
               </Text>
               {OPTIONS.map((o) => option(o, () => chooseOne(o.choice), 1))}
               {remaining > 0 && (
-                <Pressable style={styles.applyRow} onPress={() => setApplyToRest(!applyToRest)} testID="conflict-apply-rest">
+                <Pressable style={({ focused }) => [styles.applyRow, tvFocus(focused)]} onPress={() => setApplyToRest(!applyToRest)} testID="conflict-apply-rest">
                   <Checkbox checked={applyToRest} />
                   <Text style={styles.applyText}>
                     Do this for the remaining {remaining} conflict{remaining > 1 ? 's' : ''}
@@ -114,7 +115,7 @@ export const UploadConflictModal = ({ conflicts, onDone }: Props) => {
               )}
             </>
           )}
-          <Pressable onPress={() => onDone(null)} style={styles.cancel} hitSlop={8} testID="conflict-cancel">
+          <Pressable onPress={() => onDone(null)} style={({ focused }) => [styles.cancel, tvFocus(focused)]} hitSlop={8} testID="conflict-cancel">
             <Text style={styles.cancelText}>Cancel upload</Text>
           </Pressable>
         </View>

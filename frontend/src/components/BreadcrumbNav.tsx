@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import { ScrollView, Text, Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, spacing } from '../theme';
+import { tvFocus } from '../tv';
 
 export interface BreadcrumbItem {
   id: string;
@@ -28,7 +29,7 @@ export const BreadcrumbNav: React.FC<BreadcrumbNavProps> = ({ items, onNavigate 
         contentContainerStyle={styles.content}
         onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}
       >
-        <Pressable testID="breadcrumb-home" onPress={() => onNavigate('home')} style={styles.crumb} hitSlop={6}>
+        <Pressable testID="breadcrumb-home" onPress={() => onNavigate('home')} style={({ focused }) => [styles.crumb, tvFocus(focused)]} hitSlop={6}>
           <Ionicons name="albums-outline" size={15} color={colors.primary} />
           <Text style={styles.link}>Drives</Text>
         </Pressable>
@@ -42,7 +43,7 @@ export const BreadcrumbNav: React.FC<BreadcrumbNavProps> = ({ items, onNavigate 
                 testID={`breadcrumb-${item.id}`}
                 onPress={() => onNavigate(item.id)}
                 disabled={isCurrent}
-                style={[styles.crumb, isCurrent && styles.current]}
+                style={({ focused }) => [styles.crumb, isCurrent && styles.current, tvFocus(focused)]}
                 hitSlop={6}
               >
                 <Text style={isCurrent ? styles.currentText : styles.link} numberOfLines={1}>

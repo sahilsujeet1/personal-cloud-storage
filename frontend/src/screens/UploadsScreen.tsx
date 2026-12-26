@@ -12,6 +12,7 @@ import { pickUploads } from '../utils/pickUploads';
 import { formatDate, formatFileSize } from '../utils/format';
 import { confirmAction, notify } from '../utils/confirm';
 import { colors, radius, shadow, spacing } from '../theme';
+import { isTV, tvFocus } from '../tv';
 
 const destination = (u: UploadSummary) => [u.deviceName, ...u.path.split('/').filter(Boolean)].join(' › ');
 
@@ -88,6 +89,18 @@ const UploadsScreen: React.FC = () => {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
       >
         <View style={styles.column}>
+          {/* TV: no pull-to-refresh with a remote */}
+          {isTV && (
+            <Button
+              title="Refresh"
+              icon="refresh"
+              variant="secondary"
+              loading={refreshing}
+              onPress={() => { setRefreshing(true); load(); }}
+              style={styles.refreshButton}
+              testID="uploads-refresh-button"
+            />
+          )}
           {error ? <Text style={styles.error}>{error}</Text> : null}
           {nothing ? (
             <EmptyState icon="cloud-upload-outline" title="No uploads yet" message="Open a folder on one of your computers and choose Upload." />
@@ -121,7 +134,7 @@ const UploadsScreen: React.FC = () => {
                       </Text>
                     </View>
                     <Button title="Choose file to resume" variant="secondary" onPress={() => resumeInterrupted(u)} style={styles.rowButton} testID={`resume-interrupted-${u.name}`} />
-                    <Pressable onPress={() => cancelInterrupted(u)} hitSlop={8} accessibilityLabel="Cancel upload">
+                    <Pressable style={({ focused }) => tvFocus(focused)} onPress={() => cancelInterrupted(u)} hitSlop={8} accessibilityLabel="Cancel upload">
                       <Ionicons name="close" size={18} color={colors.textMuted} />
                     </Pressable>
                   </View>
@@ -134,7 +147,7 @@ const UploadsScreen: React.FC = () => {
             <>
               <View style={styles.sectionHeader}>
                 <Text style={[styles.sectionTitle, styles.sectionInline]}>History</Text>
-                <Pressable onPress={clearFinished} hitSlop={6} testID="clear-upload-history">
+                <Pressable style={({ focused }) => tvFocus(focused)} onPress={clearFinished} hitSlop={6} testID="clear-upload-history">
                   <Text style={styles.link}>Clear</Text>
                 </Pressable>
               </View>
@@ -193,6 +206,10 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
     marginBottom: spacing.sm,
     marginTop: spacing.lg,
+  },
+  refreshButton: {
+    alignSelf: 'flex-end',
+    marginTop: spacing.md,
   },
   sectionHeader: {
     flexDirection: 'row',

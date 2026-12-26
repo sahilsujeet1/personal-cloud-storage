@@ -12,12 +12,13 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { authService } from '../services/auth.service';
-import { errorMessage } from '../services/api';
+import { errorMessage, isServerConfigured } from '../services/api';
 import { Button } from '../components/ui/Button';
 import { TextField } from '../components/ui/TextField';
 import { ServerSettings } from '../components/ServerSettings';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius, shadow, spacing } from '../theme';
+import { tvFocus } from '../tv';
 
 const LoginScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -25,6 +26,7 @@ const LoginScreen: React.FC = () => {
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
   const [isSignUp, setIsSignUp] = useState(false);
+  const [serverEditing, setServerEditing] = useState(!isServerConfigured()); // TV focus: the server form first, else Sign in
   const [loading, setLoading] = useState(false);
   // Signed out because the session ended: say why
   const [error, setError] = useState(() =>
@@ -94,7 +96,7 @@ const LoginScreen: React.FC = () => {
         </View>
 
         {/* Phone apps choose their server; the web app always uses the one it was opened from */}
-        <ServerSettings onChanged={() => setError('')} />
+        <ServerSettings onChanged={() => setError('')} onEditing={setServerEditing} />
 
         <View style={styles.card}>
           <Text style={styles.heading}>{isSignUp ? 'Create your account' : 'Welcome back'}</Text>
@@ -155,6 +157,7 @@ const LoginScreen: React.FC = () => {
             onPress={handleSubmit}
             loading={loading}
             testID="login-button"
+            preferredFocus={!serverEditing}
             style={styles.submit}
           />
         </View>
@@ -163,7 +166,7 @@ const LoginScreen: React.FC = () => {
           <Text style={styles.footerText}>
             {isSignUp ? 'Already have an account? ' : "Don't have an account? "}
           </Text>
-          <Pressable disabled={loading} onPress={toggleMode} testID="toggle-signup" hitSlop={8}>
+          <Pressable style={({ focused }) => tvFocus(focused)} disabled={loading} onPress={toggleMode} testID="toggle-signup" hitSlop={8}>
             <Text style={styles.link}>{isSignUp ? 'Sign In' : 'Sign Up'}</Text>
           </Pressable>
         </View>

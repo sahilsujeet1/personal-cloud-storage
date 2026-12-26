@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { LayoutRectangle, View } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
+import { isTV } from '../tv';
 import { DragCell, dragSelection, edgeScrollSpeed, GridGeometry, itemAt } from '../utils/dragSelect';
 
 /** Hold this long before dragging selects (a quick swipe still scrolls). */
@@ -79,6 +80,7 @@ export function useDragSelect({ order, selected, onChange, onStart, grid, scroll
   const gesture = useMemo(
     () =>
       Gesture.Pan()
+        .enabled(!isTV) // no touch on a TV: long-press OK starts selecting, OK toggles
         .activateAfterLongPress(HOLD_MS)
         .runOnJS(true)
         .onStart((event) => {

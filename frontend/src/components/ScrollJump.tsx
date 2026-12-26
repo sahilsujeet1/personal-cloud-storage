@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useBottomOverlayShowing } from '../state/overlays';
 import { spacing } from '../theme';
+import { isTV, tvFocus } from '../tv';
 
 /** Phone-sized web pages count as phones. */
 const PHONE_MAX_WIDTH = 768;
@@ -123,7 +124,7 @@ export function useScrollJump() {
           scrollTo(ref.current, 0, true);
         }
       }}
-      style={({ pressed }) => [styles.button, direction === 'top' ? styles.top : styles.bottom, pressed && styles.pressed]}
+      style={({ pressed, focused }) => [styles.button, direction === 'top' ? styles.top : styles.bottom, pressed && styles.pressed, tvFocus(focused)]}
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={direction === 'bottom' ? 'Scroll to the bottom' : 'Scroll to the top'}
@@ -133,7 +134,8 @@ export function useScrollJump() {
     </Pressable>
   );
 
-  const buttons = phone ? (
+  // TV: the remote scrolls the list by moving focus, so no jump buttons
+  const buttons = phone && !isTV ? (
     <>
       {edges.top && button('top')}
       {edges.bottom && !panelShowing && button('bottom')}

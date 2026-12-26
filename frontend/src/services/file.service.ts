@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { PixelRatio, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { api, getApiUrl } from './api';
@@ -8,6 +8,20 @@ import { mimeTypeFor } from '../utils/format';
 /** Preview sizes made by the PC: small tiles, and the viewer before zooming in. */
 export const PREVIEW_TILE = 320;
 export const PREVIEW_VIEWER = 1600;
+// Larger ones for high-density and large screens (4K TVs, which lay out ~960 dp
+// across 3840 px); older computers send the smaller size instead
+const PREVIEW_TILE_HD = 640;
+const PREVIEW_VIEWER_HD = 2560;
+
+/**
+ * The preview size for an image shown `displayDp` wide: the larger size only when
+ * the smaller one would be visibly stretched on this screen (by over a quarter).
+ */
+export function previewSize(use: 'tile' | 'viewer', displayDp: number): number {
+  const physical = displayDp * PixelRatio.get();
+  const [small, large] = use === 'tile' ? [PREVIEW_TILE, PREVIEW_TILE_HD] : [PREVIEW_VIEWER, PREVIEW_VIEWER_HD];
+  return physical > small * 1.25 ? large : small;
+}
 
 /**
  * The same signed link, asking for a JPEG preview of a photo instead of the original

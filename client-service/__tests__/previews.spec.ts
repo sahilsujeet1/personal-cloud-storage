@@ -144,10 +144,11 @@ describe('Previews', () => {
 
   it('can be switched off, and tells the server', async () => {
     const off = new Previews(new ShareResolver({ sharePaths: [path.join(dir, 'share')] }), { cacheDir: path.join(dir, '.cache-off'), thumbnails: false, viewer: false });
-    expect(off.flags()).toEqual(['no-thumbnails', 'no-previews']);
+    expect(off.flags()).toEqual(['no-thumbnails', 'no-previews', 'hd-previews']);
     await expect(off.preview(root, 'big.jpg', 320)).rejects.toThrow('Thumbnails are turned off');
+    await expect(off.preview(root, 'big.jpg', 640)).rejects.toThrow('Thumbnails are turned off');
     await expect(off.preview(root, 'big.jpg', 1600)).rejects.toThrow('Previews are turned off');
-    expect(new Previews(new ShareResolver({ sharePaths: [] })).flags()).toEqual([]);
+    expect(new Previews(new ShareResolver({ sharePaths: [] })).flags()).toEqual(['hd-previews']);
   });
 
   it("makes a listed folder's thumbnails in the background, waiting while the agent is busy", async () => {
@@ -171,6 +172,24 @@ describe('Previews', () => {
       ['iphone.HEIC', 320],
       ['iphone.HEIC', 1600], // iPhone photos: the viewer's preview too
     ]);
+  });
+
+  it('makes the larger sizes for high-density and large screens (4K TVs)', async () => {
+    const tile = await read((await previews.preview(root, 'big.jpg', 640)).stream);
+    const viewer = await read((await previews.preview(root, 'big.jpg', 2560)).stream);
+    expect([(await sharp(tile).metadata()).width, (await sharp(viewer).metadata()).width]).toEqual([640, 2560]);
+  });
+
+  it('makes background thumbnails at the size the app asked for last', async () => {
+    const fresh = new Previews(new ShareResolver({ sharePaths: [path.join(dir, 'share')] }), { cacheDir: path.join(dir, '.cache-hd') });
+    const render = jest.spyOn(fresh as any, 'render').mockResolvedValue(Buffer.from('jpeg'));
+    await fresh.preview(root, 'big.jpg', 640); // a 4K TV's tile
+    await fresh.preview(root, 'big.jpg', 2560); // and its viewer
+    render.mockClear();
+    fresh.pregenerate(root, '', [{ name: 'iphone.HEIC', type: 'file' }]);
+    for (let i = 0; i < 40 && render.mock.calls.length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+    expect(render.mock.calls.map((c) => c[1])).toEqual([640, 2560]);
+    await fresh.close();
   });
 });
 
