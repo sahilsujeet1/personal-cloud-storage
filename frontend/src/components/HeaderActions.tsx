@@ -4,6 +4,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { authService } from '../services/auth.service';
 import { colors, radius, shadow, spacing, MODAL_ANIMATION } from '../theme';
 import { isTV, tvFocus } from '../tv';
+import { confirmAction } from '../utils/confirm';
+
+/** TV: asks first, so an OK pressed by mistake doesn't sign out (elsewhere: at once). */
+const signOut = () =>
+  isTV ? confirmAction('Sign out?', 'You will need your email and password to sign in again.', 'Sign out', () => authService.signOut()) : authService.signOut();
 
 /** Below this width the actions move into a menu. */
 export const HEADER_MENU_BREAKPOINT = 640;
@@ -42,7 +47,7 @@ export const HeaderActions: React.FC<HeaderActionsProps> = ({ navigation, routeN
       : []),
     { key: 'uploads', label: 'Uploads', icon: 'cloud-upload-outline', onPress: () => navigation.navigate('Uploads'), tone: 'primary' },
     { key: 'shared', label: 'Shared', icon: 'share-social-outline', onPress: () => navigation.navigate('SharedLinks'), tone: 'primary' },
-    { key: 'logout', label: 'Sign out', icon: 'log-out-outline', onPress: () => authService.signOut(), tone: 'muted' },
+    { key: 'logout', label: 'Sign out', icon: 'log-out-outline', onPress: signOut, tone: 'muted' },
   ];
 
   if (width >= HEADER_MENU_BREAKPOINT) {

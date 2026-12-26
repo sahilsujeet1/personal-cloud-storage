@@ -221,3 +221,20 @@ describe('Back while selecting', () => {
     (useFocusEffect as jest.Mock).mockImplementation(() => {});
   });
 });
+
+describe('Sign out', () => {
+  const { Alert } = jest.requireActual('react-native');
+  const { HeaderActions } = jest.requireActual('../../src/components/HeaderActions');
+  const { authService } = jest.requireActual('../../src/services/auth.service');
+
+  it('asks first on a TV, so an OK pressed by mistake does not sign out', () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const signOut = jest.spyOn(authService, 'signOut').mockResolvedValue(undefined);
+    render(<HeaderActions navigation={{ navigate: jest.fn() }} routeName="DeviceList" />);
+    fireEvent.press(screen.getByTestId('header-logout'));
+    expect(signOut).not.toHaveBeenCalled();
+    const buttons = alert.mock.calls[0][2] as { text: string; onPress?: () => void }[];
+    buttons.find((b) => b.text === 'Sign out')!.onPress!();
+    expect(signOut).toHaveBeenCalled();
+  });
+});

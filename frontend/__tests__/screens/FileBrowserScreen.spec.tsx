@@ -279,7 +279,7 @@ describe('FileBrowserScreen', () => {
       fireEvent.press(screen.getByTestId('file-button-b.jpg'));
       fireEvent.press(screen.getByTestId('action-delete'));
 
-      expect(alert).toHaveBeenCalledWith('Delete 2 items?', expect.stringContaining('permanently deleted'), expect.any(Array));
+      expect(alert).toHaveBeenCalledWith('Delete 2 items?', expect.stringContaining('permanently deleted'), expect.any(Array), { cancelable: true });
       expect(del).not.toHaveBeenCalled();
       const confirm = (alert.mock.calls[0][2] as any[]).find((b) => b.text === 'Delete');
       confirm.onPress();
