@@ -269,3 +269,53 @@ describe('FileViewerScreen: HEIC photos', () => {
     expect(screen.queryByTestId('fallback-viewer')).toBeNull();
   });
 });
+
+/**
+ * Zooming into a HEIC photo loads the original where the device shows HEIC itself (Apple),
+ * falls back to the preview if it can't be shown, and stays a preview elsewhere.
+ */
+describe('FileViewerScreen: HEIC zoom on Apple devices', () => {
+  const heicSupport = jest.requireActual('../../src/utils/heicSupport');
+  const navigation = { setOptions: jest.fn(), goBack: jest.fn() };
+  const link = 'http://pc:3001/api/v1/files/stream/token/Trip%2FIMG_1.HEIC';
+  const open = () =>
+    render(<FileViewerScreen navigation={navigation} route={{ params: { deviceId: 'dev-1', root: 'root-d', folder: 'Trip', files: [{ name: 'IMG_1.HEIC', size: 10 }], index: 0 } }} />);
+  const image = () => screen.getByTestId('image-viewer').findAll((n: any) => n.props?.source?.uri && n.props?.onError)[0];
+
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    jest.spyOn(fileService, 'getStreamUrl').mockResolvedValue(link);
+  });
+
+  it('loads the original HEIC once zoomed in on an Apple device', async () => {
+    jest.spyOn(heicSupport, 'showsHeicNatively').mockReturnValue(true);
+    open();
+    await screen.findByTestId('image-viewer');
+    expect(image().props.source.uri).toContain('preview=1600');
+    fireEvent.press(screen.getByTestId('zoom-in-button'));
+    await waitFor(() => expect(image().props.source.uri).toBe(link)); // the original, no preview
+  });
+
+  it('goes back to the preview (no error) if the original cannot be shown, and stays there', async () => {
+    jest.spyOn(heicSupport, 'showsHeicNatively').mockReturnValue(true);
+    open();
+    await screen.findByTestId('image-viewer');
+    fireEvent.press(screen.getByTestId('zoom-in-button'));
+    await waitFor(() => expect(image().props.source.uri).toBe(link));
+    act(() => image().props.onError());
+    await waitFor(() => expect(image().props.source.uri).toContain('preview=1600'));
+    expect(screen.queryByTestId('fallback-viewer')).toBeNull();
+    fireEvent.press(screen.getByTestId('zoom-in-button'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(image().props.source.uri).toContain('preview=1600');
+  });
+
+  it('keeps the preview when zoomed in elsewhere (e.g. Chrome on Windows, Android)', async () => {
+    jest.spyOn(heicSupport, 'showsHeicNatively').mockReturnValue(false);
+    open();
+    await screen.findByTestId('image-viewer');
+    fireEvent.press(screen.getByTestId('zoom-in-button'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(image().props.source.uri).toContain('preview=1600');
+  });
+});
