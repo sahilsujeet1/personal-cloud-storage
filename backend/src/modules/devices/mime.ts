@@ -11,6 +11,7 @@ const TYPES: Record<string, string> = {
   webp: 'image/webp',
   bmp: 'image/bmp',
   heic: 'image/heic',
+  heif: 'image/heif',
   svg: 'image/svg+xml',
   // video
   mp4: 'video/mp4',
